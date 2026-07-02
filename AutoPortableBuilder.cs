@@ -599,8 +599,8 @@ public static partial class AutoPortableBuilder
 
         var root = FindParentDirectoryNamed(exe, "Blackmagic Design") ?? Path.GetDirectoryName(exe) ?? "";
         AddKnownDirectoryLink(profile, root, log); // вся Blackmagic Design (DaVinci Resolve внутри)
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Blackmagic Design"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Blackmagic Design"), log);      // база проектов
+        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Blackmagic Design"), log); // база проектов (Disk Database лежит в ProgramData\Blackmagic Design\DaVinci Resolve\Support)
+        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Blackmagic Design"), log);      // пользовательские настройки/раскладки
         AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Blackmagic Design"), log);
 
         profile.Batches.Add(new BatchRule
@@ -612,7 +612,7 @@ public static partial class AutoPortableBuilder
             WorkingDirectory = Path.GetDirectoryName(exe) ?? root
         });
 
-        log("DaVinci Resolve: ссылки (Blackmagic Design в Program Files, ProgramData, AppData [база проектов], LocalAppData) и запуск Resolve.exe через Run.bat.");
+        log("DaVinci Resolve: ссылки (Blackmagic Design в Program Files, ProgramData [база проектов], AppData, LocalAppData) и запуск Resolve.exe через Run.bat.");
         return true;
     }
 
