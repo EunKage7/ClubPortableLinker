@@ -144,7 +144,7 @@ public static partial class AutoPortableBuilder
                 profile.Batches.Add(new BatchRule
                 {
                     Name = appName,
-                    Path = @"{portableRoot}\Run.cmd",
+                    Path = @"{portableRoot}\Run.bat",
                     TargetExe = launcher,
                     Arguments = "%*",
                     WorkingDirectory = Path.GetDirectoryName(launcher) ?? ""
@@ -470,7 +470,7 @@ public static partial class AutoPortableBuilder
                 profile.Batches.Add(new BatchRule
                 {
                     Name = appName,
-                    Path = @"{portableRoot}\Run.cmd",
+                    Path = @"{portableRoot}\Run.bat",
                     TargetExe = launcher,
                     Arguments = "%*",
                     WorkingDirectory = Path.GetDirectoryName(launcher) ?? ""
@@ -479,7 +479,7 @@ public static partial class AutoPortableBuilder
             }
             else
             {
-                log("Запускатель .exe не найден автоматически. Run.cmd не создан.");
+                log("Запускатель .exe не найден автоматически. Run.bat не создан.");
             }
         }
         else
@@ -570,13 +570,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Epic",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = epicExe,
             Arguments = "%*",
             WorkingDirectory = Path.GetDirectoryName(epicExe) ?? epicRoot
         });
 
-        log("Epic Games: ссылки (папка лаунчера с играми, ProgramData\\Epic, LocalAppData, Epic Online Services) и запуск через Run.cmd.");
+        log("Epic Games: ссылки (папка лаунчера с играми, ProgramData\\Epic, LocalAppData, Epic Online Services) и запуск через Run.bat.");
         return true;
     }
 
@@ -606,13 +606,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "DaVinci",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = exe,
             Arguments = "%*",
             WorkingDirectory = Path.GetDirectoryName(exe) ?? root
         });
 
-        log("DaVinci Resolve: ссылки (Blackmagic Design в Program Files, ProgramData, AppData [база проектов], LocalAppData) и запуск Resolve.exe через Run.cmd.");
+        log("DaVinci Resolve: ссылки (Blackmagic Design в Program Files, ProgramData, AppData [база проектов], LocalAppData) и запуск Resolve.exe через Run.bat.");
         return true;
     }
 
@@ -652,7 +652,7 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Battle.net",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = bnetExe,
             Arguments = "%*",
             WorkingDirectory = bnetRoot
@@ -686,13 +686,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "EA",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = eaExe,
             Arguments = "%*",
             WorkingDirectory = Path.GetDirectoryName(eaExe) ?? eaRoot
         });
 
-        log("EA App: ссылки (EA Desktop + Electronic Arts + EA Games) и запуск через Run.cmd.");
+        log("EA App: ссылки (EA Desktop + Electronic Arts + EA Games) и запуск через Run.bat.");
         return true;
     }
 
@@ -720,13 +720,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Ubisoft Connect",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = ubiExe,
             Arguments = "%*",
             WorkingDirectory = Path.GetDirectoryName(ubiExe) ?? ubiRoot
         });
 
-        log("Ubisoft Connect: ссылки (лаунчер + LocalAppData) и запуск через Run.cmd. InstallDir восстанавливается из reg.");
+        log("Ubisoft Connect: ссылки (лаунчер + LocalAppData) и запуск через Run.bat. InstallDir восстанавливается из reg.");
         return true;
     }
 
@@ -751,13 +751,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "GOG Galaxy",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = gogExe,
             Arguments = "%*",
             WorkingDirectory = gogRoot
         });
 
-        log("GOG Galaxy: ссылки (лаунчер + ProgramData\\GOG.com) и запуск через Run.cmd.");
+        log("GOG Galaxy: ссылки (лаунчер + ProgramData\\GOG.com) и запуск через Run.bat.");
         return true;
     }
 
@@ -788,13 +788,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Rockstar Games",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = rockstarExe,
             Arguments = "%*",
             WorkingDirectory = launcherRoot
         });
 
-        log("Rockstar Games: ссылки (Launcher + Social Club + Local/ProgramData) и запуск через Run.cmd.");
+        log("Rockstar Games: ссылки (Launcher + Social Club + Local/ProgramData) и запуск через Run.bat.");
         return true;
     }
 
@@ -820,13 +820,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Wargaming Game Center",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = wgcExe,
             Arguments = "%*",
             WorkingDirectory = wgcRoot
         });
 
-        log("Wargaming Game Center: ссылки (лаунчер + ProgramData/AppData Wargaming.net) и запуск через Run.cmd.");
+        log("Wargaming Game Center: ссылки (лаунчер + ProgramData/AppData Wargaming.net) и запуск через Run.bat.");
         return true;
     }
 
@@ -855,13 +855,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Lesta Game Center",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = lgcExe,
             Arguments = "%*",
             WorkingDirectory = lgcRoot
         });
 
-        log("Lesta Game Center: ссылки (лаунчер + ProgramData/AppData Lesta) и запуск через Run.cmd.");
+        log("Lesta Game Center: ссылки (лаунчер + ProgramData/AppData Lesta) и запуск через Run.bat.");
         return true;
     }
 
@@ -888,13 +888,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "BattleState (Tarkov)",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = bsgExe,
             Arguments = "%*",
             WorkingDirectory = bsgRoot
         });
 
-        log("BattleState Games: ссылки (BsgLauncher + данные) и запуск через Run.cmd.");
+        log("BattleState Games: ссылки (BsgLauncher + данные) и запуск через Run.bat.");
         return true;
     }
 
@@ -929,13 +929,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "VK Play",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = vkExe,
             Arguments = "%*",
             WorkingDirectory = vkRoot
         });
 
-        log("VK Play: ссылки (лаунчер + LocalAppData/Mail.Ru) и запуск через Run.cmd.");
+        log("VK Play: ссылки (лаунчер + LocalAppData/Mail.Ru) и запуск через Run.bat.");
         return true;
     }
 
@@ -965,13 +965,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "4game",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = fgExe,
             Arguments = "%*",
             WorkingDirectory = fgRoot
         });
 
-        log("4game (Innova): ссылки (лаунчер + Local/ProgramData 4game) и запуск через Run.cmd.");
+        log("4game (Innova): ссылки (лаунчер + Local/ProgramData 4game) и запуск через Run.bat.");
         return true;
     }
 
@@ -990,7 +990,7 @@ public static partial class AutoPortableBuilder
         }
 
         var instance = DetectBlueStacksInstance(profile, paths) ?? "Nougat32";
-        // Имя инстанса берётся из bluestacks.conf (внешний файл) и идёт в Run.cmd
+        // Имя инстанса берётся из bluestacks.conf (внешний файл) и идёт в Run.bat
         // как аргумент — оставляем только безопасные символы, без cmd-метасимволов.
         instance = Regex.Replace(instance, "[^A-Za-z0-9_.-]", "");
         if (string.IsNullOrEmpty(instance))
@@ -1000,7 +1000,7 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "BlueStacks",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = player,
             Arguments = $"--instance {instance} %*",
             WorkingDirectory = programFiles
@@ -1061,13 +1061,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "RSI Launcher",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = launcher,
             Arguments = "%*",
             WorkingDirectory = Path.GetDirectoryName(launcher) ?? programRoot
         });
 
-        log("RSI Launcher: добавлены типовые ссылки Program Files/AppData и запуск через Run.cmd.");
+        log("RSI Launcher: добавлены типовые ссылки Program Files/AppData и запуск через Run.bat.");
         return true;
     }
 
@@ -1111,7 +1111,7 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "RAGE Multiplayer",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = launcher,
             Arguments = "%*",
             WorkingDirectory = rageRoot
@@ -1142,13 +1142,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Steam",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = steamExe,
             Arguments = "%*",
             WorkingDirectory = steamRoot
         });
 
-        log("Steam: добавлены типовые ссылки и запуск через Run.cmd.");
+        log("Steam: добавлены типовые ссылки и запуск через Run.bat.");
         return true;
     }
 
@@ -1178,13 +1178,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "Riot Client",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = riotExe,
             Arguments = args,
             WorkingDirectory = Path.GetDirectoryName(riotExe) ?? riotRoot
         });
 
-        log("Riot Client: добавлены ссылки ProgramData/AppData и запуск через Run.cmd.");
+        log("Riot Client: добавлены ссылки ProgramData/AppData и запуск через Run.bat.");
         return true;
     }
 
@@ -1223,13 +1223,13 @@ public static partial class AutoPortableBuilder
         profile.Batches.Add(new BatchRule
         {
             Name = "FACEIT",
-            Path = @"{portableRoot}\Run.cmd",
+            Path = @"{portableRoot}\Run.bat",
             TargetExe = faceitClient,
             Arguments = "%*",
             WorkingDirectory = faceitRoot
         });
 
-        log("FACEIT: добавлена служба FACEITService и запуск faceitclient.exe через Run.cmd.");
+        log("FACEIT: добавлена служба FACEITService и запуск faceitclient.exe через Run.bat.");
         return true;
     }
 
@@ -1300,7 +1300,7 @@ Get-ChildItem -LiteralPath $env:TEMP -Filter 'BlueStacks*' -Force -ErrorAction S
         var toolsRoot = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Tools");
         Directory.CreateDirectory(toolsRoot);
 
-        var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.cmd");
+        var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
         var batch = """
 @echo off
 setlocal
@@ -1308,7 +1308,7 @@ if exist "%~dp0BlueStacksPreRun.ps1" powershell.exe -NoProfile -ExecutionPolicy 
 exit /b 0
 """;
         File.WriteAllText(preRunPath, batch, new UTF8Encoding(false));
-        log("BlueStacks: добавлен PortablePreRun.cmd, отключающий старт магазина и лишние баннеры перед запуском.");
+        log("BlueStacks: добавлен PortablePreRun.bat, отключающий старт магазина и лишние баннеры перед запуском.");
     }
 
     private static void WriteRageMpPreRun(string portableRoot, string shareRoot, Action<string> log)
@@ -1317,7 +1317,7 @@ exit /b 0
         Directory.CreateDirectory(Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Logs"));
 
         shareRoot = NormalizeShareRoot(shareRoot);
-        var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.cmd");
+        var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
         var batch = $$"""
 @echo off
 setlocal EnableExtensions
@@ -2230,7 +2230,11 @@ exit /b 0
         // готовый портабл → сборка шла не по той ветке и сваливала файлы в корень
         // пакета. Layout определяем строго: по layout-папкам или паре config.ini + Data.
         return markerNames.Any(name => Directory.Exists(Path.Combine(root, name)))
-            || (File.Exists(Path.Combine(root, "config.ini")) && Directory.Exists(Path.Combine(root, "Data")));
+            || (File.Exists(Path.Combine(root, "config.ini")) && Directory.Exists(Path.Combine(root, "Data")))
+            // Узкие «портабл»-имена батников в корне (а НЕ любой *.bat — сервисные
+            // CaptureLogs.bat / DaVinciRemotePanel.bat как layout опознаваться не должны).
+            || new[] { "Run.bat", "Start.bat", "Launch.bat", "Portable.bat" }
+                .Any(b => File.Exists(Path.Combine(root, b)));
     }
 
     private static bool AddLauncherIniLayout(AppProfile profile, string portableRoot, string appName, Action<string> log)
@@ -2403,7 +2407,7 @@ exit /b 0
             profile.Batches.Add(new BatchRule
             {
                 Name = string.IsNullOrWhiteSpace(launcherName) ? appName : launcherName,
-                Path = @"{portableRoot}\Run.cmd",
+                Path = @"{portableRoot}\Run.bat",
                 TargetExe = resolvedLauncherExe,
                 Arguments = args,
                 WorkingDirectory = Path.GetDirectoryName(resolvedLauncherExe) ?? "{portableRoot}"
@@ -2493,15 +2497,15 @@ exit /b 0
         }
 
         Directory.CreateDirectory(hiddenRoot);
-        var launcherPreRunPath = Path.Combine(hiddenRoot, "LauncherIniPreRun.cmd");
+        var launcherPreRunPath = Path.Combine(hiddenRoot, "LauncherIniPreRun.bat");
         File.WriteAllText(launcherPreRunPath, script.ToString(), new UTF8Encoding(false));
 
-        var portablePreRunPath = Path.Combine(hiddenRoot, "PortablePreRun.cmd");
-        const string callLine = "call \"%~dp0LauncherIniPreRun.cmd\" %*";
+        var portablePreRunPath = Path.Combine(hiddenRoot, "PortablePreRun.bat");
+        const string callLine = "call \"%~dp0LauncherIniPreRun.bat\" %*";
         if (File.Exists(portablePreRunPath))
         {
             var existing = File.ReadAllText(portablePreRunPath);
-            if (!existing.Contains("LauncherIniPreRun.cmd", StringComparison.OrdinalIgnoreCase))
+            if (!existing.Contains("LauncherIniPreRun.bat", StringComparison.OrdinalIgnoreCase))
             {
                 File.AppendAllText(portablePreRunPath, Environment.NewLine + callLine + Environment.NewLine, new UTF8Encoding(false));
             }
@@ -2681,7 +2685,7 @@ exit /b 0
         return value.Replace("\"", "\\\"");
     }
 
-    // Аргументы запуска из внешнего config.ini идут в Run.cmd как `start ... <args>`.
+    // Аргументы запуска из внешнего config.ini идут в Run.bat как `start ... <args>`.
     // Убираем cmd-метасимволы (& | < > ^), которыми можно дописать произвольную
     // команду; обычным флагам/путям/кавычкам это не мешает.
     private static string SanitizeLauncherArgs(string value)
@@ -2694,7 +2698,7 @@ exit /b 0
         return new string(value.Where(c => c is not ('&' or '|' or '<' or '>' or '^')).ToArray());
     }
 
-    // Тип reg-значения из ini подставляется в Run.cmd ВНЕ кавычек (/t TYPE),
+    // Тип reg-значения из ini подставляется в Run.bat ВНЕ кавычек (/t TYPE),
     // поэтому строго ограничиваем его белым списком: иначе мусор/опечатка в ini
     // (или «REG_SZ /f &amp; del ...») попали бы в батник как команда. Неизвестное → REG_SZ.
     private static string NormalizeRegType(string rawType)
@@ -2961,14 +2965,26 @@ exit /b 0
                 continue;
             }
 
-            // НОВАЯ папка верхнего уровня (её не было до установки) = почти наверняка
-            // создана установкой. Берём ВСЕ такие, НЕ фильтруя по имени приложения:
-            // иначе вендорные папки, чьё имя не совпадает с названием проги
-            // («Blackmagic Design» для DaVinci, «Epic Games» и т.п.), отсекались —
-            // и снимок «до/после» находил 0 папок.
+            // НОВАЯ папка верхнего уровня. В Program Files/(x86) установка кладёт свои
+            // папки (в т.ч. вендорные, чьё имя ≠ имени проги — «Blackmagic Design» и т.п.) —
+            // берём ВСЕ. А в ProgramData/Local/Roaming между снимками много ОС-шума (Package
+            // Cache от MSI/WiX, авто-апдейтеры Chrome/Discord, антивирус) — там берём только
+            // совпадающие по токенам, иначе снимок утаскивал бы и подменял junction'ом чужую
+            // системную папку (деструктивно на бездиске).
             if (!beforeMap.TryGetValue(entry.Path, out var old))
             {
-                changed.Add(entry.Path);
+                var inProgramFiles =
+                    SamePath(entry.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))
+                    || SamePath(entry.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+                if (inProgramFiles || MatchesTokens(name, tokens))
+                {
+                    changed.Add(entry.Path);
+                }
+                else
+                {
+                    log($"  пропуск (посторонняя новая папка в системном корне): {entry.Path}");
+                }
+
                 continue;
             }
 
@@ -3026,7 +3042,7 @@ exit /b 0
             StringComparison.OrdinalIgnoreCase);
     }
 
-    // Папки вида "<имя>.bak.<число>" создаёт :relink в Run.cmd как резервную копию
+    // Папки вида "<имя>.bak.<число>" создаёт :relink в Run.bat как резервную копию
     // при перепривязке junction. В свежий портабл их тащить НЕЛЬЗЯ: это бэкап-мусор,
     // он раздувает пакет (могут быть сотни МБ) и плодит дубли/вложенные ссылки.
     private static bool IsRelinkBackup(string path)
@@ -3790,7 +3806,7 @@ exit /b 0
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // Несколько платформ пишут в один и тот же Run.cmd ({portableRoot}\Run.cmd).
+        // Несколько платформ пишут в один и тот же Run.bat ({portableRoot}\Run.bat).
         // Дедуп по Path оставит только первый запускатель — об этом надо
         // явно предупредить, иначе второй лаунчер молча потеряется.
         var batchGroups = profile.Batches

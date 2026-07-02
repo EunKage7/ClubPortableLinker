@@ -200,7 +200,7 @@ public static class ConfigStore
                         new BatchRule
                         {
                             Name = "Run BlueStacks",
-                            Path = @"{portableRoot}\RunBlueStacks.cmd",
+                            Path = @"{portableRoot}\RunBlueStacks.bat",
                             TargetExe = @"C:\Program Files\BlueStacks_nxt\HD-Player.exe",
                             Arguments = "",
                             WorkingDirectory = @"C:\Program Files\BlueStacks_nxt"
@@ -255,7 +255,7 @@ public static class ConfigStore
                                 new BatchRule
                                 {
                                     Name = "Run RSI Launcher",
-                                    Path = @"{portableRoot}\RunStarCitizen.cmd",
+                                    Path = @"{portableRoot}\RunStarCitizen.bat",
                                     TargetExe = @"%ProgramFiles%\Roberts Space Industries\RSI Launcher\RSI Launcher.exe"
                                 }
                             ]

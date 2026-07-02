@@ -75,7 +75,7 @@ try {
         $r = Invoke-Cli @("--pack", "--source", $src, "--destination", $dst, "--name", "FooApp")
         if ($r.Code -ne 0) { throw "exit $($r.Code): $($r.Text)" }
         if (-not (Test-Path -LiteralPath (Join-Path $dst ".portable\manifest.json"))) { throw "нет manifest.json" }
-        if (-not (Test-Path -LiteralPath (Join-Path $dst "Run.cmd"))) { throw "нет Run.cmd" }
+        if (-not (Test-Path -LiteralPath (Join-Path $dst "Run.bat"))) { throw "нет Run.bat" }
     }
 
     Step "mklink Kind by flag J/D/H" {

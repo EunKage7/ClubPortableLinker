@@ -526,8 +526,8 @@ public static class PortableEngine
 
         content
             .AppendLine()
-            .AppendLine("rem --- Импорт reg-файлов из manifest (платформа + игры) ---");
-        AppendRegistryImports(content, profile);
+            .AppendLine("rem --- Импорт reg-файлов из служебных папок пакета ---");
+        AppendRegistryImports(content);
 
         if (profile.Tasks.Count > 0)
         {
@@ -548,7 +548,7 @@ public static class PortableEngine
         content
             .AppendLine()
             .AppendLine("rem --- Спец-подготовка платформы (создается только для BlueStacks, RAGE MP, Launcher.ini) ---")
-            .AppendLine($"if exist \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.cmd\" call \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.cmd\" %*");
+            .AppendLine($"if exist \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" call \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" %*");
 
         content
             .AppendLine()
@@ -563,11 +563,11 @@ public static class PortableEngine
 
         BackupExistingBatchIfChanged(profile, path, content.ToString(), log);
         File.WriteAllText(path, content.ToString(), new UTF8Encoding(false));
-        log("  Run.cmd обновлён");
+        log("  Run.bat обновлён");
 
-        // Рядом с главным Run.cmd кладём Stop.cmd — корректно закрыть пакет
+        // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
         // (службы + процессы), чтобы папку можно было перенести/удалить.
-        if (string.Equals(Path.GetFileName(path), "Run.cmd", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(Path.GetFileName(path), "Run.bat", StringComparison.OrdinalIgnoreCase))
         {
             WriteStopBatch(profile, path, log);
         }
@@ -575,7 +575,7 @@ public static class PortableEngine
 
     private static void WriteStopBatch(AppProfile profile, string runPath, Action<string> log)
     {
-        var stopPath = Path.Combine(Path.GetDirectoryName(runPath)!, "Stop.cmd");
+        var stopPath = Path.Combine(Path.GetDirectoryName(runPath)!, "Stop.bat");
 
         var content = new StringBuilder()
             .AppendLine("@echo off")
@@ -642,13 +642,13 @@ public static class PortableEngine
             .AppendLine("timeout /t 2 >nul");
 
         File.WriteAllText(stopPath, content.ToString(), new UTF8Encoding(false));
-        log("  Stop.cmd обновлён");
+        log("  Stop.bat обновлён");
     }
 
     private static void AppendAdminCheck(StringBuilder content)
     {
-        // Путь передаём через env-переменную (как в Stop.cmd): литерал '%~f0' в одинарных
-        // кавычках PS ломался на путях с апострофом (D:\Mike's Games\Run.cmd) — элевация
+        // Путь передаём через env-переменную (как в Stop.bat): литерал '%~f0' в одинарных
+        // кавычках PS ломался на путях с апострофом (D:\Mike's Games\Run.bat) — элевация
         // тихо не происходила и скрипт завершался.
         content
             .AppendLine("rem --- Нужны права администратора (junction, реестр, службы) ---")
@@ -772,7 +772,7 @@ public static class PortableEngine
         }
     }
 
-    // Подпрограмма Run.cmd: переназначить junction-ссылку на ЭТОТ пакет.
+    // Подпрограмма Run.bat: переназначить junction-ссылку на ЭТОТ пакет.
     private static void AppendRelinkSubroutine(StringBuilder content)
     {
         content
@@ -795,7 +795,7 @@ public static class PortableEngine
             .AppendLine("rem Контроль: если ссылка НЕ создана (папка занята и не отодвинулась) —")
             .AppendLine("rem говорим об этом, иначе программа тихо пишет на C: и теряет данные при ребуте.")
             .AppendLine("fsutil reparsepoint query \"%~1\" >nul 2>nul || (")
-            .AppendLine("  echo [ОШИБКА] Ссылка не создана: \"%~1\" — возможно, папка занята. Закройте программу (Stop.cmd) и запустите снова.")
+            .AppendLine("  echo [ОШИБКА] Ссылка не создана: \"%~1\" — возможно, папка занята. Закройте программу (Stop.bat) и запустите снова.")
             .AppendLine("  echo %date% %time% relink FAIL \"%~1\" -^> \"%~2\" >> \"%PORTABLE_ROOT%relink-errors.log\"")
             .AppendLine(")")
             .AppendLine("goto :eof");
@@ -808,17 +808,17 @@ public static class PortableEngine
             && string.Equals(Path.GetFullPath(path).TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void AppendRegistryImports(StringBuilder content, AppProfile profile)
+    private static void AppendRegistryImports(StringBuilder content)
     {
-        // Импортируем ТОЛЬКО reg-файлы, перечисленные в manifest (платформа + включённые
-        // игры), а НЕ всё дерево по маске *.reg. Run.cmd само-элевируется до админа, поэтому
-        // слепой импорт любого подброшенного в папку пакета .reg (расшаренный game-disk,
-        // сетевые рецепты, чужой zip) = запись произвольных веток реестра под админом на
-        // каждом старте. Явный список из manifest закрывает эту дыру, не теряя reg игр.
-        foreach (var registryFile in profile.AllRegistryFiles())
+        // Импортируем .reg из СЛУЖЕБНЫХ папок ВНУТРИ пакета (.portable\Registry, Registry,
+        // Reg). Это папки самого пакета, а не «весь диск»: кто запускает Run.bat пакета — уже
+        // доверяет пакету, значит и его reg. Так работает задокументированный сценарий
+        // «положил/поправил .reg в папке пакета — импортируется без пересборки», а reg игр
+        // (в .portable\Registry\Games) подхватываются автоматически.
+        foreach (var folder in new[] { ConfigStore.PortableDirectoryName + "\\Registry", "Registry", "Reg" })
         {
-            var regPath = ToBatchPath(PathTokens.Expand(registryFile, profile), profile);
-            content.AppendLine($"if exist \"{regPath}\" reg import \"{regPath}\" >nul 2>nul");
+            content.AppendLine(
+                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do reg import \"%%r\" >nul 2>nul");
         }
     }
 
@@ -1049,7 +1049,7 @@ public static class PortableEngine
         if (hasRemaining)
         {
             throw new InvalidOperationException(
-                $"Перенос «{source}» неполный (robocopy код {exitCode}): часть файлов осталась — возможно, заняты другим процессом. Закройте программу (Stop.cmd) и повторите.");
+                $"Перенос «{source}» неполный (robocopy код {exitCode}): часть файлов осталась — возможно, заняты другим процессом. Закройте программу (Stop.bat) и повторите.");
         }
 
         // источник пуст — дочищаем пустые каталоги

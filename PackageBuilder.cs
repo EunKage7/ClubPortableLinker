@@ -40,9 +40,9 @@ public static partial class PackageBuilder
         var batchResult = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
         if (!batchResult.Success)
         {
-            // Раньше результат отбрасывался: ошибка записи Run.cmd логировалась, но
+            // Раньше результат отбрасывался: ошибка записи Run.bat логировалась, но
             // --pack печатал «Настройки записаны» и возвращал 0 — ложный успех.
-            throw new InvalidOperationException("Не удалось записать Run.cmd/Stop.cmd — пакет неполный (см. лог выше).");
+            throw new InvalidOperationException("Не удалось записать Run.bat/Stop.bat — пакет неполный (см. лог выше).");
         }
 
         var config = new PortableConfig { Profiles = [profile] };
@@ -137,7 +137,7 @@ public static partial class PackageBuilder
             profile.Batches.Add(new BatchRule
             {
                 Name = "Запуск " + profile.Name,
-                Path = @"{portableRoot}\Run.cmd",
+                Path = @"{portableRoot}\Run.bat",
                 TargetExe = @"{portableRoot}\" + relative,
                 Arguments = "%*",
                 WorkingDirectory = @"{portableRoot}\" + Path.GetDirectoryName(relative)

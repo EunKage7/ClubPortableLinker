@@ -437,7 +437,7 @@ public partial class Form1 : Form
             }
 
             MessageBox.Show(this,
-                "GUIDE.md не найден рядом с программой.\n\nКоротко: «① Создать пакет» — собрать портабл (данные переезжают на игровой диск, на C: остаются ссылки); «② Применить/Проверить» — применить и проверить готовый пакет; «③ Игры и reg» — затащить регистрацию игры (D:\\Games) в пакет; «④ Библиотека» — каталог пакетов и рецепты. В клубе запуск — Run.cmd из корня пакета.",
+                "GUIDE.md не найден рядом с программой.\n\nКоротко: «① Создать пакет» — собрать портабл (данные переезжают на игровой диск, на C: остаются ссылки); «② Применить/Проверить» — применить и проверить готовый пакет; «③ Игры и reg» — затащить регистрацию игры (D:\\Games) в пакет; «④ Библиотека» — каталог пакетов и рецепты. В клубе запуск — Run.bat из корня пакета.",
                 "Справка", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -525,7 +525,7 @@ public partial class Form1 : Form
     {
         return new Label
         {
-            Text = "Подсказка: сначала смотрите план/проверку, потом применяйте. Готовый запуск для клуба — Run.cmd в корне portable-папки.",
+            Text = "Подсказка: сначала смотрите план/проверку, потом применяйте. Готовый запуск для клуба — Run.bat в корне portable-папки.",
             Dock = DockStyle.Fill,
             BackColor = HeaderBg,
             ForeColor = TextMuted,
@@ -863,7 +863,7 @@ public partial class Form1 : Form
         all.HoverBackColor = Color.FromArgb(234, 160, 20);
         all.ForeColor = Color.FromArgb(28, 20, 6);
         all.Click += (_, _) => Run(true, OperationMode.All);
-        _tips.SetToolTip(all, "Применить пакет полностью: перенести данные, поставить junction-ссылки, импортировать reg, поднять службы/задачи и пересобрать Run.cmd. НЕОБРАТИМО — спросит подтверждение.");
+        _tips.SetToolTip(all, "Применить пакет полностью: перенести данные, поставить junction-ссылки, импортировать reg, поднять службы/задачи и пересобрать Run.bat. НЕОБРАТИМО — спросит подтверждение.");
         var check = MainButton("Проверить пакет");
         check.Width = 160;
         check.Click += (_, _) => InspectPackage();
@@ -871,7 +871,7 @@ public partial class Form1 : Form
         var openFolder = MainButton("Открыть папку");
         openFolder.Width = 160;
         openFolder.Click += (_, _) => OpenPackageFolder();
-        _tips.SetToolTip(openFolder, "Открыть папку пакета в Проводнике (там лежат Run.cmd и Stop.cmd).");
+        _tips.SetToolTip(openFolder, "Открыть папку пакета в Проводнике (там лежат Run.bat и Stop.bat).");
         var zipBtn = MainButton("Запаковать в ZIP");
         zipBtn.Width = 170;
         zipBtn.Click += (_, _) => ExportZipFromUi();
@@ -879,7 +879,7 @@ public partial class Form1 : Form
         var shortcutBtn = MainButton("Создать ярлык");
         shortcutBtn.Width = 150;
         shortcutBtn.Click += (_, _) => CreateLauncherShortcut();
-        _tips.SetToolTip(shortcutBtn, "Создать на рабочем столе ярлык на Run.cmd с иконкой программы (для конкретного расположения пакета).");
+        _tips.SetToolTip(shortcutBtn, "Создать на рабочем столе ярлык на Run.bat с иконкой программы (для конкретного расположения пакета).");
         primary.Controls.AddRange(new Control[] { all, check, openFolder, zipBtn, shortcutBtn });
 
         // Точечные действия — вторичным (приглушённым) стилем.
@@ -902,10 +902,10 @@ public partial class Form1 : Form
         regs.Width = 100;
         regs.Click += (_, _) => Run(true, OperationMode.Registry);
         _tips.SetToolTip(regs, "Только импортировать reg-файлы пакета в реестр.");
-        var rebuild = SecondaryButton("Пересобрать Run.cmd");
+        var rebuild = SecondaryButton("Пересобрать Run.bat");
         rebuild.Width = 180;
         rebuild.Click += (_, _) => Run(true, OperationMode.Batches);
-        _tips.SetToolTip(rebuild, "Перегенерировать Run.cmd/Stop.cmd пакета. НЕ запускает программу.");
+        _tips.SetToolTip(rebuild, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
         var regFolder = SecondaryButton("Открыть reg");
         regFolder.Width = 130;
         regFolder.Click += (_, _) => OpenRegistryFolder();
@@ -930,7 +930,7 @@ public partial class Form1 : Form
 
         var hint = new Label
         {
-            Text = "Run.cmd сам восстанавливает ссылки, импортирует все .reg из .portable\\Registry/Registry/Reg, поднимает задачи/службы и только потом запускает программу.",
+            Text = "Run.bat сам восстанавливает ссылки, импортирует все .reg из .portable\\Registry/Registry/Reg, поднимает задачи/службы и только потом запускает программу.",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = TextMuted
@@ -983,10 +983,10 @@ public partial class Form1 : Form
         openReg.Click += (_, _) => OpenGameRegistryFolder();
         _tips.SetToolTip(openReg, "Открыть папку с reg-файлами игр пакета (можно положить свой .reg вручную).");
 
-        var rebuildRun = MainButton("Пересобрать Run.cmd");
+        var rebuildRun = MainButton("Пересобрать Run.bat");
         rebuildRun.Width = 180;
         rebuildRun.Click += (_, _) => Run(true, OperationMode.Batches);
-        _tips.SetToolTip(rebuildRun, "Перегенерировать Run.cmd/Stop.cmd пакета. НЕ запускает программу.");
+        _tips.SetToolTip(rebuildRun, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
 
         var browseGameFolder = SmallButton("...");
         // Не растягиваем на всю широкую колонку — компактная кнопка слева.
@@ -1047,7 +1047,7 @@ public partial class Form1 : Form
     }
 
     // Список вложенных игр выбранной платформы: галочка = игра включена
-    // (её ссылки/reg идут в сборку и self-heal Run.cmd). Управляется кнопкой.
+    // (её ссылки/reg идут в сборку и self-heal Run.bat). Управляется кнопкой.
     private Control BuildGamesListSection()
     {
         var grid = new TableLayoutPanel
@@ -1075,7 +1075,7 @@ public partial class Form1 : Form
         var save = MainButton("Сохранить состояние игр");
         save.Width = 220;
         save.Click += (_, _) => SaveGamesState();
-        _tips.SetToolTip(save, "Сохранить, какие игры из списка ниже (галочки) включены в сборку и попадут в Run.cmd.");
+        _tips.SetToolTip(save, "Сохранить, какие игры из списка ниже (галочки) включены в сборку и попадут в Run.bat.");
         grid.Controls.Add(save, 1, 0);
 
         _games.Dock = DockStyle.Fill;
@@ -1143,7 +1143,7 @@ public partial class Form1 : Form
             var name = _builds.SelectedItem?.ToString();
             var profile = _config.FindProfile(name!);
             var config = _config;
-            Append("⏳ Сохраняю состояние игр и пересобираю Run.cmd…");
+            Append("⏳ Сохраняю состояние игр и пересобираю Run.bat…");
             RunBusy(
                 () =>
                 {
@@ -3598,7 +3598,7 @@ public partial class Form1 : Form
             "1. Сейчас сделаю СНИМОК реестра (до установки).\n" +
             "2. Затем установите игру внутри платформы (Epic/Steam/EA…).\n" +
             "3. После установки нажмите «2. Сохранить reg игры» — линкер найдёт новые ветки реестра, " +
-            "сохранит их и пропишет в Run.cmd (импорт при каждом старте).\n\n" +
+            "сохранит их и пропишет в Run.bat (импорт при каждом старте).\n\n" +
             "Файлы игры: если ставите В папку лаунчера — едут сами; на отдельный диск — добавьте ссылку кнопкой «Ссылки».\n\n" +
             "Сделать снимок сейчас?",
             "Мастер: добавить игру",
@@ -3634,9 +3634,9 @@ public partial class Form1 : Form
             Append("Внимание: снимок reg (Шаг 1) не делался — ищу только по имени/папке игры, без сравнения «до/после».");
         }
 
-        Append("⏳ Сохраняю reg игры и пересобираю Run.cmd…");
+        Append("⏳ Сохраняю reg игры и пересобираю Run.bat…");
 
-        // Тяжёлый reg-экспорт + пересборку Run.cmd делаем в одном фоновом проходе
+        // Тяжёлый reg-экспорт + пересборку Run.bat делаем в одном фоновом проходе
         // (без вложенного RunBusy), а обновление UI — в onSuccess.
         RunBusy(
             () =>
@@ -3764,7 +3764,7 @@ public partial class Form1 : Form
 
                         var text = File.ReadAllText(path);
                         var regImport = text.Contains("reg import", StringComparison.OrdinalIgnoreCase) ? "reg OK" : "reg НЕТ";
-                        // Новый Run.cmd ставит ссылки через `call :relink`, старый — через mklink.
+                        // Новый Run.bat ставит ссылки через `call :relink`, старый — через mklink.
                         var hasLinks = text.Contains("mklink", StringComparison.OrdinalIgnoreCase)
                             || text.Contains(":relink", StringComparison.OrdinalIgnoreCase);
                         var links = hasLinks ? "links OK" : "links НЕТ";
@@ -3890,16 +3890,16 @@ public partial class Form1 : Form
         {
             var profile = RequireSelectedProfile();
             var root = PathTokens.Expand(profile.PortableRoot, profile);
-            var runCmd = Path.Combine(root, "Run.cmd");
+            var runCmd = Path.Combine(root, "Run.bat");
             if (!File.Exists(runCmd))
             {
-                Warn("Run.cmd не найден в пакете — сначала соберите/примените пакет.");
+                Warn("Run.bat не найден в пакете — сначала соберите/примените пакет.");
                 return;
             }
 
             // Иконку берём из exe лаунчера (она в нём зашита). Нет exe — Windows даст дефолтную.
             var mainBatch = profile.AllBatches().FirstOrDefault(b =>
-                    Path.GetFileName(PathTokens.Expand(b.Path, profile)).Equals("Run.cmd", StringComparison.OrdinalIgnoreCase))
+                    Path.GetFileName(PathTokens.Expand(b.Path, profile)).Equals("Run.bat", StringComparison.OrdinalIgnoreCase))
                 ?? profile.AllBatches().FirstOrDefault();
             var iconExe = mainBatch is null ? "" : PathTokens.Expand(mainBatch.TargetExe, profile);
 

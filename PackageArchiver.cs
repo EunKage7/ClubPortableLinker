@@ -109,7 +109,7 @@ public static class PackageArchiver
             return true;
         }
 
-        // Резервные копии прежних Run.cmd.
+        // Резервные копии прежних Run.bat.
         var relative = Path.GetRelativePath(root, directory).Replace('/', '\\');
         return string.Equals(
             relative,
