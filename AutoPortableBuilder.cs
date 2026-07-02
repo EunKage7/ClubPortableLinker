@@ -166,6 +166,7 @@ public static partial class AutoPortableBuilder
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
         WriteBuildReport(profile, portableRoot, log);
+        LogBuildPlan(profile, log);
 
         if (request.ApplyAfterBuild)
         {
@@ -494,6 +495,7 @@ public static partial class AutoPortableBuilder
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
         WriteBuildReport(profile, portableRoot, log);
+        LogBuildPlan(profile, log);
 
         if (applyAfterBuild)
         {
@@ -3756,6 +3758,51 @@ exit /b 0
         {
             log("Отчёт сборки не записан: " + ex.Message);
         }
+    }
+
+    // Явный список в ЖУРНАЛ (не только в build-report.txt): что именно пакет перенесёт
+    // и залинкует, какие reg импортит и что запускает. Печатается ПЕРЕД применением —
+    // чтобы оператор видел план до необратимых junction/переноса.
+    private static void LogBuildPlan(AppProfile profile, Action<string> log)
+    {
+        var links = profile.AllLinks().ToList();
+        var regs = profile.AllRegistryFiles().ToList();
+        var batches = profile.AllBatches().ToList();
+
+        log("");
+        log("========== ПЛАН ПАКЕТА: что переносится и линкуется ==========");
+        log($"Папок (перенос данных на игровой диск + junction на старом пути): {links.Count}");
+        foreach (var l in links)
+        {
+            var kind = l.Kind switch
+            {
+                LinkKind.Junction => "junction",
+                LinkKind.SymlinkDir => "symlink",
+                LinkKind.HardlinkFile => "hardlink",
+                _ => l.Kind.ToString()
+            };
+            log($"  [{kind}] {PathTokens.Expand(l.Source, profile)}  ->  {PathTokens.Expand(l.Target, profile)}");
+        }
+
+        log($"Ветки реестра (.reg, импорт при каждом старте): {regs.Count}");
+        foreach (var r in regs)
+        {
+            log("  " + Path.GetFileName(PathTokens.Expand(r, profile)));
+        }
+
+        if (profile.Games.Count > 0)
+        {
+            log($"Игры в пакете: {string.Join(", ", profile.Games.Select(g => g.Name + (g.Enabled ? "" : " [выкл]")))}");
+        }
+
+        log($"Запуск: {string.Join(", ", batches.Select(b => Path.GetFileName(PathTokens.Expand(b.Path, profile))))}");
+        if (profile.Services.Count > 0)
+        {
+            log($"Службы: {profile.Services.Count}   Задачи: {profile.Tasks.Count}");
+        }
+
+        log("==============================================================");
+        log("");
     }
 
     private static string RequirePortableRoot(string portableRoot)
