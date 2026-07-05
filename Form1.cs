@@ -857,8 +857,9 @@ public partial class Form1 : Form
             WrapContents = true,
             BackColor = Surface
         };
+        // Единая ширина 160 у всех кнопок ряда — разнобой 150/160/170 смотрелся неряшливо.
         var all = MainButton("⚠ Сделать всё");
-        all.Width = 150;
+        all.Width = 160;
         // Необратимое действие — выделяем предупреждающим (янтарным) цветом,
         // чтобы визуально отличалось от безопасных кнопок.
         all.BackColor = Warning;
@@ -875,11 +876,11 @@ public partial class Form1 : Form
         openFolder.Click += (_, _) => OpenPackageFolder();
         _tips.SetToolTip(openFolder, "Открыть папку пакета в Проводнике (там лежат Run.bat и Stop.bat).");
         var zipBtn = MainButton("Запаковать в ZIP");
-        zipBtn.Width = 170;
+        zipBtn.Width = 160;
         zipBtn.Click += (_, _) => ExportZipFromUi();
         _tips.SetToolTip(zipBtn, "Упаковать готовый пакет в ZIP для переноса на другой ПК.");
         var shortcutBtn = MainButton("Создать ярлык");
-        shortcutBtn.Width = 150;
+        shortcutBtn.Width = 160;
         shortcutBtn.Click += (_, _) => CreateLauncherShortcut();
         _tips.SetToolTip(shortcutBtn, "Создать на рабочем столе ярлык на Run.bat с иконкой программы (для конкретного расположения пакета).");
         primary.Controls.AddRange(new Control[] { all, check, openFolder, zipBtn, shortcutBtn });
@@ -893,7 +894,7 @@ public partial class Form1 : Form
             BackColor = Surface
         };
         var plan = SecondaryButton("План");
-        plan.Width = 90;
+        plan.Width = 100; // ровно с «Ссылки»/«Реестр»
         plan.Click += (_, _) => Run(false, OperationMode.All);
         _tips.SetToolTip(plan, "Показать, что будет сделано, НИЧЕГО не меняя на диске (безопасно — посмотреть заранее).");
         var links = SecondaryButton("Ссылки");
@@ -934,7 +935,9 @@ public partial class Form1 : Form
         {
             Text = "Run.bat сам восстанавливает ссылки, импортирует все .reg из .portable\\Registry/Registry/Reg, поднимает задачи/службы и только потом запускает программу.",
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
+            TextAlign = ContentAlignment.TopLeft,
+            // На узком окне длинный хинт обрезается видимым «…», а не молча по кромке.
+            AutoEllipsis = true,
             ForeColor = TextMuted
         };
         layout.Controls.Add(Label("Что делает запуск"), 0, 4);
@@ -986,7 +989,7 @@ public partial class Form1 : Form
         _tips.SetToolTip(openReg, "Открыть папку с reg-файлами игр пакета (можно положить свой .reg вручную).");
 
         var rebuildRun = MainButton("Пересобрать Run.bat");
-        rebuildRun.Width = 180;
+        rebuildRun.Width = 190; // ровно с «Сохранить reg игры»/«Обновить reg платформы» в этой же колонке
         rebuildRun.Click += (_, _) => Run(true, OperationMode.Batches);
         _tips.SetToolTip(rebuildRun, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
 
@@ -1012,7 +1015,8 @@ public partial class Form1 : Form
         {
             Text = "Укажите папку игры (имя подставится). Снимок reg → установите игру → сохранить reg игры. Reg попадут в .portable\\Registry\\Games.",
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
+            TextAlign = ContentAlignment.TopLeft,
+            AutoEllipsis = true,
             ForeColor = TextMuted
         };
         layout.Controls.Add(hint, 1, 2);
@@ -1022,7 +1026,8 @@ public partial class Form1 : Form
         {
             Text = "Для лаунчеров типа Epic/EA/RSI: сначала откройте portable-папку платформы, выберите сборку, сделайте снимок reg, установите игру, затем сохраните reg игры. При запуске платформы reg применится автоматически.",
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
+            TextAlign = ContentAlignment.TopLeft,
+            AutoEllipsis = true,
             ForeColor = TextMuted
         };
         layout.Controls.Add(Label("Автоимпорт"), 0, 3);
@@ -1825,33 +1830,6 @@ public partial class Form1 : Form
         return card;
     }
 
-    private static Control InfoBlock(string title, string text)
-    {
-        var panel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Surface,
-            Padding = new Padding(8, 2, 8, 2)
-        };
-        panel.Controls.Add(new Label
-        {
-            Text = text,
-            Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9.3F),
-            TextAlign = ContentAlignment.TopLeft
-        });
-        panel.Controls.Add(new Label
-        {
-            Text = title,
-            Dock = DockStyle.Top,
-            Height = 24,
-            ForeColor = Accent2,
-            Font = new Font("Segoe UI Semibold", 9.5F),
-            TextAlign = ContentAlignment.MiddleLeft
-        });
-        return panel;
-    }
 
     private static Label Label(string text)
     {
