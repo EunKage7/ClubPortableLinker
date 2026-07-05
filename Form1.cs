@@ -563,7 +563,9 @@ public partial class Form1 : Form
         {
             Dock = DockStyle.Fill,
             BackColor = Color.FromArgb(16, 17, 20),
-            Padding = new Padding(10, 8, 6, 8)
+            // Симметричные горизонтальные поля: раньше справа было 6 против 10 слева,
+            // и текст неровно жался к скроллбару.
+            Padding = new Padding(10, 8, 10, 8)
         };
 
         _log.Dock = DockStyle.Fill;
@@ -1079,6 +1081,7 @@ public partial class Form1 : Form
         grid.Controls.Add(save, 1, 0);
 
         _games.Dock = DockStyle.Fill;
+        _games.HorizontalScrollbar = true; // длинные имена игр не должны молча обрезаться
         _games.BackColor = Bg;
         _games.ForeColor = TextPrimary;
         _games.BorderStyle = BorderStyle.None;
@@ -1220,6 +1223,7 @@ public partial class Form1 : Form
         layout.Controls.Add(_catalogFilter, 0, 1);
 
         _packageCatalog.Dock = DockStyle.Fill;
+        _packageCatalog.HorizontalScrollbar = true; // полные пути пакетов длиннее ширины списка
         _packageCatalog.BackColor = Bg;
         _packageCatalog.ForeColor = TextPrimary;
         _packageCatalog.BorderStyle = BorderStyle.None;
@@ -1354,6 +1358,7 @@ public partial class Form1 : Form
         }, 0, 0);
 
         _recipeList.Dock = DockStyle.Fill;
+        _recipeList.HorizontalScrollbar = true; // длинные имена/пути рецептов
         _recipeList.BackColor = Bg;
         _recipeList.ForeColor = TextPrimary;
         _recipeList.BorderStyle = BorderStyle.None;
@@ -1562,6 +1567,7 @@ public partial class Form1 : Form
         }, 0, 0);
 
         _platformList.Dock = DockStyle.Fill;
+        _platformList.HorizontalScrollbar = true; // пути найденных лаунчеров длиннее ширины списка
         _platformList.BackColor = Bg;
         _platformList.ForeColor = TextPrimary;
         _platformList.BorderStyle = BorderStyle.None;
@@ -2092,7 +2098,10 @@ public partial class Form1 : Form
             BackColor = Color.Transparent,
             ForeColor = TextMuted,
             Font = new Font("Segoe UI", 9F),
-            TextAlign = ContentAlignment.MiddleLeft
+            // TopLeft + AutoEllipsis: длинный путь ClientResources при MiddleLeft
+            // переносился на 5-7 строк и центрирование резало текст сверху И снизу.
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.TopLeft
         };
         UpdateStatusCard();
         card.Controls.Add(_statusLabel);
@@ -2106,10 +2115,24 @@ public partial class Form1 : Form
             return;
         }
 
+        // В карточку — только ИМЯ папки ресурсов (полный путь не влезает в сайдбар
+        // ~156px и раздувал лейбл на 5-7 строк); полный путь — в тултипе.
+        var resources = _clientResources.Text.Trim();
+        var resourcesShort = string.IsNullOrWhiteSpace(resources)
+            ? "автопоиск"
+            : Path.GetFileName(resources.TrimEnd('\\', '/'));
+        if (string.IsNullOrWhiteSpace(resourcesShort))
+        {
+            resourcesShort = resources; // корень диска типа "D:\" — показываем как есть
+        }
+
         _statusLabel.Text =
             "Система: " + (IsCurrentProcessAdministrator() ? "готово" : "нужен admin") + Environment.NewLine +
-            "ClientResources: " + (string.IsNullOrWhiteSpace(_clientResources.Text) ? "автопоиск" : _clientResources.Text) + Environment.NewLine +
+            "ClientResources: " + resourcesShort + Environment.NewLine +
             "Пакетов в каталоге: " + _catalogAll.Count;
+        _tips.SetToolTip(_statusLabel, string.IsNullOrWhiteSpace(resources)
+            ? "ClientResources ищутся автоматически"
+            : "ClientResources: " + resources);
     }
 
     private void SelectTab(int index)
@@ -4024,6 +4047,17 @@ public partial class Form1 : Form
         }
 
         var line = $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}";
+        // Мягкий лимит экранного журнала: за длинную смену (планы пакетов, «Проверить
+        // все») RichTextBox накапливал мегабайты RTF и каждый Append подлагивал.
+        // Режем чанком до 2500, а не по строке за раз — чтобы не платить за трим на
+        // каждом вызове. Полная история остаётся в файле лога (_logFile).
+        if (_log.Lines.Length > 3000)
+        {
+            var cut = _log.GetFirstCharIndexFromLine(_log.Lines.Length - 2500);
+            _log.Select(0, cut);
+            _log.SelectedText = string.Empty;
+        }
+
         // Подсветка по смыслу: ошибки видно сразу, не вычитывая весь журнал.
         _log.SelectionStart = _log.TextLength;
         _log.SelectionLength = 0;
@@ -4200,19 +4234,27 @@ public partial class Form1 : Form
             BackColor = Bg
         };
 
-        var box = new TextBox
+        // RichTextBox (не TextBox): сохраняем цветовую подсветку строк через Rtf —
+        // раньше полный журнал был монохромным, ошибки в нём не выделялись.
+        var box = new RichTextBox
         {
-            Multiline = true,
             ReadOnly = true,
             Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Both,
-            WordWrap = false,
+            ScrollBars = RichTextBoxScrollBars.Both,
+            WordWrap = true,
             Font = new Font("Consolas", 9.6F),
             BackColor = Color.FromArgb(16, 17, 20),
             ForeColor = Color.FromArgb(220, 222, 228),
-            BorderStyle = BorderStyle.None,
-            Text = _log.Text
+            BorderStyle = BorderStyle.None
         };
+        try
+        {
+            box.Rtf = _log.Rtf; // цвета строк как в основном журнале
+        }
+        catch
+        {
+            box.Text = _log.Text; // на всякий случай — хотя бы текст
+        }
 
         var bar = new FlowLayoutPanel
         {

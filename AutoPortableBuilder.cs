@@ -3781,7 +3781,10 @@ exit /b 0
                 LinkKind.HardlinkFile => "hardlink",
                 _ => l.Kind.ToString()
             };
-            log($"  [{kind}] {PathTokens.Expand(l.Source, profile)}  ->  {PathTokens.Expand(l.Target, profile)}");
+            // Пара путей ДВУМЯ строками: одной строкой (source -> target) в узкой
+            // колонке журнала WordWrap рвал пути на 3-4 визуальные строки в кашу.
+            log($"  [{kind}] {PathTokens.Expand(l.Source, profile)}");
+            log($"      -> {PathTokens.Expand(l.Target, profile)}");
         }
 
         log($"Ветки реестра (.reg, импорт при каждом старте): {regs.Count}");
