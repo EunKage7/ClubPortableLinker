@@ -526,8 +526,8 @@ public static class PortableEngine
 
         content
             .AppendLine()
-            .AppendLine("rem --- Импорт reg-файлов из служебных папок пакета ---");
-        AppendRegistryImports(content);
+            .AppendLine("rem --- Импорт reg-файлов (manifest + служебные папки пакета) ---");
+        AppendRegistryImports(content, profile);
 
         if (profile.Tasks.Count > 0)
         {
@@ -794,8 +794,12 @@ public static class PortableEngine
             .AppendLine("mklink %~3 \"%~1\" \"%~2\" >nul 2>nul")
             .AppendLine("rem Контроль: если ссылка НЕ создана (папка занята и не отодвинулась) —")
             .AppendLine("rem говорим об этом, иначе программа тихо пишет на C: и теряет данные при ребуте.")
+            // ВАЖНО: внутри скобочного блока cmd в echo НЕЛЬЗЯ писать «(...)» —
+            // незакавыченная «)» в тексте (было: «(Stop.bat)») ОБРЫВАЛА парсинг блока,
+            // батник умирал прямо в :relink, и всё после call :relink (импорт reg,
+            // службы, запуск) не выполнялось. Поймано живым тестом self-heal.
             .AppendLine("fsutil reparsepoint query \"%~1\" >nul 2>nul || (")
-            .AppendLine("  echo [ОШИБКА] Ссылка не создана: \"%~1\" — возможно, папка занята. Закройте программу (Stop.bat) и запустите снова.")
+            .AppendLine("  echo [ОШИБКА] Ссылка не создана: \"%~1\" — возможно, папка занята. Закройте программу через Stop.bat и запустите снова.")
             .AppendLine("  echo %date% %time% relink FAIL \"%~1\" -^> \"%~2\" >> \"%PORTABLE_ROOT%relink-errors.log\"")
             .AppendLine(")")
             .AppendLine("goto :eof");
@@ -808,14 +812,29 @@ public static class PortableEngine
             && string.Equals(Path.GetFullPath(path).TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void AppendRegistryImports(StringBuilder content)
+    private static void AppendRegistryImports(StringBuilder content, AppProfile profile)
     {
-        // Импортируем .reg из СЛУЖЕБНЫХ папок ВНУТРИ пакета (.portable\Registry, Registry,
-        // Reg). Это папки самого пакета, а не «весь диск»: кто запускает Run.bat пакета — уже
-        // доверяет пакету, значит и его reg. Так работает задокументированный сценарий
-        // «положил/поправил .reg в папке пакета — импортируется без пересборки», а reg игр
-        // (в .portable\Registry\Games) подхватываются автоматически.
-        foreach (var folder in new[] { ConfigStore.PortableDirectoryName + "\\Registry", "Registry", "Reg" })
+        var globFolders = new[] { ConfigStore.PortableDirectoryName + "\\Registry", "Registry", "Reg" };
+
+        // 1) Явные reg из manifest, лежащие ВНЕ служебных папок (например install.reg в
+        // корне пакета после --pack) — glob ниже их не видит, живой тест это поймал:
+        // junction Run.bat чинил, а reg молча не реимпортировал.
+        foreach (var registryFile in profile.AllRegistryFiles())
+        {
+            var regPath = ToBatchPath(PathTokens.Expand(registryFile, profile), profile);
+            var coveredByGlob = globFolders.Any(folder =>
+                regPath.StartsWith("%PORTABLE_ROOT%" + folder + "\\", StringComparison.OrdinalIgnoreCase));
+            if (!coveredByGlob)
+            {
+                content.AppendLine($"if exist \"{regPath}\" reg import \"{regPath}\" >nul 2>nul");
+            }
+        }
+
+        // 2) Все .reg из СЛУЖЕБНЫХ папок ВНУТРИ пакета. Это папки самого пакета, а не
+        // «весь диск»: кто запускает Run.bat пакета — уже доверяет пакету, значит и его
+        // reg. Работает сценарий «положил/поправил .reg в папке пакета — импортируется
+        // без пересборки», reg игр (.portable\Registry\Games) подхватываются сами.
+        foreach (var folder in globFolders)
         {
             content.AppendLine(
                 $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do reg import \"%%r\" >nul 2>nul");
