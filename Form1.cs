@@ -3310,7 +3310,16 @@ public partial class Form1 : Form
             var snapshot = _snapshot;
             var request = BuildRequest();
             Append("⏳ Собираю портабл из установленной программы…");
-            RunBusy(() => AutoPortableBuilder.BuildFromSnapshot(snapshot, request, Append), OpenResult);
+            RunBusy(
+                () => AutoPortableBuilder.BuildFromSnapshot(snapshot, request, Append),
+                result =>
+                {
+                    // Снимок одноразовый (как _regSnapshot): повторный «Шаг 2» без нового
+                    // Шага 1 посчитал бы diff против устаревшего снимка поверх уже
+                    // собранного пакета с junction'ами.
+                    _snapshot = null;
+                    OpenResult(result);
+                });
         }
         catch (Exception ex)
         {

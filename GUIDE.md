@@ -148,6 +148,7 @@ InstallDir = D:\Games\Имя игры. Эта ветка попадёт на к�
 
     ClubPortableLinker.exe --apply-package --package "D:\Programs\Epic"
     ClubPortableLinker.exe --apply-package --package "D:\Programs\Epic" --safe   (без ссылок)
+    ClubPortableLinker.exe --apply-package --package "D:\Programs\Epic" --plan   (показать план, ничего не менять)
 
 Run.bat сам чинит ссылки при каждом запуске: чужую или битую пересоздаёт,
 реальную папку на пути отодвигает в .bak. Поэтому рядом можно держать
@@ -261,7 +262,7 @@ Run.bat импортирует все .reg из папок .portable\Registry, R
     --reg-snapshot --snapshot <файл>                                    снимок reg до установки
     --fs-snapshot --out <файл>                                          снимок папок до докачки
     --capture-delta --package <пакет> --snapshot <файл> [--apply]       дельта-захват
-    --apply-package --package <пакет> [--safe]                          применить пакет
+    --apply-package --package <пакет> [--safe] [--plan]                 применить пакет (--plan: только показать)
     --verify-package --package <пакет> [--json]                         проверить пакет
     --export-zip --package <пакет> --out <zip>                          упаковать в архив
     --save-recipe / --list-recipes / --apply-recipe / --update-recipes  рецепты

@@ -509,11 +509,6 @@ public static partial class AutoPortableBuilder
         return new PackageBuildResult(portableRoot, configPath, profile);
     }
 
-    private static bool AddSpecialAppRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, Action<string> log)
-    {
-        return AddSpecialAppRules(profile, paths, portableRoot, new HashSet<string>(StringComparer.OrdinalIgnoreCase), log);
-    }
-
     // confirmed пополняется именами платформ, чьё правило РЕАЛЬНО сработало (exe найден).
     // Только для них потом экспортируется спец-reg — иначе ключи чужой платформы
     // (напр. Steam, обновлявшийся в фоне) утекали в пакет по совпадению ключевого слова.

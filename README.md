@@ -117,6 +117,7 @@ Run.bat — обычный батник с русскими комментари
     ClubPortableLinker.exe --preview --source "C:\Program Files\Epic Games"
     ClubPortableLinker.exe --apply-package --package "D:\Programs\Epic"
     ClubPortableLinker.exe --apply-package --package "D:\Programs\Epic" --safe   (без ссылок)
+    ClubPortableLinker.exe --apply-package --package "D:\Programs\Epic" --plan   (показать план, ничего не менять)
     ClubPortableLinker.exe --verify-package --package "D:\Programs\Epic"
     ClubPortableLinker.exe --reg-capture --package "D:\Programs\Epic" --game "Имя игры" --game-folder "D:\Games\Имя игры"
     ClubPortableLinker.exe --export-zip --package "D:\Programs\Epic" --out "D:\Archives\Epic.zip"

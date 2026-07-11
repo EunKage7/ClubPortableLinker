@@ -235,16 +235,16 @@ public static class PortableEngine
 
         // Защита от потери данных: источник и цель не должны совпадать или быть вложены
         // друг в друга (перенос пошёл бы сам в себя), а цель — быть системным/корневым путём.
+        // Именно исключение, не тихий return: пропуск считался успехом, Execute отдавал
+        // Success=true (exit 0), и пакет без ссылки уезжал на клубные ПК как «применённый».
         if (IsSameOrUnder(source, target) || IsSameOrUnder(target, source))
         {
-            log($"  ПРОПУСК: источник и цель совпадают или вложены друг в друга — во избежание потери данных");
-            return;
+            throw new InvalidOperationException("Источник и цель совпадают или вложены друг в друга — ссылка не создана во избежание потери данных.");
         }
 
         if (IsDangerousSourceRoot(target))
         {
-            log($"  ПРОПУСК: цель указывает на системный/корневой путь ({target})");
-            return;
+            throw new InvalidOperationException($"Цель ссылки указывает на системный/корневой путь ({target}) — ссылка не создана.");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);

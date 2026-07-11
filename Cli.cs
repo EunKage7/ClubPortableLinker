@@ -80,7 +80,10 @@ public static class Cli
                     packageMode = OperationMode.SafeMode;
                 }
 
-                var packageResult = PortableEngine.Execute(packageProfile, new ExecutionOptions(true, packageMode), output.WriteLine);
+                // --plan числится в KnownFlags и раньше молча игнорировался здесь:
+                // оператор ждал dry-run, а ссылки/reg применялись на живую систему.
+                var packageApply = !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
+                var packageResult = PortableEngine.Execute(packageProfile, new ExecutionOptions(packageApply, packageMode), output.WriteLine);
                 return packageResult.Success ? 0 : 2;
             }
 
@@ -174,7 +177,10 @@ public static class Cli
                         throw new InvalidOperationException($"Файл снимка не найден: {snapshotPath}");
                     }
 
-                    snapshot = JsonSerializer.Deserialize<RegistryKeySnapshot>(File.ReadAllText(snapshotPath), JsonOptions());
+                    // JSON «null»/битый снимок давал snapshot=null: захват молча шёл
+                    // без before/after-сравнения — как и опечатка в пути выше.
+                    snapshot = JsonSerializer.Deserialize<RegistryKeySnapshot>(File.ReadAllText(snapshotPath), JsonOptions())
+                        ?? throw new InvalidOperationException($"Не удалось прочитать снимок реестра: {snapshotPath}");
                 }
 
                 var count = RegistryGameCollector.CaptureGameRegistry(
@@ -318,7 +324,10 @@ public static class Cli
 
                     var loaded = ConfigStore.Load(destination);
                     var built = loaded.FindProfile(recipeProfile.Name);
-                    var res = PortableEngine.Execute(built, new ExecutionOptions(true, recipeMode), output.WriteLine);
+                    // --plan и здесь уважаем: манифест уже записан выше, но ссылки/reg
+                    // на живую систему в dry-run не ставим.
+                    var recipeApply = !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
+                    var res = PortableEngine.Execute(built, new ExecutionOptions(recipeApply, recipeMode), output.WriteLine);
                     return res.Success ? 0 : 2;
                 }
 
@@ -501,6 +510,7 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe --export-zip --package \"E:\\Programs\\Epic\" --out \"E:\\Archives\\Epic-portable.zip\"");
         output.WriteLine("  ClubPortableLinker.exe --apply --config profiles.json --profile BlueStacks --mode All");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --safe");
+        output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --plan   (показать план, ничего не менять)");
         output.WriteLine();
         output.WriteLine("Рецепты (переносимые шаблоны сборки):");
         output.WriteLine("  ClubPortableLinker.exe --save-recipe --package \"E:\\Programs\\Steam\"   (сохранить пакет как рецепт)");

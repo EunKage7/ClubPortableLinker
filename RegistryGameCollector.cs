@@ -42,11 +42,6 @@ public static partial class RegistryGameCollector
         return snapshot;
     }
 
-    public static int CaptureGameRegistry(string packageFolder, string profileName, string gameName, RegistryKeySnapshot? before, Action<string> log)
-    {
-        return CaptureGameRegistry(packageFolder, profileName, gameName, "", before, log);
-    }
-
     // gameFolder (путь установки игры) добавляется в токены: reg-ключи, чьё ЗНАЧЕНИЕ
     // содержит этот путь (InstallLocation=D:\OnlineGames\<игра> и т.п.), тоже попадут
     // в захват — игра определяется и по пути папки, не только по имени.
