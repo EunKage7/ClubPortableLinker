@@ -1337,8 +1337,11 @@ for %%a in (%*) do (
   if /I "%%~a"=="-sharedresources" set "RESOURCE_MODE=shared"
 )
 
-set "wmic_cmd=wmic useraccount where name='%username%' get sid /value"
-for /f "tokens=2 delims==" %%i in ('%wmic_cmd% 2^>nul ^| findstr /I "SID="') do set "sid=%%i"
+rem SID пользователя: wmic на актуальных Windows 11 удалён (ошибка тонула в 2>nul,
+rem и reg add в HKEY_USERS тихо не выполнялся). whoami встроен везде; csv — одна
+rem строка "user","SID", запятая в имени пользователя Windows невозможна.
+set "sid="
+for /f "tokens=2 delims=," %%i in ('whoami /user /fo csv /nh 2^>nul') do set "sid=%%~i"
 
 set "gamepath="
 for %%a in (%*) do (
@@ -2563,12 +2566,14 @@ exit /b 0
         foreach (var raw in OrderedPreExeValues(values))
         {
             var command = NormalizeLauncherBatchValue(raw);
-            var (exe, args) = SplitLauncherCommand(command);
+            var (exe, rawArgs) = SplitLauncherCommand(command);
             if (string.IsNullOrWhiteSpace(exe))
             {
                 continue;
             }
 
+            // Аргументы идут в start ВНЕ кавычек — та же санитизация, что у LauncherArgs.
+            var args = SanitizeLauncherArgs(rawArgs);
             script.AppendLine($"if exist \"{EscapeBatchQuoted(exe)}\" start \"\" \"{EscapeBatchQuoted(exe)}\" {args}".TrimEnd());
             script.AppendLine("timeout /t 1 /nobreak >nul 2>nul");
             count++;
@@ -2677,9 +2682,43 @@ exit /b 0
         return char.IsDigit(label[0]) ? "arg_" + label : "arg_" + label;
     }
 
+    // Значение из config.ini подставляется в батник ВНУТРИ кавычек. C-style «\"» cmd
+    // не понимает: его трекер кавычек переключается на КАЖДОЙ «"», строка рвалась,
+    // и «&»/«|» после разрыва исполнялись как отдельная команда. Правильно для cmd:
+    //  - «"» → «""» — cmd переключает кавычки дважды (состояние сохраняется),
+    //    а argv-парсер запускаемой программы (reg.exe, start) получает литеральную «"»;
+    //  - backslash'и перед «"» и в хвосте значения удваиваются, иначе argv-парсер
+    //    съедает закрывающую кавычку (классика: /d "C:\dir\" глотает « /f»).
     private static string EscapeBatchQuoted(string value)
     {
-        return value.Replace("\"", "\\\"");
+        if (string.IsNullOrEmpty(value))
+        {
+            return value ?? "";
+        }
+
+        var result = new StringBuilder(value.Length + 8);
+        var backslashes = 0;
+        foreach (var ch in value)
+        {
+            if (ch == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                result.Append('\\', backslashes * 2).Append("\"\"");
+            }
+            else
+            {
+                result.Append('\\', backslashes).Append(ch);
+            }
+
+            backslashes = 0;
+        }
+
+        return result.Append('\\', backslashes * 2).ToString();
     }
 
     // Аргументы запуска из внешнего config.ini идут в Run.bat как `start ... <args>`.

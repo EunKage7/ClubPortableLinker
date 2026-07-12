@@ -554,7 +554,7 @@ public static class PortableEngine
             .AppendLine()
             .AppendLine("rem --- Запуск основной программы ---")
             .AppendLine($"cd /d \"{batchWorkDir}\"")
-            .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"{batchExe}\" {batch.Arguments}".TrimEnd());
+            .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"{batchExe}\" {SanitizeBatchArguments(batch.Arguments)}".TrimEnd());
 
         if (profile.AllLinks().Any(l => l.Kind is LinkKind.Junction or LinkKind.SymlinkDir))
         {
@@ -611,7 +611,9 @@ public static class PortableEngine
             content.AppendLine("rem --- Закрыть процессы лаунчера ---");
             foreach (var name in exeNames)
             {
-                content.AppendLine($"taskkill /F /T /IM \"{name}\" >nul 2>nul");
+                // Имя файла может содержать литеральный '%' — внутри кавычек cmd всё равно
+                // раскрыл бы его как переменную.
+                content.AppendLine($"taskkill /F /T /IM \"{EscapeBatchPercent(name)}\" >nul 2>nul");
             }
             content.AppendLine();
         }
@@ -888,6 +890,20 @@ public static class PortableEngine
         return Array.IndexOf(allowed, v) >= 0 ? v : "demand";
     }
 
+    // Аргументы запуска из манифеста идут в start ВНЕ кавычек — убираем cmd-метасимволы
+    // (& | < > ^), которыми можно дописать произвольную команду (аналог SanitizeLauncherArgs
+    // в ini-ветке). '%' не трогаем: аргументы легально ссылаются на %*, %CPL_LAUNCH_ARGS%
+    // и другие env-переменные.
+    private static string SanitizeBatchArguments(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "";
+        }
+
+        return new string(value.Where(c => c is not ('&' or '|' or '<' or '>' or '^')).ToArray());
+    }
+
     // Имя службы/задачи/заголовка start подставляется в .cmd внутри кавычек — убираем
     // batch-метасимволы и кавычки, чтобы значение из манифеста не вырвалось из строки.
     // Имена служб/задач Windows эти символы и так не допускают, потерь нет.
@@ -926,11 +942,19 @@ public static class PortableEngine
 
             if (fullPath.StartsWith(normalizedRoot + "\\", StringComparison.OrdinalIgnoreCase))
             {
-                return token + "\\" + Path.GetRelativePath(normalizedRoot, fullPath);
+                return token + "\\" + EscapeBatchPercent(Path.GetRelativePath(normalizedRoot, fullPath));
             }
         }
 
-        return fullPath;
+        return EscapeBatchPercent(fullPath);
+    }
+
+    // Литеральный '%' в пути (например D:\Games\100%off) cmd раскрыл бы как переменную —
+    // экранируем %%. Применять ТОЛЬКО к литеральной части: токены (%PORTABLE_ROOT%,
+    // %LOCALAPPDATA% и т.п.) добавляются к результату уже ПОСЛЕ экранирования.
+    private static string EscapeBatchPercent(string value)
+    {
+        return value.Replace("%", "%%");
     }
 
     // Переписывает путь, лежащий под Source какой-либо ссылки, на её Target
@@ -998,7 +1022,7 @@ public static class PortableEngine
             return ToKnownFolderBatchPath(fullPath);
         }
 
-        return "%PORTABLE_ROOT%" + Path.GetRelativePath(rootWithoutSlash, fullPath);
+        return "%PORTABLE_ROOT%" + EscapeBatchPercent(Path.GetRelativePath(rootWithoutSlash, fullPath));
     }
 
     private static void MoveDirectoryResilient(string source, string target, Action<string> log)
