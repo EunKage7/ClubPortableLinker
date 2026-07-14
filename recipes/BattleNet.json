@@ -10,7 +10,7 @@
   ],
   "RegistryFiles": [],
   "Batches": [
-    { "Name": "Battle.net", "Path": "{portableRoot}\\Run.cmd", "TargetExe": "%ProgramFiles(x86)%\\Battle.net\\Battle.net.exe", "Arguments": "%*", "WorkingDirectory": "%ProgramFiles(x86)%\\Battle.net" }
+    { "Name": "Battle.net", "Path": "{portableRoot}\\Run.bat", "TargetExe": "%ProgramFiles(x86)%\\Battle.net\\Battle.net.exe", "Arguments": "%*", "WorkingDirectory": "%ProgramFiles(x86)%\\Battle.net" }
   ],
   "Tasks": [],
   "Services": [],

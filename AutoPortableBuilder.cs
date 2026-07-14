@@ -1009,7 +1009,7 @@ public static partial class AutoPortableBuilder
             profile.Batches.Add(new BatchRule
             {
                 Name = "BlueStacks Multi-Instance",
-                Path = @"{portableRoot}\.portable\Tools\MultiInstanceManager.cmd",
+                Path = @"{portableRoot}\.portable\Tools\MultiInstanceManager.bat",
                 TargetExe = multiInstance,
                 Arguments = "%*",
                 WorkingDirectory = programFiles

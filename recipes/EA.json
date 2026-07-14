@@ -10,7 +10,7 @@
   ],
   "RegistryFiles": [],
   "Batches": [
-    { "Name": "EA", "Path": "{portableRoot}\\Run.cmd", "TargetExe": "%ProgramFiles%\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe", "Arguments": "%*", "WorkingDirectory": "%ProgramFiles%\\Electronic Arts\\EA Desktop\\EA Desktop" }
+    { "Name": "EA", "Path": "{portableRoot}\\Run.bat", "TargetExe": "%ProgramFiles%\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe", "Arguments": "%*", "WorkingDirectory": "%ProgramFiles%\\Electronic Arts\\EA Desktop\\EA Desktop" }
   ],
   "Tasks": [],
   "Services": [],

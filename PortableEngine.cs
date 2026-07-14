@@ -463,7 +463,7 @@ public static class PortableEngine
         var batchExe = ToBatchPath(exe, profile);
         var batchWorkDir = ToBatchPath(workDir, profile);
 
-        // Батч может лежать НЕ в корне пакета (напр. .portable\Tools\*.cmd у BlueStacks).
+        // Батч может лежать НЕ в корне пакета (напр. .portable\Tools\*.bat у BlueStacks).
         // Тогда %~dp0 — это НЕ корень пакета, и все %~dp0-пути в шаблоне ломались бы:
         // relink снёс бы живые junction и пересоздал их на несуществующие цели.
         // Поэтому PORTABLE_ROOT считаем от реального расположения батча, а все пути

@@ -15,6 +15,9 @@
     <None Update="README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- GUIDE.md едет с программой: кнопка «?» в шапке открывает его. -->
     <None Update="GUIDE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Готовые рецепты едут рядом с exe (папка recipes) — иначе publish уходил
+         на другой сервер без них или со старыми копиями. -->
+    <None Include="recipes\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
