@@ -314,7 +314,7 @@ public partial class Form1
     // Итог операции всплывает справа внизу: оператор видит результат там, где работает,
     // а не ищет строку в журнале. Вызывается из Append по итоговым строкам (✔ / ✖ / ⚠️),
     // поэтому каждая операция получает тост без правки её кода.
-    private void Toast(ToastKind kind, string title, string text = "")
+    private void Toast(ToastKind kind, string title, string text = "", Action? onClick = null)
     {
         if (IsDisposed || !IsHandleCreated || !Visible || WindowState == FormWindowState.Minimized || UiSelfTest.Running)
         {
@@ -329,7 +329,7 @@ public partial class Form1
                 _toasts.RemoveAt(0);
             }
 
-            var toast = new ToastForm(kind, title, text);
+            var toast = new ToastForm(kind, title, text) { ClickAction = onClick };
             toast.FormClosed += (_, _) =>
             {
                 _toasts.Remove(toast);
@@ -407,7 +407,7 @@ public partial class Form1
         else if (message.StartsWith('✖'))
         {
             var (title, text) = Split(message.TrimStart('✖', ' '));
-            Toast(ToastKind.Error, title, text);
+            ErrorToast(message, title, text);
         }
         else if (message.StartsWith("⚠"))
         {
@@ -416,8 +416,22 @@ public partial class Form1
         }
         else if (message.StartsWith("ОШИБКА:", StringComparison.Ordinal))
         {
-            Toast(ToastKind.Error, "Ошибка", message["ОШИБКА:".Length..].Trim());
+            ErrorToast(message, "Ошибка", message["ОШИБКА:".Length..].Trim());
         }
+    }
+
+    // Тост ошибки несёт первый шаг решения; клик по нему открывает раздел справки.
+    private void ErrorToast(string message, string title, string text)
+    {
+        var help = ErrorHelp.Find(message, isError: true);
+        if (help is null)
+        {
+            Toast(ToastKind.Error, title, text);
+            return;
+        }
+
+        var body = string.IsNullOrWhiteSpace(text) ? "→ " + help.Steps[0] : text + "\n→ " + help.Steps[0];
+        Toast(ToastKind.Error, title, body, () => OpenGuide(help.GuideSection));
     }
 
     private sealed class ToastForm : Form
@@ -494,7 +508,7 @@ public partial class Form1
             var h = 14 + TextRenderer.MeasureText(_title, bold, new Size(textW, 999), TextFormatFlags.WordBreak).Height;
             if (!string.IsNullOrEmpty(_text))
             {
-                h += 2 + Math.Min(60, TextRenderer.MeasureText(_text, Font, new Size(textW, 999), TextFormatFlags.WordBreak).Height);
+                h += 2 + Math.Min(96, TextRenderer.MeasureText(_text, Font, new Size(textW, 999), TextFormatFlags.WordBreak).Height);
             }
 
             return Math.Max(62, h + 18);
@@ -532,7 +546,15 @@ public partial class Form1
             base.OnMouseLeave(e);
         }
 
-        protected override void OnClick(EventArgs e) { Dismiss(); base.OnClick(e); }
+        /// <summary>Что сделать по клику (кроме закрытия) — например, открыть справку.</summary>
+        public Action? ClickAction { get; init; }
+
+        protected override void OnClick(EventArgs e)
+        {
+            try { ClickAction?.Invoke(); } catch { /* тост не роняет окно */ }
+            Dismiss();
+            base.OnClick(e);
+        }
 
         private long _closingAt;
 
@@ -717,6 +739,13 @@ public partial class Form1
     // где мышь лагает; раньше без мыши переключиться между вкладками было нельзя.
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // F1 — справка; если в журнале недавно была ошибка — сразу на разделе с её решением.
+        if (keyData == Keys.F1)
+        {
+            OpenGuide(_lastErrorHelp?.GuideSection);
+            return true;
+        }
+
         if ((keyData & Keys.Control) == Keys.Control && (keyData & (Keys.Alt | Keys.Shift)) == 0)
         {
             var key = keyData & Keys.KeyCode;
@@ -848,10 +877,50 @@ public partial class Form1
             Font = new Font("Segoe UI", 9F);
         }
 
+        // Число «досчитывает» до нового значения (easeOut, ~450 мс) — плитка оживает при
+        // проверке пакетов, а не перескакивает цифрой.
+        private float _shown;
+        private float _countFrom;
+        private long _countStart;
+        private System.Windows.Forms.Timer? _countTimer;
+
         public int Value
         {
             get => _value;
-            set { if (_value != value) { _value = value; Invalidate(); } }
+            set
+            {
+                if (_value == value) { return; }
+                _value = value;
+                if (UiSelfTest.Running || !IsHandleCreated)
+                {
+                    _shown = value;
+                    Invalidate();
+                    return;
+                }
+
+                _countFrom = _shown;
+                _countStart = Environment.TickCount64;
+                if (_countTimer is null)
+                {
+                    _countTimer = new System.Windows.Forms.Timer { Interval = 16 };
+                    _countTimer.Tick += (_, _) =>
+                    {
+                        var t = Math.Clamp((Environment.TickCount64 - _countStart) / 450f, 0f, 1f);
+                        var p = 1f - (float)Math.Pow(1f - t, 3);
+                        _shown = _countFrom + (_value - _countFrom) * p;
+                        if (t >= 1f) { _shown = _value; _countTimer!.Stop(); }
+                        Invalidate();
+                    };
+                }
+
+                _countTimer.Start();
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { _countTimer?.Dispose(); }
+            base.Dispose(disposing);
         }
 
         public bool Active
@@ -902,7 +971,7 @@ public partial class Form1
             TextRenderer.DrawText(g, _title, Font, new Rectangle(16, body.Y + 9, Width - 24, 20), TextMuted,
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             using var big = new Font("Segoe UI", 18F, FontStyle.Bold);
-            var number = _value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var number = ((int)Math.Round(_shown)).ToString(System.Globalization.CultureInfo.InvariantCulture);
             var numberRect = new Rectangle(14, body.Y + 27, Width - 24, Height - 33);
             const TextFormatFlags numberFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(g, number, big, new Rectangle(numberRect.X + 1, numberRect.Y + 2, numberRect.Width, numberRect.Height),

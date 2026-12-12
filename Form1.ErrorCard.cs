@@ -197,7 +197,9 @@ public partial class Form1
             background: CardGradBottom, border: Surface2);
         advice.Margin = new Padding(24, 16, 24, 0);
 
-        var actions = ErrorActions(dialog, retry);
+        // «Как исправить» — раздел справки с полными шагами для этой ошибки.
+        var help = ErrorHelp.Find(details.Title + " " + string.Join(" ", details.Lines), isError: true);
+        var actions = ErrorActions(dialog, retry, help?.GuideSection);
 
         var body = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(24, 0, 24, 0) };
         body.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent });
@@ -214,7 +216,7 @@ public partial class Form1
         dialog.ShowDialog(this);
     }
 
-    private Control ErrorActions(Form dialog, Action? retry)
+    private Control ErrorActions(Form dialog, Action? retry, string? guideSection = null)
     {
         var row = new Panel { Dock = DockStyle.Bottom, Height = 76, BackColor = Color.Transparent, Padding = new Padding(24, 20, 24, 20) };
 
@@ -261,7 +263,18 @@ public partial class Form1
         journal.Left = left;
         journal.Click += (_, _) => { dialog.Close(); OpenFullLog(); };
         buttons.Controls.Add(journal);
-        buttons.Width = left + journal.Width;
+        left += journal.Width + 10;
+
+        var howTo = SecondaryButton("      Как исправить");
+        howTo.Width = TextRenderer.MeasureText("      Как исправить", howTo.Font).Width + 28;
+        howTo.Height = 40;
+        howTo.Radius = 10;
+        howTo.Left = left;
+        howTo.Glyph = "help-circle";
+        howTo.GlyphColor = Info;
+        howTo.Click += (_, _) => { dialog.Close(); OpenGuide(guideSection ?? "Если что-то пошло не так"); };
+        buttons.Controls.Add(howTo);
+        buttons.Width = left + howTo.Width;
 
         row.Controls.Add(buttons);
         return row;

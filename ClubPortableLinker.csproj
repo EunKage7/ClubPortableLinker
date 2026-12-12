@@ -26,9 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- GUIDE.md едет с программой: кнопка «?» в шапке открывает его. -->
-    <None Update="GUIDE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Гайд вшит в exe ресурсом и показывается встроенной справкой (кнопка «?», F1).
+         Раньше GUIDE.md и README.md копировались рядом с exe: файлы терялись при переносе
+         exe на другой сервер, а открывались «Блокнотом» голой разметкой. -->
+    <EmbeddedResource Include="GUIDE.md" LogicalName="ClubPortableLinker.GUIDE.md" />
     <!-- Обёртка для скриптов: cmd.exe дожидается GUI-процесса и возвращает его код выхода
          (PowerShell при прямом вызове exe не ждёт и не отдаёт $LASTEXITCODE). -->
     <None Include="cpl.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

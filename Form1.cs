@@ -722,7 +722,7 @@ public partial class Form1 : Form
         help.Size = new Size(34, 34);
         help.Margin = new Padding(8, 0, 0, 0);
         help.Click += (_, _) => OpenGuide();
-        _tips.SetToolTip(help, "Открыть гайд (GUIDE.md): сборка, применение, игры и reg");
+        _tips.SetToolTip(help, "Справка (F1): сборка, применение, игры и reg, что делать при ошибках");
         pills.Controls.Add(help);
 
         // Игровой диск — ЖИВАЯ пилюля: в клубе D:/E: физически переключают, и пропавший
@@ -756,27 +756,6 @@ public partial class Form1 : Form
         return header;
     }
 
-    private void OpenGuide()
-    {
-        try
-        {
-            var dir = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
-            var guide = Path.Combine(dir, "GUIDE.md");
-            if (File.Exists(guide))
-            {
-                Process.Start(new ProcessStartInfo(guide) { UseShellExecute = true });
-                return;
-            }
-
-            MessageBox.Show(this,
-                "GUIDE.md не найден рядом с программой.\n\nКоротко: «① Создать пакет» — собрать портабл (данные переезжают на игровой диск, на C: остаются ссылки); «② Применить/Проверить» — применить и проверить готовый пакет; «③ Игры и reg» — затащить регистрацию игры (D:\\Games) в пакет; «④ Библиотека» — каталог собранных пакетов. В клубе запуск — Run.bat из корня пакета.",
-                "Справка", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            Append("ОШИБКА: не удалось открыть гайд — " + ex.Message);
-        }
-    }
 
     private void UpdateDiskPill()
     {
@@ -862,6 +841,7 @@ public partial class Form1 : Form
             WrapContents = false,
             BackColor = Color.Transparent
         };
+        _navSlide = new SlideHighlight(nav) { Indicator = true, Glow = true, Radius = 8 };
         nav.Controls.Add(NavButton("Создать пакет", 0, "plus-square", "1"));
         nav.Controls.Add(NavButton("Применить / Проверить", 1, "check-circle", "2"));
         nav.Controls.Add(NavButton("Игры и reg", 2, "gamepad", "3"));
@@ -947,7 +927,7 @@ public partial class Form1 : Form
         _log.ScrollBars = RichTextBoxScrollBars.Vertical;
         _log.ReadOnly = true;
         _log.WordWrap = true;
-        _log.Font = new Font("Consolas", 9.4F);
+        _log.Font = new Font(UiFonts.Text, 9.5F);
         _log.BackColor = LogBg;
         _log.ForeColor = LogFg;
         _log.BorderStyle = BorderStyle.None;
@@ -976,7 +956,27 @@ public partial class Form1 : Form
         _filterSuccess.Height = 28;
         _filterSuccess.Click += (_, _) => SetLogFilter(LogKind.Success);
         _tips.SetToolTip(_filterSuccess, "Только успешно завершённые шаги.");
-        filters.Controls.Add(ButtonGrid(_filterAll, _filterErrors, _filterSuccess));
+        // Сегментный переключатель: общая «дорожка» и подложка, которая едет к выбранному
+        // фильтру и перекрашивается в его цвет (как вкладки на макете с плитками игр).
+        var filterGrid = (TableLayoutPanel)ButtonGrid(_filterAll, _filterErrors, _filterSuccess);
+        filterGrid.Padding = new Padding(3);
+        foreach (var segment in new[] { _filterAll, _filterErrors, _filterSuccess })
+        {
+            segment.Margin = new Padding(1, 0, 1, 0);
+            segment.BorderThickness = 0;
+            segment.Radius = 7;
+            segment.Height = 22;
+        }
+
+        _filterSlide = new SlideHighlight(filterGrid)
+        {
+            Track = Surface2,
+            TrackBorder = Border,
+            TrackRadius = 10,
+            Radius = 7,
+            Outline = true
+        };
+        filters.Controls.Add(filterGrid);
 
         var header = new Panel
         {
@@ -3793,6 +3793,9 @@ public partial class Form1 : Form
             "Найдено на этом ПК       " + _platformsFoundHere;
     }
 
+    private SlideHighlight? _navSlide;
+    private SlideHighlight? _filterSlide;
+
     private void SelectTab(int index)
     {
         if (_tabs is null || index < 0 || index >= _tabs.TabPages.Count)
@@ -3800,7 +3803,15 @@ public partial class Form1 : Form
             return;
         }
 
-        _tabs.SelectedIndex = index;
+        if (_tabs.SelectedIndex == index)
+        {
+            UpdateNavigation();
+            return;
+        }
+
+        // Старая страница растворяется поверх новой (Form1.Motion.cs).
+        var tabs = _tabs;
+        CrossfadeTo(tabs.Parent ?? tabs, () => tabs.SelectedIndex = index);
         UpdateNavigation();
     }
 
@@ -3821,10 +3832,16 @@ public partial class Form1 : Form
             button.ForeColor = active ? Accent : TextPrimary;
             if (button is RoundedButton rounded)
             {
-                rounded.BackColor = active ? AccentSoft : ControlBg;
-                rounded.HoverBackColor = active ? AccentSoft : ControlHover;
-                rounded.Indicator = active ? Accent : Color.Empty;
+                // Подложку активного пункта рисует скользящее выделение (_navSlide), сама
+                // кнопка прозрачна: под курсором у неактивной проступает лёгкий ховер.
+                rounded.BackColor = Color.FromArgb(0, ControlHover);
+                rounded.HoverBackColor = active ? Color.FromArgb(0, ControlHover) : ControlHover;
+                rounded.Indicator = Color.Empty;
                 rounded.Invalidate();
+                if (active)
+                {
+                    _navSlide?.MoveTo(rounded, AccentSoft, animate: true);
+                }
             }
         }
     }
@@ -4786,6 +4803,19 @@ public partial class Form1 : Form
         // срезом по своей позиции, и углы сливаются с фоном пиксель-в-пиксель при
         // любых цветах. Иначе — сплошной фон родителя.
         private void PaintBackdrop(Graphics g)
+        {
+            // Кнопка в группе со скользящей подложкой (меню, фильтры журнала): фон и кусок
+            // подложки рисует группа — так подложка непрерывно «едет» под кнопками.
+            if (SlideHighlight.TryGet(Parent, out var slide))
+            {
+                slide.PaintChildBackdrop(g, this, PaintBackdropCore);
+                return;
+            }
+
+            PaintBackdropCore(g);
+        }
+
+        private void PaintBackdropCore(Graphics g)
         {
             Color top = Color.Empty, bottom = Color.Empty;
             var ancHeight = 0;
@@ -6498,7 +6528,8 @@ public partial class Form1 : Form
 
         // Открытое окно полного журнала держим живым: раньше оно было снимком на момент
         // открытия и не менялось до закрытия — оператор смотрел на утренний журнал весь день.
-        AppendToFullLog(line, message);
+        var stamp = DateTime.Now.ToString("HH:mm:ss");
+        AppendToFullLog(stamp, message);
 
         var kind = ClassifyLogKind(message);
         if (kind == LogKind.Error) { _logErrors++; }
@@ -6525,19 +6556,16 @@ public partial class Form1 : Form
         // все») RichTextBox накапливал мегабайты RTF и каждый Append подлагивал.
         // Режем чанком до 2500, а не по строке за раз — чтобы не платить за трим на
         // каждом вызове. Полная история остаётся в файле лога (_logFile).
-        if (_log.Lines.Length > 3000)
+        // Строк в RichTextBox теперь больше записей (воздух между записями, подсказки).
+        if (_log.Lines.Length > 6000)
         {
-            var cut = _log.GetFirstCharIndexFromLine(_log.Lines.Length - 2500);
+            var cut = _log.GetFirstCharIndexFromLine(_log.Lines.Length - 5000);
             _log.Select(0, cut);
             _log.SelectedText = string.Empty;
         }
 
-        // Подсветка по смыслу: ошибки видно сразу, не вычитывая весь журнал.
-        _log.SelectionStart = _log.TextLength;
-        _log.SelectionLength = 0;
-        _log.SelectionColor = ClassifyLogColor(message);
-        _log.AppendText(line);
-        _log.SelectionColor = _log.ForeColor;
+        // Запись журнала: время, значок, текст, подсказка под ошибкой (Form1.Journal.cs).
+        WriteLogEntry(_log, stamp, message, hints: true);
         _log.SelectionStart = _log.TextLength;
         _log.ScrollToCaret();
 
@@ -6570,23 +6598,20 @@ public partial class Form1 : Form
     {
         _log.SuspendLayout();
         _log.Clear();
+        _hintShownAt.Clear();
+        _logEntryNo = 0;
         foreach (var line in _logLines)
         {
-            // В накопленном виде строка уже с меткой времени — тип берём из тела сообщения.
-            var body = line.Length > 11 ? line[11..] : line;
+            var (time, body) = ParseLogLine(line);
             var kind = ClassifyLogKind(body);
             if (_logFilter != LogKind.Any && kind != _logFilter)
             {
                 continue;
             }
 
-            _log.SelectionStart = _log.TextLength;
-            _log.SelectionLength = 0;
-            _log.SelectionColor = ClassifyLogColor(body);
-            _log.AppendText(line);
+            WriteLogEntry(_log, time, body, hints: true);
         }
 
-        _log.SelectionColor = _log.ForeColor;
         _log.SelectionStart = _log.TextLength;
         _log.ScrollToCaret();
         _log.ResumeLayout();
@@ -6623,10 +6648,15 @@ public partial class Form1 : Form
                  })
         {
             var on = _logFilter == kind;
-            button.BackColor = on ? active : ControlBg;
-            button.HoverBackColor = on ? active : ControlHover;
-            button.ForeColor = on ? OnAccent : TextMuted;
-            button.BorderColor = on ? active : Border;
+            button.BackColor = Color.FromArgb(0, Surface2);
+            button.HoverBackColor = on ? Color.FromArgb(0, Surface2) : DesignKit.Blend(TextPrimary, Surface2, 0.06);
+            button.ForeColor = on ? active : TextMuted;
+            button.HoverForeColor = on ? active : TextPrimary;
+            button.Invalidate();
+            if (on)
+            {
+                _filterSlide?.MoveTo(button, DesignKit.Blend(active, Surface2, 0.24), animate: true);
+            }
         }
     }
 
@@ -6915,21 +6945,17 @@ public partial class Form1 : Form
         box.Clear();
         foreach (var line in _logLines)
         {
-            var body = line.Length > 11 ? line[11..] : line;
-            box.SelectionStart = box.TextLength;
-            box.SelectionLength = 0;
-            box.SelectionColor = ClassifyLogColor(body);
-            box.AppendText(line);
+            var (time, body) = ParseLogLine(line);
+            WriteLogEntry(box, time, body, hints: false);
         }
 
-        box.SelectionColor = box.ForeColor;
         box.SelectionStart = box.TextLength;
         box.ScrollToCaret();
         box.ResumeLayout();
     }
 
     // Дописать свежую строку в открытое окно полного журнала (если оно открыто).
-    private void AppendToFullLog(string line, string message)
+    private void AppendToFullLog(string time, string message)
     {
         if (_fullLogBox is not { IsDisposed: false } box)
         {
@@ -6938,11 +6964,7 @@ public partial class Form1 : Form
 
         try
         {
-            box.SelectionStart = box.TextLength;
-            box.SelectionLength = 0;
-            box.SelectionColor = ClassifyLogColor(message);
-            box.AppendText(line);
-            box.SelectionColor = box.ForeColor;
+            WriteLogEntry(box, time, message, hints: false);
         }
         catch (ObjectDisposedException)
         {
@@ -6986,7 +7008,7 @@ public partial class Form1 : Form
             Dock = DockStyle.Fill,
             ScrollBars = RichTextBoxScrollBars.Both,
             WordWrap = true,
-            Font = new Font("Consolas", 9.6F),
+            Font = new Font(UiFonts.Text, 10F),
             BackColor = LogBg,
             ForeColor = LogFg,
             BorderStyle = BorderStyle.None
