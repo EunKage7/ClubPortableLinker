@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace ClubPortableLinker;
 
@@ -248,11 +248,44 @@ public static class ReadinessAudit
         }
     }
 
+    private static HashSet<string> SelfInstalledServices(AppProfile profile)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var root = PathTokens.Expand(profile.PortableRoot, profile);
+            var scripts = new List<string> { Path.Combine(root, "Run.bat") };
+            var portable = Path.Combine(root, ConfigStore.PortableDirectoryName);
+            if (Directory.Exists(portable))
+            {
+                scripts.AddRange(Directory.EnumerateFiles(portable, "*.bat", SearchOption.TopDirectoryOnly));
+            }
+
+            foreach (var script in scripts.Where(File.Exists))
+            {
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                             File.ReadAllText(script), @"(?im)^\s*sc(?:\.exe)?\s+create\s+""?([A-Za-z0-9_.-]+)"))
+                {
+                    names.Add(m.Groups[1].Value);
+                }
+            }
+        }
+        catch
+        {
+            // не прочитали скрипты — считаем, что пакет ничего сам не ставит
+        }
+
+        return names;
+    }
+
     // Службы и драйверы: пакет их переносит reg-файлом, но на клиенте они должны быть
     // зарегистрированы и запущены. Античиты (EAC, BattlEye, FACEIT) и драйверы эмуляторов
     // живут именно тут, и без них программа стартует «вроде нормально», а игра не пускает.
     private static void DetectServices(AppProfile profile, List<ImageRequirement> imageNeeds)
     {
+        // Службы, которые пакет ставит сам (sc create в Run.bat / PreRun), в образ не нужны:
+        // так делает BlueStacks — на чужом ПК и после отката CCBoot драйвер ставится на запуске.
+        var selfInstalled = SelfInstalledServices(profile);
         foreach (var regFile in profile.RegistryFiles ?? [])
         {
             var path = PathTokens.Expand(regFile, profile);
@@ -276,7 +309,7 @@ public static class ReadinessAudit
                     var tail = key[(idx + "\\Services\\".Length)..];
                     var name = tail.Split('\\')[0];
 
-                    if (!string.IsNullOrWhiteSpace(name))
+                    if (!string.IsNullOrWhiteSpace(name) && !selfInstalled.Contains(name))
                     {
                         AddRequirement(imageNeeds, "служба", name, [Path.GetFileName(path)]);
                     }

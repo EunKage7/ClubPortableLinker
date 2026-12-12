@@ -262,7 +262,7 @@ public partial class Form1
             DesignKit.Glyph(e.Graphics, "zakat", new RectangleF(zakat.Width - w - 26, (zakat.Height - 16) / 2f, 16, 16), TextFaint, 2f);
         };
         zakat.Click += (_, _) => ShowAbout();
-        _tips.SetToolTip(zakat, "О программе");
+        _tips.SetToolTip(zakat, "Об авторе");
 
         footer.Controls.Add(_footerLine);
         footer.Controls.Add(_footerDot);
@@ -661,76 +661,6 @@ public partial class Form1
             if (disposing) { _timer.Dispose(); }
             base.Dispose(disposing);
         }
-    }
-
-    // ---------- «О программе» со знаком автора ----------
-
-    private void ShowAbout()
-    {
-        using var dialog = new Form
-        {
-            Text = "О программе",
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false,
-            MinimizeBox = false,
-            ShowInTaskbar = false,
-            StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(420, 300),
-            BackColor = Surface,
-            ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 9.5F)
-        };
-        dialog.HandleCreated += (_, _) =>
-        {
-            try
-            {
-                var dark = 1;
-                DwmSetWindowAttribute(dialog.Handle, 20, ref dark, sizeof(int));
-                var caption = ToColorRef(Surface);
-                DwmSetWindowAttribute(dialog.Handle, 35, ref caption, sizeof(int));
-            }
-            catch
-            {
-                // без тёмного заголовка — не критично
-            }
-        };
-
-        var version = typeof(Form1).Assembly.GetName().Version?.ToString(3) ?? "";
-        dialog.Paint += (_, e) =>
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var tile = new SolidBrush(AccentSoft))
-            using (var tilePath = DesignKit.RoundedRect(new RectangleF(170, 28, 80, 80), 18))
-            using (var pen = new Pen(Accent))
-            {
-                g.FillPath(tile, tilePath);
-                g.DrawPath(pen, tilePath);
-            }
-
-            DesignKit.Glyph(g, "zakat", new RectangleF(186, 44, 48, 48), Accent, 2.2f);
-
-            void Center(string text, Font font, Color color, int y)
-            {
-                TextRenderer.DrawText(g, text, font, new Rectangle(0, y, dialog.ClientSize.Width, 30), color,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
-            }
-
-            using var big = new Font("Segoe UI", 14F, FontStyle.Bold);
-            Center("Club Portable Linker" + (string.IsNullOrEmpty(version) ? "" : " " + version), big, TextPrimary, 124);
-            Center("Автор — Закат", dialog.Font, Accent, 158);
-            Center("Portable-пакеты, junction и реестр для CCBoot-клубов.", dialog.Font, TextMuted, 192);
-            Center(".NET 8 · WinForms · один exe без зависимостей", dialog.Font, TextFaint, 214);
-        };
-
-        var ok = MainButton("Закрыть");
-        ok.Size = new Size(120, 34);
-        ok.Location = new Point((dialog.ClientSize.Width - 120) / 2, 248);
-        ok.Click += (_, _) => dialog.Close();
-        dialog.Controls.Add(ok);
-        dialog.AcceptButton = ok;
-        dialog.CancelButton = ok;
-        dialog.ShowDialog(this);
     }
 
     // ---------- Горячие клавиши ----------

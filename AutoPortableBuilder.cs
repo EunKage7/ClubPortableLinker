@@ -2305,7 +2305,7 @@ public static partial class AutoPortableBuilder
         return true;
     }
 
-    private static void WriteBlueStacksPreRun(string portableRoot, string fallbackInstance, Action<string> log)
+    internal static void WriteBlueStacksPreRun(string portableRoot, string fallbackInstance, Action<string> log)
     {
         Directory.CreateDirectory(Path.Combine(portableRoot, ConfigStore.PortableDirectoryName));
 
@@ -2435,8 +2435,30 @@ if ($pick) {
         var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
         // setlocal здесь НЕЛЬЗЯ: BS_INSTANCE должна пережить возврат в Run.bat и дожить
         // до строки запуска HD-Player.exe.
+        // Движок BlueStacks на ЭТОМ ПК (2026-12-12, живой тест «перенос на чистый ПК»).
+        // Установщик регистрирует COM-классы движка (BstkSVC — это VirtualBox: 5 CLSID,
+        // TypeLib, 224 Interface) и службу-драйвер BlueStacksDrv_nxt. В пакет это не попадает,
+        // а импорт reg-ветки службы не помогает: Windows видит службу, созданную через реестр,
+        // только после перезагрузки — а на CCBoot перезагрузка откатывает реестр. Итог на
+        // чужом ПК: «Упс! BlueStacks не смог запуститься». Регистрируем сами, если чего-то нет.
+        // Именно batch, а не PowerShell: без этого шага BlueStacks не стартует вообще, а
+        // PowerShell на клубных ПК бывает заблокирован политикой.
         var batch = """
 @echo off
+set "BS_DIR=%ProgramFiles%\BlueStacks_nxt"
+if not exist "%BS_DIR%\HD-Player.exe" goto :bs_engine_done
+reg query "HKLM\SOFTWARE\Classes\CLSID\{B584BAC7-D01F-49CF-A766-EB4C90CD3134}\LocalServer32" >nul 2>nul && goto :bs_com_ok
+echo [пакет] Регистрирую движок BlueStacks на этом ПК...
+"%BS_DIR%\BstkSVC.exe" /RegServer >nul 2>nul
+regsvr32 /s "%BS_DIR%\BstkC.dll"
+regsvr32 /s "%BS_DIR%\BstkProxyStub.dll"
+:bs_com_ok
+sc query BlueStacksDrv_nxt >nul 2>nul && goto :bs_drv_ok
+echo [пакет] Ставлю драйвер BlueStacks на этом ПК...
+sc create BlueStacksDrv_nxt type= kernel start= auto error= normal binPath= "%BS_DIR%\BstkDrv_nxt.sys" DisplayName= "BlueStacks Hypervisor_nxt" >nul 2>nul
+:bs_drv_ok
+sc start BlueStacksDrv_nxt >nul 2>nul
+:bs_engine_done
 if exist "%~dp0BlueStacksPreRun.ps1" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0BlueStacksPreRun.ps1" >nul 2>nul
 set "BS_INSTANCE=__FALLBACK_INSTANCE__"
 rem Значение уходит в строку запуска Run.bat ВНЕ кавычек, поэтому проверяем его здесь, на
