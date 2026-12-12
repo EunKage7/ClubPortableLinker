@@ -1,78 +1,179 @@
+﻿using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ClubPortableLinker;
 
 static class Program
 {
+    // Приложение собрано как WinExe (GUI-подсистема) — иначе при обычном запуске мигало бы
+    // окно консоли. Но у GUI-процесса нет присоединённой консоли, поэтому в CLI-режиме
+    // прицепляемся к консоли РОДИТЕЛЯ: без этого вывод не доходил до оператора вовсе, а
+    // Console.OutputEncoding = UTF8 всегда падал в IOException и текст уходил в cp1251
+    // (кракозябры в отчётах и логах у любого потребителя).
+    private const int AttachParentProcess = -1;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetFileType(IntPtr hFile);
+
+    private const int StdOutputHandle = -11;
+    private const uint FileTypeChar = 0x0002;   // консоль
+    private const uint FileTypeUnknown = 0x0000;
+
+    // Вывод уже перенаправлен (pipe/файл), если stdout — валидный хэндл и это НЕ консоль.
+    private static bool IsOutputRedirected()
+    {
+        try
+        {
+            var handle = GetStdHandle(StdOutputHandle);
+            if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+            {
+                return false;
+            }
+
+            var type = GetFileType(handle);
+            return type != FileTypeChar && type != FileTypeUnknown;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length >= 1 && args[0] == "--render-ui")
+        // Визуальный автотест интерфейса (ops\ROADMAP.md, этап 1). Не часть CLI-контракта
+        // программы — служебный режим для tools\ui-shots.ps1, поэтому перехватываем ДО Cli.Run
+        // с его whitelist флагов. Ничего в системе не меняет: строит окно и снимает его.
+        if (args.Length > 0 && args[0].Equals("--ui-selftest", StringComparison.OrdinalIgnoreCase))
         {
-            ApplicationConfiguration.Initialize();
-            var outPath = args.Length >= 2 ? args[1] : "ui.png";
-            var w = args.Length >= 3 && int.TryParse(args[2], out var pw) ? pw : 1480;
-            var h = args.Length >= 4 && int.TryParse(args[3], out var ph) ? ph : 920;
-            var tab = args.Length >= 5 && int.TryParse(args[4], out var pt) ? pt : 0;
-            using var form = new Form1();
-            form.StartPosition = FormStartPosition.Manual;
-            form.Location = new System.Drawing.Point(-4000, -4000);
-            form.Size = new System.Drawing.Size(w, h);
-            form.Show();
-            form.SelectTabForRender(tab);
-            // Пятый доп-аргумент "hover" — отрисовать все кнопки в hover-состоянии
-            // (для визуальной проверки углов скруглённых кнопок при наведении).
-            if (args.Length >= 6 && args[5] == "hover") form.DevForceHoverForRender();
-            for (var i = 0; i < 8; i++) Application.DoEvents();
-            using var bmp = new System.Drawing.Bitmap(form.ClientSize.Width, form.ClientSize.Height);
-            form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height));
-            bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
-            form.Close();
-            return 0;
+            ConfigureCliOutput();
+            return UiSelfTest.Run(args);
         }
 
-        if (args.Length >= 1 && args[0] == "--render-icon")
+        // Живая проверка оболочки (тосты, шторка журнала, Ctrl+цифры): снимки ЭКРАНА, потому
+        // что тосты — отдельные окна и в PrintWindow главного окна не попадают.
+        if (args.Length > 0 && args[0].Equals("--shell-demo", StringComparison.OrdinalIgnoreCase))
         {
-            var outPath = args.Length >= 2 ? args[1] : "icon.png";
-            Form1.RenderIconStripForDev(outPath);
-            return 0;
-        }
-
-        if (args.Length >= 1 && args[0] == "--make-ico")
-        {
-            var outPath = args.Length >= 2 ? args[1] : "ClubPortableLinker.ico";
-            Form1.WriteIcoFile(outPath);
-            Console.WriteLine($"ICO: {outPath}");
-            return 0;
+            ConfigureCliOutput();
+            return Form1.ShellDemo(args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "shell-demo"));
         }
 
         if (args.Length > 0)
         {
-            ConfigureCliEncoding();
-        }
-
-        if (args.Length > 0)
-        {
+            ConfigureCliOutput();
             return Cli.Run(args, Console.Out, Console.Error);
         }
 
         ApplicationConfiguration.Initialize();
+        InstallCrashLog();
         Application.Run(new Form1());
+        AppendCrashLog("выход: Application.Run завершился штатно");
         return 0;
     }
 
-    private static void ConfigureCliEncoding()
+    // Чёрный ящик окна. На клубном сервере некому смотреть в отладчик: если программа
+    // молча исчезла посреди обслуживания, единственный след — этот файл. Ловим и то, что
+    // Windows в журнал не пишет: необработанные исключения фоновых задач и «тихий» выход.
+    internal static string CrashLogPath =>
+        Path.Combine(Path.GetTempPath(), "cpl-crash.log");
+
+    private static void InstallCrashLog()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            AppendCrashLog("НЕОБРАБОТАННОЕ ИСКЛЮЧЕНИЕ: " + (e.ExceptionObject as Exception)?.ToString());
+
+        Application.ThreadException += (_, e) =>
+            AppendCrashLog("ИСКЛЮЧЕНИЕ В ПОТОКЕ UI: " + e.Exception);
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            AppendCrashLog("ИСКЛЮЧЕНИЕ ФОНОВОЙ ЗАДАЧИ: " + e.Exception);
+            e.SetObserved();
+        };
+
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            AppendCrashLog("процесс завершается (ProcessExit)");
+
+        AppendCrashLog($"старт GUI, pid {Environment.ProcessId}");
+    }
+
+    internal static void AppendCrashLog(string? message)
     {
         try
         {
-            Console.OutputEncoding = Encoding.UTF8;
+            File.AppendAllText(CrashLogPath,
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
         }
-        catch (IOException)
+        catch
         {
-            // WinExe-запуск с pipe может не позволить менять OutputEncoding напрямую.
+            // Диагностика не имеет права мешать работе.
+        }
+    }
+
+    private static void ConfigureCliOutput()
+    {
+        // 1) Прицепиться к консоли родителя (cmd/PowerShell) — но ТОЛЬКО если вывод не
+        //    перенаправлен. AttachConsole переустанавливает стандартные хэндлы процесса на
+        //    консоль, и при `& cpl.cmd ... | ForEach-Object` весь текст уходил в окно, а в
+        //    конвейер приходило ПУСТО: скрипты автоматизации видели код возврата и ни одной
+        //    строки вывода (поймано автотестом этапа 3 — четыре сценария падали на пустом
+        //    тексте при правильном коде выхода).
+        var attached = false;
+        try
+        {
+            if (!IsOutputRedirected())
+            {
+                attached = AttachConsole(AttachParentProcess);
+            }
+        }
+        catch
+        {
+            // отсутствие kernel32/консоли не должно ронять CLI
         }
 
-        // Не заменяем Console.Out вручную: у WinExe при запуске из PowerShell
-        // стандартный writer работает стабильнее, чем OpenStandardOutput().
+        // 2) Кодировка консоли — UTF-8, чтобы русский текст читался в cmd/PowerShell.
+        //    Имеет смысл только когда консоль реально есть.
+        if (attached)
+        {
+            try
+            {
+                Console.OutputEncoding = new UTF8Encoding(false);
+            }
+            catch (IOException)
+            {
+                // консоль может не позволить менять кодировку — не критично, ниже пишем UTF-8 сами
+            }
+        }
+
+        // 3) Пишем UTF-8 напрямую в стандартные потоки. Это закрывает и случай редиректа
+        //    (`> report.txt`, RedirectStandardOutput): раньше туда уходил cp1251 и отчёт
+        //    было невозможно прочитать ни в VS Code, ни в PowerShell 7.
+        TrySetWriter(Console.OpenStandardOutput, Console.SetOut);
+        TrySetWriter(Console.OpenStandardError, Console.SetError);
+    }
+
+    private static void TrySetWriter(Func<Stream> openStream, Action<TextWriter> setWriter)
+    {
+        try
+        {
+            var stream = openStream();
+            if (stream == Stream.Null)
+            {
+                return;
+            }
+
+            setWriter(new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true });
+        }
+        catch
+        {
+            // нет доступного дескриптора — оставляем стандартный writer
+        }
     }
 }

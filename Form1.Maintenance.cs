@@ -1,0 +1,579 @@
+﻿using System.Diagnostics;
+
+namespace ClubPortableLinker;
+
+// Вкладка «Обслуживание» — интерфейс к ежедневной серверной рутине (`--serve`).
+//
+// Зачем отдельный экран: обслуживание было только командой. Оператор клуба запускал её из
+// консоли (или не запускал вовсе), а результат жил одной простынёй текста. Самое важное —
+// «можно ли пускать клиентов» — приходилось вычитывать глазами.
+//
+// Экран отвечает на этот вопрос первой строкой, а под ним показывает три проверки, из-за
+// которых смена реально ломается:
+//   • висячие ссылки  — не смонтирован игровой диск (ловили дважды за день);
+//   • чужие программы — пакет тянет чужие папки и ветки реестра по родовому слову;
+//   • версионные пути — Run.bat запускает `patch\13225\…`, который исчезнет после апдейта.
+public partial class Form1
+{
+    private Label? _serveVerdictTitle;
+    private Label? _serveVerdictText;
+    private Panel? _serveVerdictCard;
+    private Label? _serveDangling;
+    private Label? _serveForeign;
+    private Label? _serveVersioned;
+    private ListView? _serveList;
+    private Control? _serveEmpty;
+    private MaintenanceSnapshot? _lastServe;
+    // Пакет, по которому последний раз работали на вкладке обслуживания: из него берётся
+    // Stop.bat для экрана ошибки.
+    private string? _lastServeFolder;
+
+    private Control BuildMaintenancePanel()
+    {
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Bg
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+        // Карточкам-счётчикам нужно 100 px внутри плюс отступ строки: на 104 они вылезали
+        // за родителя на всех трёх размерах окна (замер визуального теста).
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        root.Controls.Add(BuildVerdictCard(), 0, 0);
+        root.Controls.Add(BuildCheckCards(), 0, 1);
+        root.Controls.Add(BuildServeList(), 0, 2);
+        return root;
+    }
+
+    // Полоса вердикта: одна фраза, по которой видно, можно ли начинать смену.
+    private Control BuildVerdictCard()
+    {
+        var card = new CardPanel
+        {
+            Dock = DockStyle.Fill,
+            AccentTop = Success,
+            AccentBottom = Success,
+            Padding = new Padding(20, 14, 16, 14),
+            // Правый отступ как у карточек ниже (Card: 10 px) — иначе полоса вердикта
+            // торчала правее «Пакетов сервера» на 10 px.
+            Margin = new Padding(0, 0, 10, 10)
+        };
+
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            Width = 330,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent
+        };
+        var run = MainButton("Проверить сервер");
+        run.Width = 170;
+        run.Height = 38;
+        run.Click += (_, _) => RunMaintenance();
+        _tips.SetToolTip(run, "Обойти все пакеты: проверить, забрать реестр новых игр, пересобрать Run.bat. То же, что команда --serve.");
+        var report = SecondaryButton("Открыть журнал");
+        report.Width = 140;
+        report.Height = 38;
+        report.Click += (_, _) => OpenFullLog();
+        actions.Controls.AddRange(new Control[] { run, report });
+
+        var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+        _serveVerdictTitle = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            ForeColor = TextPrimary,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI Semibold", 12F),
+            Text = "Сервер не проверялся"
+        };
+        _serveVerdictText = new Label
+        {
+            Dock = DockStyle.Fill,
+            ForeColor = TextMuted,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 9F),
+            AutoEllipsis = true,
+            Text = "Нажмите «Проверить сервер» перед началом смены."
+        };
+        text.Controls.Add(_serveVerdictText);
+        text.Controls.Add(_serveVerdictTitle);
+
+        card.Controls.Add(text);
+        card.Controls.Add(actions);
+        _serveVerdictCard = card;
+        return card;
+    }
+
+    private Control BuildCheckCards()
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = Bg,
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        for (var i = 0; i < 3; i++)
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 3));
+        }
+
+        // Подписи короткие: замер показал, что «висячих ссылок — нажмите, чтобы увидеть»
+        // требует 239 px при 224 доступных, а «сломаются после обновления — нажмите,
+        // чтобы починить» — 328 при 226. Что карточка кликабельна, говорит курсор-рука
+        // и подсказка; обрезанная фраза не говорит ничего.
+        grid.Controls.Add(BuildCheckCard("Ссылки на путях Windows", "висячих ссылок",
+            out _serveDangling, ShowDanglingDetails,
+            "Junction на путях Windows, ведущие в никуда. Нажмите — покажу список и причину."), 0, 0);
+        grid.Controls.Add(BuildCheckCard("Чужие программы", "записей в пакетах",
+            out _serveForeign, ShowForeignDetails,
+            "Чужие папки и ветки реестра внутри пакетов. Нажмите — покажу и предложу убрать."), 1, 0);
+        grid.Controls.Add(BuildCheckCard("Пути запускателей", "сломаются после обновления",
+            out _serveVersioned, ShowVersionedDetails,
+            "Запускатели в версионных папках. Нажмите — покажу и переведу на стабильный путь."), 2, 0);
+        return grid;
+    }
+
+    private Control BuildCheckCard(string title, string hint, out Label value, Action onClick, string tip)
+    {
+        var card = new CardPanel
+        {
+            Dock = DockStyle.Fill,
+            AccentTop = Border,
+            AccentBottom = Border,
+            Padding = new Padding(16, 10, 12, 10),
+            Margin = new Padding(0, 0, 10, 0)
+        };
+
+        var head = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 20,
+            ForeColor = TextPrimary,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI Semibold", 9F),
+            Text = title
+        };
+        var number = new Label
+        {
+            Dock = DockStyle.Top,
+            // 34 обрезало цифру: шрифту 19pt нужно 36 px (замер визуального теста).
+            Height = 38,
+            ForeColor = TextFaint,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 19F, FontStyle.Bold),
+            Text = "—"
+        };
+        var note = new Label
+        {
+            Dock = DockStyle.Fill,
+            ForeColor = TextDim,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 8F),
+            AutoEllipsis = true,
+            Text = hint
+        };
+
+        card.Controls.Add(note);
+        card.Controls.Add(number);
+        card.Controls.Add(head);
+        value = number;
+
+        // Клик по карточке = «покажи, что именно нашёл». Метки перехватывают мышь и Click
+        // по ним до панели не доходит, поэтому вешаем обработчик на карточку и на каждого
+        // ребёнка: иначе кликабельной была бы только полоска отступов по краям.
+        card.Cursor = Cursors.Hand;
+        card.Click += (_, _) => SafeShow(onClick);
+        _tips.SetToolTip(card, tip);
+        foreach (Control child in card.Controls)
+        {
+            child.Cursor = Cursors.Hand;
+            child.Click += (_, _) => SafeShow(onClick);
+            _tips.SetToolTip(child, tip);
+        }
+
+        return card;
+    }
+
+    private Control BuildServeList()
+    {
+        _serveList = new ListView
+        {
+            Dock = DockStyle.Fill,
+            View = View.Details,
+            FullRowSelect = true,
+            MultiSelect = false,
+            HideSelection = false,
+            GridLines = false,
+            BackColor = Bg,
+            ForeColor = TextPrimary,
+            BorderStyle = BorderStyle.None,
+            Font = new Font("Segoe UI", 9.5F),
+            OwnerDraw = true
+        };
+        _serveList.Columns.Add("ПАКЕТ", 210);
+        _serveList.Columns.Add("ПУТЬ", 520);
+        _serveList.Columns.Add("ИГРЫ", 130);
+        _serveList.Columns.Add("СОСТОЯНИЕ", 130, HorizontalAlignment.Right);
+        _serveList.Resize += (_, _) =>
+        {
+            var free = _serveList.ClientSize.Width - 210 - 130 - 130 - 4;
+            if (free > 140) { _serveList.Columns[1].Width = free; }
+        };
+        // Та же отрисовка, что у таблицы лаунчеров: тёмный фон, цветной маркер, моно-путь.
+        _serveList.DrawColumnHeader += DrawPlatformHeader;
+        _serveList.DrawSubItem += DrawServeSubItem;
+        WireRowHover(_serveList);
+        _serveList.DoubleClick += (_, _) => OpenSelectedServePackage();
+
+        // Раньше это была единственная карточка в окне с ТУСКЛЫМ мелким заголовком вместо
+        // обычного: он сидел вплотную к верхней кромке и читался как случайная подпись, а не
+        // как название раздела. Теперь заголовок общий (хелпер Card), а подсказка про двойной
+        // клик ушла отдельной строкой — ровно как «ничего не меняют на диске» на вкладке ②.
+        var caption = new Label
+        {
+            Dock = DockStyle.Fill,
+            ForeColor = TextFaint,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 8.5F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Text = "двойной клик по строке — открыть папку пакета"
+        };
+
+        // Пустая таблица занимала пол-экрана голой сеткой с заголовками колонок и ничего не
+        // объясняла: на «Играх» и в «Библиотеке» для этого давно есть пустое состояние, а на
+        // «Обслуживании» его не было. Оператор, открывший вкладку впервые, видел пустоту и не
+        // понимал, надо ли чего-то ждать.
+        _serveEmpty = EmptyState(
+            "Сервер ещё не проверяли",
+            "Один проход проверит все пакеты: ссылки, реестр, игры и готовность к раздаче. Делается перед началом смены.",
+            glyph: "shield-check",
+            actionText: "Проверить сервер",
+            actionGlyph: "refresh",
+            action: RunMaintenance);
+
+        var listHost = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
+        listHost.Controls.Add(_serveEmpty);
+        listHost.Controls.Add(_serveList);
+        _serveEmpty.BringToFront();
+
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Surface
+        };
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.Controls.Add(caption, 0, 0);
+        grid.Controls.Add(listHost, 0, 1);
+
+        return Card("Пакеты сервера", grid);
+    }
+
+    // Показывать пустое состояние, пока в таблице нет строк.
+    private void UpdateServeEmptyState()
+    {
+        if (_serveEmpty is null || _serveList is null)
+        {
+            return;
+        }
+
+        _serveEmpty.Visible = _serveList.Items.Count == 0;
+        if (_serveEmpty.Visible)
+        {
+            _serveEmpty.BringToFront();
+        }
+    }
+
+    private void DrawServeSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        var color = e.Item?.Tag as Color? ?? TextMuted;
+        var selected = e.Item?.Selected == true;
+
+        using (var back = new SolidBrush(RowBackColor(_serveList!, selected, e.ItemIndex)))
+        {
+            e.Graphics.FillRectangle(back, e.Bounds);
+        }
+
+        if (selected && e.ColumnIndex == 0)
+        {
+            using var marker = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(marker, new Rectangle(e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height));
+        }
+
+        var box = Rectangle.Inflate(e.Bounds, -8, 0);
+        using var format = new StringFormat
+        {
+            LineAlignment = StringAlignment.Center,
+            Alignment = e.ColumnIndex == 3 ? StringAlignment.Far : StringAlignment.Near,
+            Trimming = StringTrimming.EllipsisPath,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        switch (e.ColumnIndex)
+        {
+            case 0:
+            {
+                var dot = new Rectangle(e.Bounds.Left + 10, e.Bounds.Top + (e.Bounds.Height / 2) - 3, 7, 7);
+                using (var marker = new SolidBrush(color))
+                {
+                    e.Graphics.FillEllipse(marker, dot);
+                }
+
+                using var name = new SolidBrush(TextPrimary);
+                e.Graphics.DrawString(e.Item?.Text, _serveList!.Font!, name,
+                    new RectangleF(dot.Right + 10, box.Top, box.Width - 28, box.Height), format);
+                break;
+            }
+
+            case 1:
+            {
+                using var path = new SolidBrush(TextMuted);
+                using var mono = new Font("Consolas", 9F);
+                e.Graphics.DrawString(e.SubItem?.Text, mono, path, box, format);
+                break;
+            }
+
+            case 3:
+            {
+                using var state = new SolidBrush(color);
+                using var bold = new Font("Segoe UI Semibold", 8.5F);
+                e.Graphics.DrawString(e.SubItem?.Text, bold, state, box, format);
+                break;
+            }
+
+            default:
+            {
+                using var plain = new SolidBrush(TextMuted);
+                e.Graphics.DrawString(e.SubItem?.Text, _serveList!.Font!, plain, box, format);
+                break;
+            }
+        }
+    }
+
+    private void OpenSelectedServePackage()
+    {
+        var index = _serveList?.SelectedIndices.Count > 0 ? _serveList.SelectedIndices[0] : -1;
+        if (index < 0 || _serveList?.Items[index].SubItems.Count < 2)
+        {
+            return;
+        }
+
+        var path = _serveList!.Items[index].SubItems[1].Text;
+        if (!Directory.Exists(path))
+        {
+            Warn("Папка пакета недоступна — возможно, не подключён диск.");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Append("ОШИБКА: " + ex.Message);
+        }
+    }
+
+    // Полный проход обслуживания. Всё тяжёлое — в фоне, интерфейс обновляем в onSuccess.
+    private void RunMaintenance()
+    {
+        if (_busy)
+        {
+            Warn("Операция уже выполняется. Дождитесь «Готово» и повторите.");
+            return;
+        }
+
+        Append("⏳ Обслуживание сервера…");
+        ShowZipProgress("Проверяю сервер…");
+
+        RunBusy(
+            () =>
+            {
+                var dangling = ServerMaintenance.FindDanglingLinks(Append);
+                var packages = PackageCatalog.Find(PackageCatalog.DefaultRoots());
+                var conflicts = ServerMaintenance.FindPathConflicts(packages, Append);
+                var results = ServerMaintenance.Run(packages, captureNewGames: true, Append);
+
+                // Чужие записи и версионные пути видит проверка пакета — считаем по её кодам,
+                // чтобы карточки показывали ровно то же, что и `--verify-package`.
+                var findings = new List<PackageFinding>();
+                foreach (var item in results)
+                {
+                    try
+                    {
+                        var report = PackageVerifier.Verify(item.PackagePath);
+                        foreach (var issue in report.Issues)
+                        {
+                            if (issue.Code is "link_foreign_program" or "registry_foreign_key"
+                                or "launcher_versioned_path")
+                            {
+                                findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // недоступный пакет уже посчитан в results как проблемный
+                    }
+                }
+
+                return new MaintenanceSnapshot(dangling, conflicts.Count, results, findings);
+            },
+            ApplyMaintenanceSnapshot,
+            HideZipProgress);
+    }
+
+    // Одна находка проверки, привязанная к пакету: и показать в списке, и починить.
+    private sealed record PackageFinding(string Package, string Path, PackageVerificationIssue Issue);
+
+    private sealed record MaintenanceSnapshot(
+        IReadOnlyList<ServerMaintenance.DanglingLink> Dangling,
+        int Conflicts,
+        IReadOnlyList<PackageServiceResult> Packages,
+        IReadOnlyList<PackageFinding> Findings)
+    {
+        public IEnumerable<PackageFinding> Foreign => Findings.Where(f =>
+            f.Issue.Code is "link_foreign_program" or "registry_foreign_key");
+
+        public IEnumerable<PackageFinding> Versioned =>
+            Findings.Where(f => f.Issue.Code == "launcher_versioned_path");
+    }
+
+    private void ApplyMaintenanceSnapshot(MaintenanceSnapshot snapshot)
+    {
+        _lastServe = snapshot;
+        _lastServeFolder = snapshot.Packages.FirstOrDefault(p => p.State == PackageState.Ok)?.PackagePath
+                           ?? snapshot.Packages.FirstOrDefault()?.PackagePath;
+        var broken = snapshot.Packages.Count(p => p.State == PackageState.Broken);
+        var ok = snapshot.Packages.Count(p => p.State == PackageState.Ok);
+        var offline = snapshot.Dangling.Count(d => !d.DriveReady);
+        var foreign = snapshot.Foreign.Count();
+        var versioned = snapshot.Versioned.Count();
+
+        SetCheck(_serveDangling, snapshot.Dangling.Count, snapshot.Dangling.Count == 0 ? Success : Danger);
+        SetCheck(_serveForeign, foreign, foreign == 0 ? Success : Danger);
+        SetCheck(_serveVersioned, versioned, versioned == 0 ? Success : Warning);
+
+        // Вердикт по самой тяжёлой находке: сначала то, из-за чего смена не начнётся вообще.
+        string title;
+        string detail;
+        Color accent;
+        if (offline > 0)
+        {
+            accent = Danger;
+            title = "Игровой диск не подключён";
+            detail = $"Ссылок в пустоту: {offline}. Данные целы — подключите диск и проверьте снова.";
+        }
+        else if (broken > 0 || snapshot.Conflicts > 0)
+        {
+            accent = Danger;
+            title = "Клиентов пускать нельзя";
+            detail = $"Пакетов с проблемами: {broken}, конфликтов путей: {snapshot.Conflicts}. Подробности — в журнале.";
+        }
+        else if (snapshot.Dangling.Count > 0 || foreign > 0 || versioned > 0)
+        {
+            accent = Warning;
+            title = "Работает, но есть что починить";
+            detail = $"Висячих ссылок: {snapshot.Dangling.Count}, чужих записей: {foreign}, гниющих путей запускателей: {versioned}. Нажмите на карточку — покажу список и починю.";
+        }
+        else
+        {
+            accent = Success;
+            title = "Всё в порядке — клиентов можно пускать";
+            detail = $"Проверено пакетов: {snapshot.Packages.Count}, исправных: {ok}. Висячих ссылок и конфликтов нет.";
+        }
+
+        if (_serveVerdictTitle is not null) { _serveVerdictTitle.Text = title; }
+        if (_serveVerdictText is not null) { _serveVerdictText.Text = detail; }
+        if (_serveVerdictCard is CardPanel card)
+        {
+            card.AccentTop = accent;
+            card.AccentBottom = accent;
+            card.Invalidate();
+        }
+
+        if (_serveList is not null)
+        {
+            _serveList.BeginUpdate();
+            _serveList.Items.Clear();
+            foreach (var item in snapshot.Packages)
+            {
+                var color = item.State switch
+                {
+                    PackageState.Ok => Success,
+                    PackageState.NotApplied => Info,
+                    _ => Danger
+                };
+
+                var row = new ListViewItem(item.ProfileName) { Tag = color };
+                row.SubItems.Add(item.PackagePath);
+                // Видимых игр считаем ПОСЛЕ прохода: невидимые до старта минус те, чьи ветки
+                // обслуживание только что забрало в пакет. Без слагаемого GamesCaptured
+                // колонка показывала состояние «до» и противоречила журналу: там «захвачено
+                // веток — 1», а в таблице «0 из 1».
+                var visible = Math.Min(item.GamesTotal,
+                    item.GamesTotal - item.GamesInvisibleBefore + item.GamesCaptured);
+                row.SubItems.Add(item.GamesTotal == 0 ? "—" : $"{visible} из {item.GamesTotal}");
+                row.SubItems.Add(item.State switch
+                {
+                    PackageState.Ok => "исправен",
+                    PackageState.NotApplied => "не применён",
+                    _ => $"проблем {item.Problems.Count}"
+                });
+                _serveList.Items.Add(row);
+            }
+
+            _serveList.EndUpdate();
+        }
+
+        UpdateServeEmptyState();
+
+        // Строка журнала обязана повторять вердикт карточки. Раньше она смотрела только на
+        // offline и broken, а конфликты путей мимо неё проходили: карточка писала «Клиентов
+        // пускать нельзя», а в журнал уходило зелёное «✔ Клиентов пускать нельзя» — строка
+        // попадала в фильтр «Успех» и терялась среди нормальных.
+        Append((accent == Danger ? "✖ " : accent == Warning ? "⚠ " : "✔ ") + title);
+    }
+
+    // Разбор находки — вспомогательный экран. Если он сломается, вкладка обслуживания
+    // должна остаться рабочей и сказать, что случилось, а не молча проглотить нажатие.
+    private void SafeShow(Action show)
+    {
+        try
+        {
+            show();
+        }
+        catch (Exception ex)
+        {
+            // В журнал — сообщение, стек — в чёрный ящик: полный стек .NET занимал экран
+            // и прятал строки о том, что произошло.
+            Append("ОШИБКА разбора: " + ex.Message);
+            Program.AppendCrashLog("разбор находки не открылся: " + ex);
+            Warn("Не удалось открыть разбор: " + ex.Message);
+        }
+    }
+
+    private void SetCheck(Label? label, int value, Color color)
+    {
+        if (label is null)
+        {
+            return;
+        }
+
+        label.Text = value.ToString();
+        label.ForeColor = color;
+    }
+}

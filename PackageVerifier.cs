@@ -2,6 +2,18 @@ namespace ClubPortableLinker;
 
 public sealed record PackageVerificationIssue(string Severity, string Code, string Message, string? Path = null);
 
+// Состояние пакета. Раньше исходов было два — «исправен» и «ошибка», и собранный, но ещё
+// НЕ ПРИМЕНЁННЫЙ на этом ПК пакет попадал в «ошибку»: данные лежат на исходном пути, ссылок
+// нет — верификатор писал два ERROR. Оператор видел «проблем: 2» у совершенно здорового
+// пакета и переставал верить проверке вообще. Это ровно то состояние, в котором пакет
+// приезжает на клубную машину до первого запуска Run.bat.
+public enum PackageState
+{
+    Ok,          // применён и цел
+    NotApplied,  // собран, но на этом ПК ещё не применён (ссылок нет / данные не перенесены)
+    Broken       // настоящая поломка: манифест, целостность, потерянные данные, кривые ссылки
+}
+
 public sealed record PackageVerificationReport(
     string PackagePath,
     string? ManifestPath,
@@ -10,6 +22,22 @@ public sealed record PackageVerificationReport(
     IReadOnlyList<PackageVerificationIssue> Issues)
 {
     public bool HasErrors => Issues.Any(issue => issue.Severity.Equals("error", StringComparison.OrdinalIgnoreCase));
+
+    // «Ещё не применён» — не ошибка и не повод для красного вердикта.
+    public bool HasPending => Issues.Any(issue => issue.Severity.Equals("pending", StringComparison.OrdinalIgnoreCase));
+
+    public PackageState State => HasErrors ? PackageState.Broken
+        : HasPending ? PackageState.NotApplied
+        : PackageState.Ok;
+
+    public int ErrorCount => Issues.Count(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase));
+
+    public string StateText => State switch
+    {
+        PackageState.Ok => "исправен",
+        PackageState.NotApplied => "не применён",
+        _ => $"проблем {ErrorCount}"
+    };
 }
 
 public static class PackageVerifier
@@ -41,7 +69,69 @@ public static class PackageVerifier
             return Report(fullPackagePath, manifestPath, profileName, issues);
         }
 
+        // Целостность пакета проверяем ЗДЕСЬ, а не только при apply: сюда приходят и
+        // `--verify-package`, и кнопка «Проверить пакет», и «Проверить все» в Библиотеке —
+        // то есть ровно те места, где оператор смотрит пакет ПЕРЕД раздачей. Ловит
+        // обрезанный ZIP, недокопированные .reg и подложенный чужой .reg (Run.bat импортирует
+        // reg-папку глобом, т.е. чужой файл выполнился бы под админом на каждом клиенте).
+        try
+        {
+            var portableRoot = ConfigStore.ResolvePortableRoot(fullPackagePath);
+            foreach (var problem in PackageIntegrity.Verify(portableRoot, _ => { }))
+            {
+                issues.Add(Error("integrity_mismatch", "Целостность нарушена: " + problem, portableRoot));
+            }
+        }
+        catch (Exception ex)
+        {
+            issues.Add(Warning("integrity_unavailable", "Не удалось проверить целостность: " + ex.Message, fullPackagePath));
+        }
+
+        // Пустой пакет — не «исправный». Профиль без единой ссылки, .reg и запуска не делает
+        // на клиенте ничего, но проверка называла его OK: раздать такой пакет по клубу можно,
+        // а работать он не будет. Отдельно ловим профиль без имени — с ним вердикт печатался
+        // как «VERIFY OK: » с пустым местом вместо названия.
+        if (string.IsNullOrWhiteSpace(profile.Name))
+        {
+            issues.Add(Error("profile_unnamed", "У сборки в манифесте нет имени — пакет собран неправильно.", manifestPath ?? fullPackagePath));
+        }
+
+        if (profile.AllLinks().Count() == 0 && profile.AllRegistryFiles().Count() == 0 && profile.AllBatches().Count() == 0)
+        {
+            issues.Add(Error("package_empty",
+                "В пакете нет ни ссылок, ни reg-файлов, ни запуска — на клиенте он ничего не сделает. Соберите пакет заново.",
+                fullPackagePath));
+            return Report(fullPackagePath, manifestPath, profileName, issues);
+        }
+
         var plan = PortableEngine.CreatePlan(profile);
+        // Чужие программы, затянутые в пакет по родовому слову (см. LooksLikeForeignLink).
+        foreach (var link in profile.AllLinks())
+        {
+            // Ссылка на папку, которую программа пересоздаёт сама: держится ровно до
+            // первого запуска лаунчера, потом на её месте снова реальная папка, и пакет
+            // выглядит «не применённым» без всякой поломки. Собранные до этой проверки
+            // пакеты такую ссылку уже содержат — оператор должен знать, что чинить нечего.
+            if (AutoPortableBuilder.IsSelfHealingFolder(link.Source))
+            {
+                issues.Add(Warning(
+                    "link_self_healing_folder",
+                    $"Ссылка на самовосстанавливающуюся папку: «{Path.GetFileName(link.Source.TrimEnd('\\'))}». " +
+                    "Лаунчер пересоздаёт её при каждом запуске и сносит junction — уберите ссылку из манифеста, " +
+                    "данные в ней восстановятся сами.",
+                    link.Source));
+            }
+
+            if (LooksLikeForeignLink(profile.Name, link.Source))
+            {
+                issues.Add(Error(
+                    "link_foreign_program",
+                    $"Ссылка ведёт на чужую программу: «{Path.GetFileName(link.Source.TrimEnd('\\'))}». " +
+                    "Совпало только родовое слово в названии. Применение пакета увезёт её данные внутрь пакета — уберите ссылку из манифеста.",
+                    link.Source));
+            }
+        }
+
         foreach (var issue in plan.Issues)
         {
             issues.Add(new PackageVerificationIssue(issue.Severity, issue.Code, issue.Message, issue.Path));
@@ -49,18 +139,26 @@ public static class PackageVerifier
 
         VerifyLinks(profile, issues);
         VerifyRegistry(profile, issues);
-        VerifyBatches(profile, issues);
-        VerifyTasks(profile, issues);
-        VerifyServices(profile, issues);
+        VerifyGamesVisibility(profile, issues);
+
+        // Если ссылки ещё не применены, данных в пакете нет — и запускателя там тоже нет.
+        // Ругаться на его отсутствие в этом состоянии бессмысленно: он появится после
+        // переноса. Ошибкой это становится только для УЖЕ применённого пакета.
+        var notApplied = issues.Any(i => i.Severity.Equals("pending", StringComparison.OrdinalIgnoreCase));
+        VerifyBatches(profile, issues, notApplied);
 
         return Report(fullPackagePath, manifestPath, profile.Name, issues);
     }
 
     public static void WriteText(PackageVerificationReport report, TextWriter output)
     {
-        output.WriteLine(report.Success
-            ? $"VERIFY OK: {report.ProfileName ?? report.PackagePath}"
-            : $"VERIFY FAIL: {report.ProfileName ?? report.PackagePath}");
+        var name = report.ProfileName ?? report.PackagePath;
+        output.WriteLine(report.State switch
+        {
+            PackageState.Ok => $"VERIFY OK: {name}",
+            PackageState.NotApplied => $"VERIFY OK (НЕ ПРИМЕНЁН НА ЭТОМ ПК): {name}",
+            _ => $"VERIFY FAIL: {name}"
+        });
 
         output.WriteLine($"Package:  {report.PackagePath}");
         output.WriteLine($"Manifest: {report.ManifestPath ?? "-"}");
@@ -71,6 +169,11 @@ public static class PackageVerifier
             return;
         }
 
+        if (report.State == PackageState.NotApplied)
+        {
+            output.WriteLine("Пакет цел, но на этом ПК ещё не применён — запустите Run.bat или «Сделать всё».");
+        }
+
         foreach (var issue in report.Issues)
         {
             var path = string.IsNullOrWhiteSpace(issue.Path) ? "" : $" [{issue.Path}]";
@@ -78,6 +181,10 @@ public static class PackageVerifier
         }
     }
 
+    // Разбор ссылки идёт по ПАРЕ «что на исходном пути ↔ что в пакете». Отдельные проверки
+    // («нет данных», «источник не ссылка») по одиночке врали: у не применённого пакета оба
+    // условия срабатывают одновременно, хотя ничего не сломано — просто Run.bat ещё не
+    // запускали. Ошибкой считаем только то, после чего пакет нельзя раздавать.
     private static void VerifyLinks(AppProfile profile, List<PackageVerificationIssue> issues)
     {
         // AllLinks() = ссылки платформы + ссылки включённых игр (как в движке),
@@ -93,33 +200,105 @@ public static class PackageVerifier
                 continue;
             }
 
-            if (!ExpectedTargetExists(link.Kind, target))
-            {
-                issues.Add(Error("link_target_missing", $"Данные для ссылки не найдены: {link.Name}", target));
-            }
-
-            if (!PathExists(source))
+            // Про самовосстанавливающуюся папку выше уже сказано отдельным предупреждением.
+            // Здесь её судьбу не разбираем: junction на ней снесён самим лаунчером, и
+            // «не применено» превращало ЗДОРОВЫЙ пакет в вечно недоприменённый — ровно та
+            // потеря доверия к проверке, из-за которой когда-то появилось состояние
+            // «не применён» вместо «ошибка».
+            if (AutoPortableBuilder.IsSelfHealingFolder(link.Source))
             {
                 continue;
             }
 
-            if (!IsReparsePoint(source))
+            // «Данные в пакете» = папка есть И в ней что-то лежит. Пустая папка-цель — это
+            // не «всё хорошо»: junction ведёт в пустоту, программа по ссылке ничего не найдёт.
+            // Поймано на живой машине этапом 4: C:\Program Files\OpenTTD → пустая папка
+            // в пакете, а verify рапортовал VERIFY OK.
+            var dataInPackage = HasContent(target);
+            var sourceExists = PathExists(source);
+            var sourceIsLink = sourceExists && IsReparsePoint(source);
+
+            if (sourceIsLink)
             {
-                issues.Add(Error("link_source_not_reparse", $"Windows-путь занят обычной папкой/файлом: {link.Name}", source));
+                var resolvedTarget = ResolveLinkTarget(source);
+                if (string.IsNullOrWhiteSpace(resolvedTarget))
+                {
+                    issues.Add(Warning("link_target_unknown", $"Не удалось прочитать target ссылки: {link.Name}", source));
+                    continue;
+                }
+
+                if (!SamePath(resolvedTarget, target))
+                {
+                    issues.Add(Error("link_target_mismatch", $"Ссылка ведёт не туда: {link.Name}. Сейчас: {resolvedTarget}", source));
+                    continue;
+                }
+
+                // Ссылка стоит правильно, но данных в пакете нет — вот это уже настоящая
+                // беда: программа пойдёт по ссылке в пустоту.
+                if (!dataInPackage)
+                {
+                    issues.Add(Error("link_target_missing",
+                        Directory.Exists(target)
+                            ? $"Ссылка ведёт в ПУСТУЮ папку пакета: {link.Name}. Программа не найдёт своих файлов."
+                            : $"Ссылка есть, а данных в пакете нет: {link.Name}",
+                        target));
+                }
+
                 continue;
             }
 
-            var resolvedTarget = ResolveLinkTarget(source);
-            if (string.IsNullOrWhiteSpace(resolvedTarget))
+            // Ссылки на исходном пути нет — разбираемся, где данные.
+            if (dataInPackage && sourceExists)
             {
-                issues.Add(Warning("link_target_unknown", $"Не удалось прочитать target ссылки: {link.Name}", source));
-                continue;
+                issues.Add(Pending("link_not_applied",
+                    $"Не применено на этом ПК: {link.Name}. Данные есть и в пакете, и на исходном пути — при применении они сольются.", source));
             }
+            else if (dataInPackage)
+            {
+                issues.Add(Pending("link_not_applied",
+                    $"Не применено на этом ПК: {link.Name}. Данные в пакете, ссылка не создана.", source));
+            }
+            else if (sourceExists)
+            {
+                issues.Add(Pending("link_not_moved",
+                    $"Не применено на этом ПК: {link.Name}. Данные ещё на исходном пути, в пакет не перенесены.", source));
+            }
+            else
+            {
+                issues.Add(Error("link_data_lost",
+                    $"Данных нет нигде: {link.Name}. Ни в пакете, ни на исходном пути.", target));
+            }
+        }
+    }
 
-            if (!SamePath(resolvedTarget, target))
+
+    // Увидит ли клубный ПК игры, установленные в эту платформу.
+    //
+    // Проверка смотрит не в манифест, а в САМУ ПЛАТФОРМУ: спрашивает у Ubisoft, EA,
+    // Blizzard и Epic их собственные списки установленных игр. Оператор мог поставить
+    // новую игру уже после сборки пакета — в манифесте её нет, reg-ветки не захвачены,
+    // и на бездисковом клиенте, где C: откатывается, лаунчер её просто не увидит.
+    // Раньше это выяснялось в клубе; теперь — на проверке пакета.
+    private static void VerifyGamesVisibility(AppProfile profile, List<PackageVerificationIssue> issues)
+    {
+        try
+        {
+            foreach (var coverage in GameSync.Analyze(profile))
             {
-                issues.Add(Error("link_target_mismatch", $"Ссылка ведет не туда: {link.Name}. Сейчас: {resolvedTarget}", source));
+                if (coverage.VisibleOnClient)
+                {
+                    continue;
+                }
+
+                issues.Add(Warning(
+                    "game_not_visible_on_client",
+                    $"Игра «{coverage.Game.Name}» {coverage.Verdict}. Захватить — команда --sync-games.",
+                    coverage.Game.InstallDir));
             }
+        }
+        catch
+        {
+            // сканер платформ — подсказка, а не приговор: его сбой не должен ломать verify
         }
     }
 
@@ -131,11 +310,158 @@ public static class PackageVerifier
             if (!File.Exists(path))
             {
                 issues.Add(Error("registry_missing", "Reg-файл из manifest не найден.", path));
+                continue;
+            }
+
+            // Чужая ветка реестра — то же родовое слово, но опаснее ссылки: Run.bat импортирует
+            // ВСЕ .reg пакета глобом при каждом запуске, под админом. Живой случай: в пакете
+            // «EA Desktop» лежали 22 чужие ветки из 30 — Telegram, Docker, GitHub, NVIDIA,
+            // Remote Desktop Manager и даже меню правой кнопки Рабочего стола Windows
+            // (`Classes\DesktopBackground`). Всё это уезжало бы на каждый клубный ПК.
+            var key = RegistryKeyOfFile(path);
+
+            // Ветка, которую реестр не даёт открыть на запись, не импортируется НИКОГДА:
+            // «reg import» на ней падает с «Ошибка при доступе к реестру» при каждом запуске
+            // Run.bat. Держать такой .reg в пакете бессмысленно, а раньше это было немым —
+            // Run.bat глушил и вывод, и код возврата.
+            //
+            // Проверка чисто читающая: попытка открыть ключ с правом записи ничего не меняет.
+            // Ловит то, чего правило «чужого имени» поймать не может в принципе: ветка
+            // «BDATuner.Components» (COM-модель ТВ-тюнеров Windows) с именем пакета
+            // «Battle.net» не роднится вообще, а ужесточать правило нельзя — под него
+            // попали бы законные вендорские имена («Uplay» в пакете Ubisoft, «Origin» в EA).
+            if (key is not null && IsExistingButReadOnlyKey(key))
+            {
+                issues.Add(Warning(
+                    "registry_not_importable",
+                    $"Ветку реестра не восстановить: {key}. Она защищена системой от записи, " +
+                    "и «reg import» будет падать при каждом запуске Run.bat. Уберите этот .reg из пакета.",
+                    path));
+            }
+
+            // Многострочное строковое значение, записанное «reg export», при импорте
+            // становится ПУСТЫМ — и это единственный след. Пакеты, собранные до фикса,
+            // такие значения содержат; пересборка ветки (--sync-games / повторный захват)
+            // перепишет их в hex(1).
+            if (RegistryExportFix.HasMultilineStringValue(path))
+            {
+                issues.Add(Warning(
+                    "registry_multiline_value",
+                    $"В reg-файле есть значение с переводом строки: {Path.GetFileName(path)}. " +
+                    "«reg import» восстановит его ПУСТЫМ и не сообщит об ошибке — перезахватите ветку.",
+                    path));
+            }
+
+            if (key is not null && LooksLikeForeignRegistryKey(profile.Name, key))
+            {
+                issues.Add(Error(
+                    "registry_foreign_key",
+                    $"Ветка реестра чужой программы: {key}. Совпало только родовое слово в названии. " +
+                    "Run.bat импортирует все .reg пакета под администратором — уберите файл (--clean-package).",
+                    path));
             }
         }
     }
 
-    private static void VerifyBatches(AppProfile profile, List<PackageVerificationIssue> issues)
+    // Ветка ЕСТЬ в реестре, но открыть её на запись нельзя (владелец TrustedInstaller или
+    // жёсткий ACL). Отсутствующая ветка — не проблема: импорт её создаст.
+    internal static bool IsExistingButReadOnlyKey(string registryKey)
+    {
+        var parts = registryKey.TrimEnd('\\').Split('\\', 2);
+        if (parts.Length < 2)
+        {
+            return false;
+        }
+
+        var hive = parts[0].ToUpperInvariant() switch
+        {
+            "HKEY_LOCAL_MACHINE" or "HKLM" => Microsoft.Win32.Registry.LocalMachine,
+            "HKEY_CURRENT_USER" or "HKCU" => Microsoft.Win32.Registry.CurrentUser,
+            "HKEY_CLASSES_ROOT" or "HKCR" => Microsoft.Win32.Registry.ClassesRoot,
+            "HKEY_USERS" or "HKU" => Microsoft.Win32.Registry.Users,
+            "HKEY_CURRENT_CONFIG" or "HKCC" => Microsoft.Win32.Registry.CurrentConfig,
+            _ => null
+        };
+
+        if (hive is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            // Ветки нет — импорт её создаст, претензий нет.
+            using var readOnly = hive.OpenSubKey(parts[1], writable: false);
+            if (readOnly is null)
+            {
+                return false;
+            }
+        }
+        catch
+        {
+            // Не смогли даже прочитать — судить не берёмся, молчим.
+            return false;
+        }
+
+        try
+        {
+            using var writable = hive.OpenSubKey(parts[1], writable: true);
+            return writable is null;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Первая корневая ветка из .reg-файла (файлы reg export — UTF-16 LE с BOM).
+    private static string? RegistryKeyOfFile(string regFile)
+    {
+        try
+        {
+            using var reader = new StreamReader(regFile, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                var trimmed = line.Trim();
+                if (trimmed.StartsWith("[HKEY_", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith("]"))
+                {
+                    return trimmed.Trim('[', ']');
+                }
+            }
+        }
+        catch
+        {
+            // нечитаемый файл поймает отдельная проверка целостности
+        }
+
+        return null;
+    }
+
+    // Ветка чужая, если её ПОСЛЕДНИЙ сегмент роднится с именем пакета только через стоп-слово.
+    // Последний сегмент, а не весь путь: у всех веток общие «SOFTWARE», «Microsoft», «Classes».
+    private static bool LooksLikeForeignRegistryKey(string packageName, string registryKey)
+    {
+        var leaf = registryKey.TrimEnd('\\').Split('\\').LastOrDefault();
+        if (string.IsNullOrWhiteSpace(leaf))
+        {
+            return false;
+        }
+
+        // Ветки Uninstall с GUID разбирать бессмысленно — имя ничего не говорит о владельце.
+        if (leaf.StartsWith('{') || leaf.Contains("Uninstall", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return LooksLikeForeignName(packageName, leaf);
+    }
+
+    private static void VerifyBatches(AppProfile profile, List<PackageVerificationIssue> issues, bool notApplied)
     {
         foreach (var batch in profile.AllBatches())
         {
@@ -147,33 +473,40 @@ public static class PackageVerifier
                 issues.Add(Warning("batch_missing", $"Командный файл ещё не создан: {batch.Name}", batchPath));
             }
 
+            // Путь запускателя, который протухнет при следующем обновлении программы.
+            // Живой случай: пакет Ubisoft запускал
+            // `Ubisoft Game Launcher\patch\13225\UbisoftConnect.exe` — номер патча растёт с
+            // каждым апдейтом лаунчера, и Run.bat однажды перестаёт запускать что-либо.
+            // Молча: батник есть, ссылки целы, verify зелёный, а игра не стартует.
+            if (!string.IsNullOrWhiteSpace(batch.TargetExe) && HasVersionedSegment(batch.TargetExe))
+            {
+                issues.Add(Warning(
+                    "launcher_versioned_path",
+                    $"Запускатель «{batch.Name}» указывает на версионную папку — путь сломается после " +
+                    "обновления программы. Пересоберите пакет по главной папке, чтобы взять стабильный exe.",
+                    batch.TargetExe));
+            }
+
             if (!File.Exists(targetExe))
             {
-                issues.Add(Error("launcher_missing", $"Запускатель не найден: {batch.Name}", targetExe));
-            }
-        }
-    }
-
-    private static void VerifyTasks(AppProfile profile, List<PackageVerificationIssue> issues)
-    {
-        foreach (var task in profile.Tasks)
-        {
-            var xmlPath = SafeFullPath(PathTokens.Expand(task.XmlPath, profile));
-            if (!File.Exists(xmlPath))
-            {
-                issues.Add(Error("task_xml_missing", $"XML задачи не найден: {task.Name}", xmlPath));
-            }
-        }
-    }
-
-    private static void VerifyServices(AppProfile profile, List<PackageVerificationIssue> issues)
-    {
-        foreach (var service in profile.Services)
-        {
-            var binaryPath = SafeFullPath(PathTokens.Expand(service.BinaryPath, profile));
-            if (!File.Exists(binaryPath))
-            {
-                issues.Add(Error("service_binary_missing", $"Файл службы не найден: {service.Name}", binaryPath));
+                // До применения exe лежит только в пакете, а batch.TargetExe указывает на
+                // путь Windows — искать его там бессмысленно и пугать оператора «ошибкой» тоже.
+                var inPackage = FindExeInPackage(profile, targetExe);
+                if (inPackage is not null)
+                {
+                    issues.Add(Pending("launcher_not_applied",
+                        $"Запускатель пока только в пакете: {batch.Name}", inPackage));
+                }
+                else if (notApplied)
+                {
+                    issues.Add(Pending("launcher_not_applied",
+                        $"Запускатель появится после применения пакета: {batch.Name}", targetExe));
+                }
+                else
+                {
+                    issues.Add(Error("launcher_missing",
+                        $"Запускатель не найден ни на диске, ни в пакете: {batch.Name}", targetExe));
+                }
             }
         }
     }
@@ -188,16 +521,21 @@ public static class PackageVerifier
         return new PackageVerificationReport(packagePath, manifestPath, profileName, success, issues);
     }
 
-    private static bool ExpectedTargetExists(LinkKind kind, string target)
-    {
-        return kind is LinkKind.Junction or LinkKind.SymlinkDir
-            ? Directory.Exists(target)
-            : File.Exists(target);
-    }
-
     private static bool PathExists(string path)
     {
         return Directory.Exists(path) || File.Exists(path);
+    }
+
+    private static bool HasContent(string path)
+    {
+        try
+        {
+            return Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any();
+        }
+        catch
+        {
+            return false;   // нет доступа — считаем, что данных нет: лучше лишний раз спросить
+        }
     }
 
     private static bool IsReparsePoint(string path)
@@ -239,12 +577,210 @@ public static class PackageVerifier
         }
     }
 
+    // Пути сравниваем ПОСЛЕ разрешения ссылок. Пакет может лежать за промежуточным
+    // junction: на рабочем столе ярлык-ссылка «EXBO Launcher» ведёт в настоящую папку
+    // PortableApps\EXBO Launcher, и обе строки означают одно и то же место. Сравнение
+    // текстом объявляло это «ссылка ведёт не туда» и «путь занят другим пакетом» —
+    // ложная тревога на полностью исправном пакете.
     private static bool SamePath(string left, string right)
     {
-        return string.Equals(
-            Path.GetFullPath(left).TrimEnd('\\'),
-            Path.GetFullPath(right).TrimEnd('\\'),
-            StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var leftReal = PlatformGameScanner.ResolveThroughLinks(left);
+        var rightReal = PlatformGameScanner.ResolveThroughLinks(right);
+        return string.Equals(Normalize(leftReal), Normalize(rightReal), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Normalize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "";
+        }
+
+        try
+        {
+            return Path.GetFullPath(path).TrimEnd('\\');
+        }
+        catch
+        {
+            return path.TrimEnd('\\');
+        }
+    }
+
+
+    // Ссылка на ЧУЖУЮ программу, попавшая в пакет по родовому слову в имени.
+    //
+    // Живой случай: пакет «EA Desktop» тянул `Roaming\Telegram Desktop`, `Docker Desktop` и
+    // `GitHub Desktop` — совпало единственное слово «Desktop». Применение такого пакета
+    // увезло бы 2,3 ГБ переписки Telegram внутрь EA, а на клубных машинах — у каждого
+    // пользователя. Сборщик это давно не делает (стоп-слова + совпадение целым словом), но
+    // ПАКЕТЫ, собранные старыми версиями, лежат на дисках и остаются опасными.
+    //
+    // Сигнатура точная: имя папки совпадает с именем пакета ТОЛЬКО через стоп-слово.
+    // Вендорские папки из спец-правил (Battle.net → «Blizzard Entertainment») не совпадают
+    // вовсе и под правило не попадают — ложных срабатываний нет.
+    private static bool LooksLikeForeignLink(string packageName, string linkSource)
+    {
+        var leaf = Path.GetFileName(linkSource.TrimEnd('\\'));
+        return !string.IsNullOrWhiteSpace(leaf) && LooksLikeForeignName(packageName, leaf);
+    }
+
+    // Есть ли в пути сегмент, который меняется при обновлении программы: «patch\13225»,
+    // «app-1.2.3», «2.7.1». Токены вида {portableRoot} пропускаем — это не папки.
+    internal static bool HasVersionedSegment(string path)
+    {
+        foreach (var segment in path.Split('\\', '/'))
+        {
+            if (segment.Length == 0 || segment.Contains('{') || segment.Contains(':'))
+            {
+                continue;
+            }
+
+            if (segment.Equals("patch", StringComparison.OrdinalIgnoreCase) ||
+                segment.Equals("patches", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (segment.StartsWith("app-", StringComparison.OrdinalIgnoreCase) &&
+                segment.Length > 4 && char.IsDigit(segment[4]))
+            {
+                return true;
+            }
+
+            // Чисто числовой сегмент: «13225», «2.7.1». «x64» не подходит — есть буквы.
+            if (segment.Any(char.IsDigit) && segment.All(c => char.IsDigit(c) || c == '.'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Общее правило для ссылок и веток реестра: имя роднится с пакетом ТОЛЬКО через
+    // стоп-слово («Desktop», «Connect», «Games»…) — значит, это чужая программа, притянутая
+    // старой версией сборщика.
+    internal static bool LooksLikeForeignName(string packageName, string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(packageName) || string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        // Сначала — прямое родство имён. Иначе собственная папка пакета попадала под
+        // подозрение: у «EA Desktop» слово «EA» короче порога и отбрасывалось, общим
+        // оставалось родовое «Desktop», и проверка ругалась на сам EA.
+        var compactName = Compact(packageName);
+        var compactLeaf = Compact(candidate);
+        if (compactName.Length >= 3 && compactLeaf.Length >= 3 &&
+            (compactLeaf.Contains(compactName, StringComparison.OrdinalIgnoreCase) ||
+             compactName.Contains(compactLeaf, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        // Сравниваем ТЕМ ЖЕ матчером, что и сборщик: он знает про camelCase. По целым словам
+        // не хватало — «TelegramDesktop», «DesktopBackground», «NvApp.DesktopContext» пишутся
+        // слитно, и слово «Desktop» в них не находилось, хотя именно оно их и притянуло.
+        var words = SplitToWords(packageName);
+        var meaningful = words
+            .Where(w => !AutoPortableBuilder.TokenStopWords.Contains(w, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        // Есть значащее слово пакета — запись своя («Ubisoft» в «Ubisoft Game Launcher»).
+        if (meaningful.Any(word => ContainsWordish(candidate, word)))
+        {
+            return false;
+        }
+
+        var generic = words
+            .Where(w => AutoPortableBuilder.TokenStopWords.Contains(w, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        // Родство ТОЛЬКО через родовое слово — чужая программа.
+        // Если не совпало вообще ничего, это не наш случай: так выглядят вендорские папки
+        // спец-правил (Battle.net → «Blizzard Entertainment», EA → «Origin»), и трогать их нельзя.
+        return generic.Any(word => ContainsWordish(candidate, word));
+    }
+
+    // Слово внутри имени с границей С ОБЕИХ сторон, включая camelCase-«горб».
+    //
+    // Матчер сборщика (`ContainsTokenAtWordStart`) намеренно строг слева: иначе «itch» ловил бы
+    // «Twitch» и в пакет уезжали чужие папки. Но для ПОИСКА ЗАРАЗЫ нужна обратная строгость:
+    // «TelegramDesktop» и «GitHubDesktop» пишутся слитно, и без разбора горба слева они
+    // проскакивали мимо проверки — а притянуло их именно слово «Desktop».
+    private static bool ContainsWordish(string value, string word)
+    {
+        if (string.IsNullOrEmpty(value) || string.IsNullOrEmpty(word))
+        {
+            return false;
+        }
+
+        var index = value.IndexOf(word, StringComparison.OrdinalIgnoreCase);
+        while (index >= 0)
+        {
+            if (IsBoundaryBefore(value, index) && IsBoundaryAfter(value, index + word.Length))
+            {
+                return true;
+            }
+
+            index = value.IndexOf(word, index + 1, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool IsBoundaryBefore(string value, int index)
+    {
+        if (index == 0)
+        {
+            return true;
+        }
+
+        var previous = value[index - 1];
+        if (!char.IsLetter(previous))
+        {
+            return true;
+        }
+
+        // «Telegram|Desktop»: строчная перед заглавной — тоже граница слова.
+        return char.IsLower(previous) && char.IsUpper(value[index]);
+    }
+
+    private static bool IsBoundaryAfter(string value, int index)
+    {
+        if (index >= value.Length)
+        {
+            return true;
+        }
+
+        var next = value[index];
+        if (!char.IsLetter(next))
+        {
+            return true;
+        }
+
+        return char.IsUpper(next) && char.IsLower(value[index - 1]);
+    }
+
+
+    private static string Compact(string value)
+    {
+        return System.Text.RegularExpressions.Regex.Replace(value, @"[^\p{L}\p{Nd}]+", "");
+    }
+
+    private static List<string> SplitToWords(string value)
+    {
+        return System.Text.RegularExpressions.Regex
+            .Matches(value, @"[\p{L}\p{Nd}]+")
+            .Select(m => m.Value)
+            .Where(w => w.Length >= 3)
+            .ToList();
     }
 
     private static PackageVerificationIssue Error(string code, string message, string? path = null)
@@ -255,5 +791,36 @@ public static class PackageVerifier
     private static PackageVerificationIssue Warning(string code, string message, string? path = null)
     {
         return new PackageVerificationIssue("warning", code, message, path);
+    }
+
+    // «Ещё не сделано», а не «сломано»: ожидаемое состояние пакета до первого применения.
+    private static PackageVerificationIssue Pending(string code, string message, string? path = null)
+    {
+        return new PackageVerificationIssue("pending", code, message, path);
+    }
+
+    // Тот же exe, но внутри пакета: ищем по имени файла в корне пакета.
+    private static string? FindExeInPackage(AppProfile profile, string targetExe)
+    {
+        try
+        {
+            var portableRoot = SafeFullPath(PathTokens.Expand(profile.PortableRoot, profile));
+            if (!Directory.Exists(portableRoot))
+            {
+                return null;
+            }
+
+            var name = Path.GetFileName(targetExe);
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return null;
+            }
+
+            return Directory.EnumerateFiles(portableRoot, name, SearchOption.AllDirectories).FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

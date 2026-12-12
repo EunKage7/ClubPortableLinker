@@ -11,8 +11,6 @@ public sealed record PackagePlan(
     int StopLinkCount,
     int RegistryCount,
     int BatchCount,
-    int TaskCount,
-    int ServiceCount,
     IReadOnlyList<PlanIssue> Issues,
     IReadOnlyList<GameModule> Games)
 {

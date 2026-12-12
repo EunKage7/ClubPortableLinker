@@ -1,5 +1,6 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -10,15 +11,52 @@ public sealed class AutoBuildRequest
     public string AppName { get; set; } = "";
     public string PortableRoot { get; set; } = "";
     public string MainFolder { get; set; } = "";
-    public string ClientResourcesRoot { get; set; } = "";
-    public string SharedResourcesRoot { get; set; } = "";
     public bool ApplyAfterBuild { get; set; } = true;
+
+    /// <summary>
+    /// Брать ВСЕ новые папки из разницы снимков, а не только похожие по имени на название пакета.
+    /// </summary>
+    /// <remarks>
+    /// Обычный способ А отбирает из разницы только похожее на имя программы — иначе в пакет
+    /// уехало бы всё, что успело обновиться на машине за время установки. Но для режима
+    /// «снимок без установщика» это ровно тот барьер, который делал способ бесполезным для
+    /// инди: программа `watchgame.exe` кладёт данные в `NoNameStudio`, и по имени не совпадает
+    /// ничего — сборка падала с «ни одна не похожа на …». Здесь оператор сам ставил программу
+    /// минуту назад и видит список в журнале, поэтому доверяем ему, а не совпадению имён.
+    /// </remarks>
+    public bool TakeAllNewFolders { get; set; }
+
+    // Режим применения после сборки. Раньше был жёстко зашит All: `--auto-folder --safe`
+    // (или `--mode Registry`) молча ставил junction и переносил данные, хотя оператор
+    // просил обратное. Теперь режим доходит до движка.
+    public OperationMode ApplyMode { get; set; } = OperationMode.All;
+}
+
+// Запрос на портабл игры — в том числе не принадлежащей никакой платформе.
+public sealed class GameBuildRequest
+{
+    public string GameName { get; set; } = "";
+    public string PortableRoot { get; set; } = "";
+    public string GameFolder { get; set; } = "";
+    public bool ApplyAfterBuild { get; set; } = true;
+
+    // Платформа, если игру удалось опознать по её файлам. Нужна, чтобы не выбросить
+    // собственные ветки игры как «чужие ключи лаунчера».
+    public string? Platform { get; set; }
 }
 
 public sealed class InstallSnapshot
 {
     public DateTime CapturedAtUtc { get; set; }
     public List<DirectoryProbe> Directories { get; set; } = [];
+
+    // Снимок содержит АБСОЛЮТНЫЕ пути, поэтому он годен только для той машины и того
+    // профиля пользователя, где сделан. Переиспользование чужого снимка (скопировали
+    // before-fs.json на другой ПК; UAC поднял процесс под другим админ-аккаунтом) делало
+    // «новыми» ВСЕ папки чужого профиля — с --apply они уезжали в пакет. Пустые значения
+    // (старые снимки) проверку не ломают: считаем их «неизвестно» и только предупреждаем.
+    public string MachineName { get; set; } = "";
+    public string UserLocalAppData { get; set; } = "";
 }
 
 public sealed class DirectoryProbe
@@ -32,6 +70,11 @@ public static partial class AutoPortableBuilder
 {
     private const int ExternalProcessTimeoutMs = 15000;
 
+    // ПОЛНЫЙ путь к reg.exe. По имени («reg.exe») CreateProcess ищет сначала рядом с нашим
+    // exe и в текущем каталоге — а тулза раздаётся копированием папки на сетевую шару, куда
+    // у персонала есть запись. Подложенный туда reg.exe исполнялся бы с правами админа.
+    private static readonly string RegExePath = Path.Combine(Environment.SystemDirectory, "reg.exe");
+
     private static readonly string[] LauncherBadWords =
     [
         "unins", "uninstall", "setup", "install", "update", "updater", "crash",
@@ -44,7 +87,42 @@ public static partial class AutoPortableBuilder
     internal static readonly string[] TokenStopWords =
     [
         "program", "files", "launcher", "setup", "installer", "app", "game", "games",
-        "client", "online", "service", "services", "x64", "x86"
+        "client", "online", "service", "services", "x64", "x86",
+        // Родовые слова В НАЗВАНИЯХ ЛАУНЧЕРОВ. Живой случай: «Ubisoft Connect» тащил в пакет
+        // COM-классы Office — `MsoTDAddin.Connect` и `MSOLAPUI140.ConnectDialog`: точка
+        // считается границей слова, и «Connect» совпадал честно. Run.bat импортирует ВСЕ .reg
+        // пакета глобом под админом, то есть чужая регистрация COM уезжала бы на каждый
+        // клубный ПК. Специфичность имени остаётся в токене «Ubisoft».
+        "connect", "store", "hub", "companion", "overlay", "assistant",
+        // Родовые слова из многословных имён: как отдельные токены они матчат чужие папки
+        // и чужие ветки реестра. Пруф из аудита: «Media Player Classic» уносил
+        // «Windows Media Player» и данные BlueStacks («HD-Player»), «Video Studio Pro» —
+        // Visual Studio и obs-studio. Специфичность имени сохраняется в полном/склеенном
+        // токене («MediaPlayerClassic»), поэтому нужное приложение всё равно находится.
+        // «microsoft»/«windows» тут же закрывают экспорт ветки SOFTWARE\Microsoft (9.5 МБ),
+        // который прилетал от папки «Program Files (x86)\Microsoft» (WebView2 и подобное).
+        "media", "player", "video", "audio", "sound", "music", "photo", "image",
+        "editor", "viewer", "browser", "manager", "center", "centre", "studio",
+        "desktop", "mobile", "remote", "server", "tool", "tools", "utility",
+        "agent", "monitor", "driver", "drivers", "plugin", "plugins", "addon", "addons",
+        "beta", "alpha", "release", "portable", "data", "cache", "temp", "logs", "docs",
+        "pro", "plus", "lite", "free", "premium", "ultimate", "edition", "version",
+        "windows", "microsoft", "common", "shared", "default", "user", "users", "system",
+        "main", "core", "base", "home", "test", "demo", "trial", "full",
+        "start", "launch", "play", "apps", "software", "programs", "file", "folder",
+        "install", "resources", "assets", "content", "engine", "runtime", "framework",
+        "library", "support", "shell", "host",
+        // Инфраструктурные слова: никогда не идентичность приложения, но как токены
+        // цепляли чужие ключи в reg-поиске (/s ищет и по значениям). Реальный случай:
+        // папка «sirus-launcher-v2-updater» давала токен «updater», а он матчил
+        // DisplayIcon=C:\RAGEMP\updater.exe и тащил в пакет Sirus чужой ключ RAGE.
+        // Саму папку «...-updater» это не теряет — она находится по токену имени (sirus).
+        "updater", "update", "pending", "helper", "redist", "crash", "crashpad",
+        // Живой случай этапа 6: у Blizzard есть папка «Battle.net_components», её токен
+        // «components» утащил в пакет COM-классы Windows «BDATuner.Components» (модель
+        // ТВ-тюнеров) и ветку «Node.js\Components». Два из этих .reg вообще не
+        // импортировались — «Ошибка при доступе к реестру» на каждом запуске Run.bat.
+        "components", "component", "modules", "module", "binaries", "packages", "package"
     ];
 
     // Однозначно установочные маркеры — допускают подстроку (например
@@ -67,7 +145,9 @@ public static partial class AutoPortableBuilder
         var snapshot = new InstallSnapshot
         {
             CapturedAtUtc = DateTime.UtcNow,
-            Directories = CaptureDirectories()
+            Directories = CaptureDirectories(),
+            MachineName = Environment.MachineName,
+            UserLocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
         };
 
         log($"Снимок сделан: {snapshot.Directories.Count} папок под наблюдением.");
@@ -78,7 +158,11 @@ public static partial class AutoPortableBuilder
     {
         if (!Directory.Exists(request.MainFolder))
         {
-            throw new DirectoryNotFoundException(request.MainFolder);
+            // Конструктор с одним аргументом принимает его за СООБЩЕНИЕ, а не за путь:
+            // оператор видел голый «C:\Program Files\…» вместо объяснения, что не так.
+            throw new DirectoryNotFoundException(
+                $"Главная папка программы не найдена: {request.MainFolder}. "
+                + "Укажите папку, где программа установлена сейчас.");
         }
 
         if (LooksLikePortableLayout(request.MainFolder))
@@ -93,7 +177,201 @@ public static partial class AutoPortableBuilder
         log($"Автосборка: {appName}");
 
         var paths = DiscoverRelatedDirectories(request.MainFolder, tokens, log);
-        return BuildFromPaths(appName, portableRoot, paths, tokens, request.ClientResourcesRoot, request.SharedResourcesRoot, request.ApplyAfterBuild, log);
+        return BuildFromPaths(appName, portableRoot, paths, tokens, request.ApplyAfterBuild, request.ApplyMode, log);
+    }
+
+    // Портабл ЛЮБОЙ игры, в том числе не принадлежащей никакой платформе: репак, сборка
+    // с торрента, просто скопированная папка.
+    //
+    // Обычная автосборка такую игру не берёт вовсе. Она рассчитана на программу,
+    // установленную в стандартные места Windows: находит её папки в Program Files и
+    // AppData и увозит на игровой диск. Игра же чаще всего УЖЕ лежит на игровом диске —
+    // и сборка отвечала «Не найдено папок, которые можно вынести в portable», то есть
+    // отказывалась работать ровно там, где её и ждут.
+    //
+    // Здесь всё наоборот: сама игра остаётся на месте (гигабайты никуда не едут), а в
+    // пакет забирается то, что живёт на системном диске и погибнет при откате образа —
+    // сейвы, конфиги и ветки реестра. Плюс Run.bat, который на клубной машине вернёт
+    // ссылки, импортирует реестр и запустит игру.
+    public static PackageBuildResult BuildPortableGame(GameBuildRequest request, Action<string> log)
+    {
+        var gameFolder = Path.GetFullPath(request.GameFolder).TrimEnd('\\');
+        if (!Directory.Exists(gameFolder))
+        {
+            throw new DirectoryNotFoundException(
+                $"Папка игры не найдена: {gameFolder}. Укажите папку, куда игра установлена.");
+        }
+
+        var appName = CleanName(request.GameName, gameFolder);
+        var portableRoot = RequirePortableRoot(request.PortableRoot);
+        var tokens = BuildTokens(appName, gameFolder);
+
+        log($"Портабл игры: {appName}");
+        log($"Папка игры: {gameFolder}");
+
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        var gameOnSystemDrive = string.Equals(
+            Path.GetPathRoot(gameFolder), systemRoot, StringComparison.OrdinalIgnoreCase);
+
+        var profile = new AppProfile
+        {
+            Name = appName,
+            PortableRoot = "{configDir}",
+            ConfigDirectory = portableRoot
+        };
+
+        // Папку самой игры трогаем ТОЛЬКО если она на системном диске — оттуда её при
+        // откате образа сотрёт. Игра на игровом диске остаётся ровно там, где лежит:
+        // переносить 60 ГБ ради переноса бессмысленно и опасно.
+        if (gameOnSystemDrive)
+        {
+            var target = MapPortableTarget(gameFolder) ?? @"{portableRoot}\Game\" + Path.GetFileName(gameFolder);
+            log($"Игра на системном диске — забираю её в пакет: {target}");
+            profile.Links.Add(new LinkRule
+            {
+                Name = Path.GetFileName(gameFolder),
+                Source = gameFolder,
+                Target = target,
+                OverwriteEmptySource = true,
+                ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup
+            });
+        }
+        else
+        {
+            log("Игра уже на игровом диске — остаётся на месте, в пакет едут только её данные с C:.");
+        }
+
+        // Данные игры на системном диске: сейвы, конфиги, профили.
+        var external = DiscoverGameDataDirectories(gameFolder, appName, tokens, log);
+        foreach (var folder in external)
+        {
+            var target = MapPortableTarget(folder);
+            if (target is null)
+            {
+                log($"  пропуск (вне стандартных путей Windows): {folder}");
+                continue;
+            }
+
+            if (profile.Links.Any(link => SamePath(PathTokens.Expand(link.Source, profile), folder)))
+            {
+                continue;
+            }
+
+            profile.Links.Add(new LinkRule
+            {
+                Name = Path.GetFileName(folder.TrimEnd('\\')),
+                Source = folder,
+                Target = target,
+                OverwriteEmptySource = true,
+                ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup
+            });
+            log($"  данные игры: {folder}");
+        }
+
+        // Запускатель ищем В ПАПКЕ ИГРЫ. Тем же оценщиком, что и для лаунчеров: он умеет
+        // отличать саму игру от апдейтеров, краш-репортеров и консольных утилит рядом.
+        var launcher = FindBestLauncher([gameFolder], tokens, log);
+        if (launcher is not null)
+        {
+            profile.Batches.Add(new BatchRule
+            {
+                Name = appName,
+                Path = @"{portableRoot}\Run.bat",
+                TargetExe = launcher,
+                Arguments = "%*",
+                WorkingDirectory = Path.GetDirectoryName(launcher) ?? ""
+            });
+            log($"Запуск игры: {launcher}");
+        }
+        else
+        {
+            log("ВНИМАНИЕ: главный .exe игры не определён — Run.bat запустит только восстановление, без игры.");
+            log("          Пропишите путь вручную в манифесте (Batches → TargetExe).");
+        }
+
+        // Ветки платформы, к которой принадлежит игра, для НЕЁ не чужие. Без этого
+        // защита от захвата чужого лаунчера выбрасывала собственные ключи игры:
+        // «Пропущен чужой ключ (Ubisoft, не собирается): …\Ubisoft\Assassin's Creed
+        // Syndicate» — а это ровно та ветка, где игра держит язык и настройки, и без неё
+        // на клубной машине игра стартует с чужой локализацией.
+        var confirmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var vendor = PlatformVendorKey(request.Platform);
+        if (vendor is not null)
+        {
+            confirmed.Add(vendor);
+            log($"Ветки платформы {request.Platform} считаю своими: игра принадлежит ей.");
+        }
+
+        ExportRegistry(profile, portableRoot, tokens, confirmed, log);
+
+        var config = new PortableConfig { SchemaVersion = PortableConfig.CurrentSchemaVersion, Profiles = [profile] };
+        var configPath = ConfigStore.SavePackage(portableRoot, config);
+
+        if (request.ApplyAfterBuild)
+        {
+            PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), log);
+        }
+        else
+        {
+            log("Пакет собран, применение не запускалось (--no-apply).");
+        }
+
+        PackageIntegrity.Write(portableRoot, log);
+        return new PackageBuildResult(portableRoot, configPath, profile);
+    }
+
+    // Имя вендора в терминах ForeignVendorFragments по названию платформы из сканера диска.
+    private static string? PlatformVendorKey(string? platform)
+    {
+        return platform switch
+        {
+            "Ubisoft Connect" => "Ubisoft",
+            "EA App" => "EA",
+            "Battle.net" => "BattleNet",
+            "Epic Games" => "Epic",
+            "GOG Galaxy" => "GOG",
+            "Steam" => "Steam",
+            _ => null
+        };
+    }
+
+    // Где игра держит своё на системном диске. От общего поиска отличается тем, что сюда
+    // добавлен САМ Documents: обычная автосборка его не смотрит и правильно делает — там
+    // личные файлы пользователя. Но у игр это стандартное место конфигов и сейвов
+    // (у AC Syndicate там AC.ini и GFXSettings.ACS.xml), поэтому берём оттуда ТОЛЬКО
+    // папку с точным совпадением имени — по токенам сюда лезть нельзя.
+    private static List<string> DiscoverGameDataDirectories(
+        string gameFolder,
+        string appName,
+        IReadOnlyCollection<string> tokens,
+        Action<string> log)
+    {
+        var found = new List<string>();
+
+        foreach (var candidate in DiscoverRelatedDirectories(gameFolder, tokens, log))
+        {
+            if (!SamePath(candidate, gameFolder))
+            {
+                found.Add(candidate);
+            }
+        }
+
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        foreach (var name in new[] { appName, Path.GetFileName(gameFolder.TrimEnd('\\')) })
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var exact = Path.Combine(documents, name);
+            if (Directory.Exists(exact) && !found.Any(f => SamePath(f, exact)))
+            {
+                found.Add(exact);
+            }
+        }
+
+        return found;
     }
 
     private static PackageBuildResult BuildFromPortableLayout(AutoBuildRequest request, Action<string> log)
@@ -120,8 +398,6 @@ public static partial class AutoPortableBuilder
         {
             Name = appName,
             PortableRoot = "{configDir}",
-            ClientResourcesRoot = request.ClientResourcesRoot,
-            SharedResourcesRoot = request.SharedResourcesRoot,
             ConfigDirectory = portableRoot
         };
 
@@ -136,7 +412,7 @@ public static partial class AutoPortableBuilder
         var specialLauncherAdded = importedLauncherConfig || AddSpecialAppRules(profile, [portableRoot], portableRoot, confirmedSpecial, log);
 
         var tokens = EnrichTokens(BuildTokens(appName, sourceRoot), Directory.GetDirectories(portableRoot));
-        if (!specialLauncherAdded)
+        if (!specialLauncherAdded || !profile.AllBatches().Any())
         {
             var launcher = FindBestLauncher([portableRoot], tokens, log);
             if (launcher is not null)
@@ -163,8 +439,20 @@ public static partial class AutoPortableBuilder
 
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
         Deduplicate(profile, log);
+        CarryOverPreviousLinks(profile, portableRoot, log);
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
+        // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
+        // доставку пакета (обрезанный ZIP, прерванное копирование, вырезанный антивирусом .reg).
+        try
+        {
+            PackageIntegrity.Write(portableRoot, log);
+        }
+        catch (Exception ex)
+        {
+            log($"Не удалось записать контрольные суммы: {ex.Message} (пакет собран, проверка целостности будет пропущена).");
+        }
+
         WriteBuildReport(profile, portableRoot, log);
         LogBuildPlan(profile, log);
 
@@ -180,12 +468,42 @@ public static partial class AutoPortableBuilder
         return new PackageBuildResult(portableRoot, configPath, profile);
     }
 
+    // Снимок хранит АБСОЛЮТНЫЕ пути и годен только для своей машины/профиля. Чужой снимок
+    // делает «новыми» все папки текущего профиля — с --apply они уезжают в пакет.
+    private static void EnsureSnapshotBelongsToThisMachine(InstallSnapshot before, Action<string> log)
+    {
+        var machine = Environment.MachineName;
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        if (string.IsNullOrWhiteSpace(before.MachineName) || string.IsNullOrWhiteSpace(before.UserLocalAppData))
+        {
+            log("Внимание: в снимке нет отметки о машине (старый формат) — проверьте, что он сделан здесь и под этим пользователем.");
+            return;
+        }
+
+        if (!string.Equals(before.MachineName, machine, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Снимок сделан на другой машине ({before.MachineName}), а сейчас {machine}. " +
+                "Пути в нём не совпадают с этим ПК — сделайте новый снимок здесь.");
+        }
+
+        if (!string.Equals(before.UserLocalAppData.TrimEnd('\\'), localAppData.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Снимок сделан под другим пользователем Windows " +
+                $"({before.UserLocalAppData}), а сейчас {localAppData}. Сделайте новый снимок под текущим пользователем.");
+        }
+    }
+
     public static PackageBuildResult BuildFromSnapshot(InstallSnapshot before, AutoBuildRequest request, Action<string> log)
     {
+        EnsureSnapshotBelongsToThisMachine(before, log);
         var portableRoot = RequirePortableRoot(request.PortableRoot);
         var initialName = CleanName(request.AppName, request.MainFolder);
         var tokens = BuildTokens(initialName, request.MainFolder);
-        var changed = DetectChangedDirectories(before, tokens, log);
+        var skipped = new List<string>();
+        var changed = DetectChangedDirectories(before, tokens, log, skipped);
         var mainFolder = request.MainFolder;
 
         if (!Directory.Exists(mainFolder))
@@ -201,8 +519,42 @@ public static partial class AutoPortableBuilder
             changed.Insert(0, Path.GetFullPath(mainFolder));
         }
 
+        // Режим «я ставлю сам»: имя пакета не обязано совпадать с папками программы, и
+        // отбрасывать находки по имени здесь нельзя — иначе способ не работает ровно там,
+        // ради чего сделан (инди, портабл-сборки, игра внутри лаунчера).
+        if (changed.Count == 0 && skipped.Count > 0 && request.TakeAllNewFolders)
+        {
+            changed.AddRange(skipped);
+            log($"Имя пакета не совпало ни с одной новой папкой — беру все появившиеся ({skipped.Count}):");
+            foreach (var path in skipped.Take(12))
+            {
+                log("    " + path);
+            }
+
+            if (skipped.Count > 12)
+            {
+                log($"    …и ещё {skipped.Count - 12}");
+            }
+        }
+
         if (changed.Count == 0)
         {
+            // Новые папки ЕСТЬ, но ни одна не совпала с названием пакета. Совет «используйте
+            // способ Б» здесь был прямо вредным: программа только что установлена, а
+            // оператор шёл искать несуществующую причину. Называем, что появилось, и просим
+            // указать главную папку — имя пакета оператор задаёт своё, и совпадать с именем
+            // программы на диске оно не обязано («Rodina RP» против «Arizona Games Launcher»).
+            if (skipped.Count > 0)
+            {
+                var list = string.Join(Environment.NewLine, skipped.Take(8).Select(p => "    " + p));
+                throw new InvalidOperationException(
+                    $"После установки появились новые папки ({skipped.Count}), но ни одна не похожа на "
+                    + $"«{initialName}»:{Environment.NewLine}{list}{Environment.NewLine}"
+                    + "Укажите главную папку программы — поле «Главная папка программы» в окне "
+                    + "или --source в командной строке — и повторите «Шаг 2». "
+                    + "Название пакета при этом можно оставить своё.");
+            }
+
             throw new InvalidOperationException(
                 "После установки не найдено новых папок. Две причины: (1) установка ещё НЕ завершилась — " +
                 "дождитесь окна «Finish/Готово» установщика и нажмите «Шаг 2» снова; (2) программа уже была " +
@@ -211,7 +563,412 @@ public static partial class AutoPortableBuilder
                 "и нажмите «Собрать портабл автоматически».");
         }
 
-        return BuildFromPaths(appName, portableRoot, changed, tokens, request.ClientResourcesRoot, request.SharedResourcesRoot, request.ApplyAfterBuild, log);
+        return BuildFromPaths(appName, portableRoot, changed, tokens, request.ApplyAfterBuild, request.ApplyMode, log);
+    }
+
+    // ЧТО РАЗЪЕХАЛОСЬ: сравнивает реальность с манифестом уже СОБРАННОГО пакета.
+    //
+    // Зачем: `verify` отвечает «всё ли на месте по манифесту», но не отвечает на главный
+    // вопрос сопровождения — «лаунчер обновился и завёл НОВУЮ папку, которой пакет не знает».
+    // Такая папка не переносится, на бездисковом клиенте пропадает после ребута, а verify при
+    // этом ЗЕЛЁНЫЙ. Именно так пакеты тихо протухают через месяц после сборки.
+    /// <summary>
+    /// Выгрузить из собранного пакета заготовку профиля-файла, которую оператор правит руками.
+    /// </summary>
+    /// <remarks>
+    /// Писать профиль с нуля по документации никто не будет. А так: собрал программу один раз
+    /// «как получилось», выгрузил рецепт, поправил пару строк — и дальше линкер собирает её
+    /// сам, на любой машине, без правки исходников.
+    /// </remarks>
+    public static string ExportProfileTemplate(string packageFolder, Action<string> log)
+    {
+        var root = ConfigStore.ResolvePortableRoot(packageFolder);
+        var config = ConfigStore.Load(root);
+        var profile = config.Profiles[0];
+
+        var external = new ExternalAppProfile
+        {
+            Name = profile.Name,
+            Hint = $"Выгружено из пакета {root}. Проверьте пути и уберите лишнее.",
+            DetectPaths = [],
+            Folders = [],
+            RegistryKeys = [],
+        };
+
+        foreach (var link in profile.AllLinks())
+        {
+            var source = PathTokens.Expand(link.Source, profile);
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                continue;
+            }
+
+            external.Folders.Add(Portablize(source));
+        }
+
+        // Маркер по умолчанию — первая папка: она почти всегда и есть «программа установлена».
+        if (external.Folders.Count > 0)
+        {
+            external.DetectPaths.Add(external.Folders[0]);
+        }
+
+        // Ветки реестра достаём из самих .reg — в манифесте лежат только имена файлов.
+        foreach (var regFile in profile.RegistryFiles ?? [])
+        {
+            var path = PathTokens.Expand(regFile, profile);
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            try
+            {
+                var key = File.ReadLines(path)
+                    .FirstOrDefault(l => l.StartsWith("[HK", StringComparison.OrdinalIgnoreCase));
+                if (key is not null)
+                {
+                    var trimmed = key.Trim().TrimStart('[').TrimEnd(']');
+                    if (!external.RegistryKeys.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                    {
+                        external.RegistryKeys.Add(trimmed);
+                    }
+                }
+            }
+            catch
+            {
+                // нечитаемый .reg — просто не попадёт в заготовку
+            }
+        }
+
+        var batch = profile.Batches.FirstOrDefault();
+        if (batch is not null)
+        {
+            external.LauncherExe = Portablize(PathTokens.Expand(batch.TargetExe, profile));
+            external.LauncherArgs = batch.Arguments ?? "%*";
+        }
+
+        var file = ExternalProfileStore.Save(external);
+        log($"Заготовка профиля записана: {file}");
+        log($"  папок: {external.Folders.Count}, веток реестра: {external.RegistryKeys.Count}");
+        log("  Откройте файл, проверьте пути (маркер в DetectPaths) и правьте под себя — пересборка exe не нужна.");
+        return file;
+    }
+
+    // Пути пользователя заменяем переменными: профиль должен работать и под другим логином.
+    private static string Portablize(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return path;
+        }
+
+        foreach (var (variable, value) in new[]
+                 {
+                     ("%LOCALAPPDATA%", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
+                     ("%APPDATA%", Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)),
+                     ("%ProgramData%", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)),
+                     ("%ProgramFiles(x86)%", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)),
+                     ("%ProgramFiles%", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)),
+                     ("%USERPROFILE%", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
+                 })
+        {
+            if (!string.IsNullOrWhiteSpace(value) && path.StartsWith(value, StringComparison.OrdinalIgnoreCase))
+            {
+                return variable + path[value.Length..];
+            }
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// Переприменить правила особого профиля (BlueStacks, Arizona, RAGE MP…) к УЖЕ собранному пакету.
+    /// </summary>
+    /// <remarks>
+    /// Профили улучшаются, а пакеты собираются один раз и живут годами: пакет BlueStacks от мая
+    /// запускал инстанс «Nougat32», которого после обновления эмулятора не существует, и починить
+    /// это было нечем — только пересобирать пакет целиком (61 ГБ). Команда обновляет правила
+    /// запуска и служебные скрипты .portable, не трогая ни данные, ни ссылки, ни реестр.
+    /// </remarks>
+    public static int RefreshProfileRules(string packageFolder, bool apply, Action<string> log)
+    {
+        var root = ConfigStore.ResolvePortableRoot(packageFolder);
+        var config = ConfigStore.Load(root);
+        var profile = config.Profiles[0];
+
+        log($"Обновление правил профиля: {profile.Name}");
+        if (config.Profiles.Count > 1)
+        {
+            // Молчать нельзя: остальные сборки пакета останутся со старыми правилами, и
+            // оператор об этом не узнает.
+            log($"  ВНИМАНИЕ: в пакете профилей {config.Profiles.Count}, обновляется только первый.");
+        }
+
+        // Приложение опознаётся по путям ссылок — и со стороны Windows, и со стороны пакета.
+        var paths = profile.AllLinks()
+            .SelectMany(link => new[] { PathTokens.Expand(link.Source, profile), PathTokens.Expand(link.Target, profile) })
+            .Where(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Особые правила пишут PreRun-скрипты прямо на диск, поэтому без --apply отдаём им
+        // временную папку: показ плана не должен менять пакет.
+        var probeRoot = apply
+            ? root
+            : Path.Combine(Path.GetTempPath(), "cpl-refresh-" + Guid.NewGuid().ToString("N")[..8]);
+
+        var clone = JsonSerializer.Deserialize<AppProfile>(JsonSerializer.Serialize(profile))
+            ?? throw new InvalidOperationException($"Не удалось прочитать профиль «{profile.Name}» из манифеста пакета.");
+
+        // ConfigDirectory помечен [JsonIgnore], а PortableRoot у собранных пакетов — токен
+        // «{configDir}». Без переноса вручную «{portableRoot}\…» в клоне раскрывался бы от
+        // корня диска, и детекторы искали бы приложение не в пакете.
+        clone.ConfigDirectory = profile.ConfigDirectory;
+        clone.Batches.Clear();
+
+        var confirmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (!AddSpecialAppRules(clone, paths, probeRoot, confirmed, log) || clone.Batches.Count == 0)
+            {
+                log("  особый профиль не распознан — обновлять нечего");
+                return 0;
+            }
+        }
+        finally
+        {
+            if (!apply)
+            {
+                try { Directory.Delete(probeRoot, true); } catch { /* временная папка — не критично */ }
+            }
+        }
+
+        // Путь запускателя НЕ трогаем. Сборщик берёт exe по тому, что видит на машине СЕЙЧАС,
+        // и для готового пакета это регресс: у EA он подставлял версионную папку
+        // (13.778.0.6291-…), которая протухнет с ближайшим апдейтом, у RAGE MP — путь ВНУТРЬ
+        // пакета (D:\Programs\…), убивающий переносимость на другой ПК. За гниющие пути
+        // отвечает --refresh-launcher, который умеет искать стабильный стаб. Здесь обновляем
+        // только то, что задаёт сам профиль: аргументы запуска и скрипты .portable.
+        var changed = MergeProfileBatches(profile, clone.Batches);
+
+        if (changed.Count == 0)
+        {
+            // С --apply скрипты .portable к этому моменту уже перезаписаны профилем заново —
+            // говорим об этом прямо, иначе «уже актуальны» скрывает правку в пакете.
+            log(apply
+                ? $"  правила уже актуальны ({string.Join(", ", confirmed)}), скрипты .portable перезаписаны профилем"
+                : $"  правила уже актуальны ({string.Join(", ", confirmed)})");
+            return 0;
+        }
+
+        log($"  профиль: {string.Join(", ", confirmed)}");
+        foreach (var line in changed) { log($"    {line}"); }
+
+        if (!apply)
+        {
+            // Профиль уже переписал скрипты во ВРЕМЕННУЮ папку, пакет не тронут.
+            log("  Это ПЛАН, добавьте --apply.");
+            return 1;
+        }
+
+        ConfigStore.SavePackage(root, config);
+
+        // Результат записи обязателен к проверке: WriteBatch падает штатно (Run.bat занят,
+        // помечен «только чтение», пустой TargetExe), RunSafely это проглатывает — и раньше
+        // оператору всё равно рапортовали «Run.bat пересобран», хотя манифест уже уехал
+        // вперёд файла на диске. Рассинхрон молча доезжал до клубной машины.
+        var written = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+        if (!written.Success)
+        {
+            log("  ВНИМАНИЕ: правила в манифесте обновлены, а Run.bat пересобрать НЕ удалось.");
+            log("  Повторите команду, когда файл освободится, иначе запуск останется старым.");
+            return 2;
+        }
+
+        PackageIntegrity.Write(root, log);
+        log("  Правила обновлены, Run.bat пересобран.");
+        return 1;
+    }
+
+    /// <summary>
+    /// Перенести в свежий профиль ссылки прошлой сборки, которых новый обход не увидел.
+    /// </summary>
+    /// <remarks>
+    /// Пересборка поверх собранного пакета — штатный сценарий («программа обновилась,
+    /// пересоберу»). Но после первого применения соседние папки (AppData\Local\&lt;app&gt; и т. п.)
+    /// уже стали junction, а обход их осознанно пропускает (junction — не источник для новой
+    /// сборки). Второй проход находил ОДНУ папку вместо пяти и перезаписывал манифест целиком:
+    /// junction на диске оставались, а правил для них больше не было — «Вернуть как было» их
+    /// уже не снимало, и данные оператору приходилось возвращать руками.
+    ///
+    /// Переносим только те правила, чьи данные РЕАЛЬНО лежат в пакете: если папки-цели нет,
+    /// правило мёртвое и тащить его в новый манифест незачем.
+    /// </remarks>
+    private static void CarryOverPreviousLinks(AppProfile profile, string portableRoot, Action<string> log)
+    {
+        if (!ConfigStore.HasHiddenManifest(portableRoot))
+        {
+            return;
+        }
+
+        PortableConfig previous;
+        try
+        {
+            previous = ConfigStore.Load(portableRoot);
+        }
+        catch (Exception ex)
+        {
+            log($"Прежний манифест не прочитан ({ex.Message}) — ссылки прошлой сборки не переносим.");
+            return;
+        }
+
+        var old = previous.Profiles.FirstOrDefault(
+            p => string.Equals(p.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
+        if (old is null)
+        {
+            return;
+        }
+
+        var known = new HashSet<string>(
+            profile.Links.Select(link => PathTokens.Expand(link.Source, profile).TrimEnd('\\')),
+            StringComparer.OrdinalIgnoreCase);
+
+        var carried = 0;
+        foreach (var link in old.Links)
+        {
+            string source, target;
+            try
+            {
+                source = PathTokens.Expand(link.Source, old).TrimEnd('\\');
+                target = PathTokens.Expand(link.Target, old);
+            }
+            catch
+            {
+                continue; // битая запись прежнего манифеста — молча пропускаем
+            }
+
+            if (string.IsNullOrWhiteSpace(source) || !Directory.Exists(target) || !known.Add(source))
+            {
+                continue;
+            }
+
+            profile.Links.Add(link);
+            carried++;
+        }
+
+        if (carried > 0)
+        {
+            log($"Перенесено правил из прежней сборки: {carried} — иначе их junction остались бы без правил и «Вернуть как было» их не сняло бы.");
+        }
+    }
+
+    /// <summary>
+    /// Слить свежие правила профиля в существующие: обновить аргументы, добавить новые правила,
+    /// СОХРАНИВ путь запускателя и всё, чего профиль не задаёт.
+    /// </summary>
+    internal static List<string> MergeProfileBatches(AppProfile profile, IReadOnlyList<BatchRule> fresh)
+    {
+        var changed = new List<string>();
+
+        foreach (var rule in fresh)
+        {
+            // Сверяем не только по имени: пакет, собранный обычным путём, назван так, как его
+            // назвал оператор («BlueStacks 5»), а профиль даёт фиксированное «BlueStacks».
+            // По одному имени правило не нашлось бы, и в манифест лёг бы ВТОРОЙ batch на тот
+            // же Run.bat — с мёртвым TargetExe и двойной записью файла при каждом применении.
+            var current = profile.Batches.FirstOrDefault(
+                b => string.Equals(b.Name, rule.Name, StringComparison.OrdinalIgnoreCase));
+
+            // Пустой Path сравнивать нельзя — иначе «совпадут» вообще все правила разом.
+            if (current is null && !string.IsNullOrWhiteSpace(rule.Path))
+            {
+                current = profile.Batches.FirstOrDefault(
+                    b => string.Equals(b.Path, rule.Path, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (current is null)
+            {
+                profile.Batches.Add(rule);           // правила, которого в старом пакете ещё не было
+                changed.Add($"добавлено «{rule.Name}»: {rule.Arguments}");
+                continue;
+            }
+
+            if (!string.Equals(current.Arguments, rule.Arguments, StringComparison.Ordinal))
+            {
+                changed.Add($"«{current.Name}»: {current.Arguments} → {rule.Arguments}");
+                current.Arguments = rule.Arguments;
+            }
+        }
+
+        return changed;
+    }
+
+    public static int DiffPackage(string packageFolder, string? profileName, Action<string> log)
+    {
+        var config = ConfigStore.Load(packageFolder);
+        var profile = string.IsNullOrWhiteSpace(profileName)
+            ? config.Profiles[0]
+            : config.FindProfile(profileName);
+
+        var known = profile.AllLinks()
+            .Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\'))
+            .ToList();
+        var tokens = BuildTokens(profile.Name, "");
+        // Токены пополняем именами уже вынесенных папок — иначе «Steam» не найдёт
+        // «steamapps»-соседей, названных иначе.
+        var enriched = EnrichTokens(tokens, known);
+
+        log($"Сверка пакета «{profile.Name}» с текущим состоянием системы");
+        log($"  в манифесте ссылок: {known.Count}");
+
+        var found = new List<string>();
+        foreach (var root in WatchRoots().Where(Directory.Exists))
+        {
+            foreach (var directory in EnumerateTopDirectories(root))
+            {
+                var full = Path.GetFullPath(directory).TrimEnd('\\');
+                if (!MatchesTokens(Path.GetFileName(full), enriched))
+                {
+                    continue;
+                }
+
+                // Уже наша ссылка (или лежит внутри неё) — это норма, а не «новое».
+                if (known.Any(k => full.Equals(k, StringComparison.OrdinalIgnoreCase)
+                                   || IsUnderRoot(full, k) || IsUnderRoot(k, full)))
+                {
+                    continue;
+                }
+
+                // Reparse-точка чужого пакета к этому пакету отношения не имеет.
+                if (IsReparsePoint(full) || IsRelinkBackup(full) || MapPortableTarget(full) is null)
+                {
+                    continue;
+                }
+
+                found.Add(full);
+            }
+        }
+
+        found = DeduplicatePaths(found);
+        if (found.Count == 0)
+        {
+            log("Расхождений нет: новых папок приложения, которых нет в пакете, не найдено.");
+            return 0;
+        }
+
+        log("");
+        log("=== НОВОЕ, чего НЕТ в пакете (на клиенте пропадёт после перезагрузки) ===");
+        long total = 0;
+        foreach (var path in found)
+        {
+            var size = SafeDirectorySize(path);
+            total += size;
+            log($"  + [{FormatSize(size),9}]  {path}  ->  {MapPortableTarget(path)}");
+        }
+
+        log($"Итого: {found.Count} папок, {FormatSize(total)}.");
+        log("Что делать: пересоберите пакет (Способ B по главной папке) — новые папки войдут в него.");
+        return found.Count;
     }
 
     // Превью «что попадёт в портабл» БЕЗ переноса файлов: список папок + размеры.
@@ -219,12 +976,15 @@ public static partial class AutoPortableBuilder
     {
         if (!Directory.Exists(request.MainFolder))
         {
-            throw new DirectoryNotFoundException(request.MainFolder);
+            throw new DirectoryNotFoundException(
+                $"Главная папка программы не найдена: {request.MainFolder}. "
+                + "Укажите папку, где программа установлена сейчас.");
         }
 
         var appName = CleanName(request.AppName, request.MainFolder);
         var tokens = BuildTokens(appName, request.MainFolder);
         log($"Предпросмотр сборки: {appName} (файлы не переносятся)");
+        log($"Самообновление приложения: {DescribeSelfUpdate(request.MainFolder)}");
         var paths = DiscoverRelatedDirectories(request.MainFolder, tokens, log);
 
         log("");
@@ -253,7 +1013,40 @@ public static partial class AutoPortableBuilder
         }
 
         log($"Итого папок данных: {count}, объём {FormatSize(total)}");
-        log("reg и службы будут добавлены при фактической сборке по типу приложения.");
+
+        // Предпросмотр РЕЕСТРА: показываем ключи-кандидаты, НИЧЕГО не экспортируя. Раньше
+        // увидеть, что уедет в пакет, можно было только по факту сборки — а именно на реестре
+        // и случались неприятные сюрпризы (чужие ветки по родовому токену). Теперь оператор
+        // видит список заранее и может поправить «Название» до сборки.
+        log("");
+        log("=== Какие ветки реестра будут захвачены (предпросмотр, ничего не пишется) ===");
+        var enriched = EnrichTokens(tokens, paths);
+        var previewKeys = RegistryCandidateKeys(enriched)
+            .Concat(SearchRegistryKeys(enriched, log))
+            .Concat(UninstallRegistryKeys(enriched))
+            .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .Where(key => !IsTooBroadRegistryKey(key))
+            .Where(key => ProcessReturnsZero(RegExePath, $"query \"{key}\""))
+            .OrderBy(key => key.Length)
+            .Take(40)
+            .ToList();
+
+        if (previewKeys.Count == 0)
+        {
+            log("  (ключей не найдено — при сборке reg добавится только спец-правилами платформы)");
+        }
+        else
+        {
+            foreach (var key in previewKeys)
+            {
+                log("  " + key);
+            }
+
+            log($"Итого ключей: {previewKeys.Count}. Если видите ЧУЖИЕ ветки — уточните «Название» (оно даёт токены поиска).");
+        }
+
+        log("Спец-правила платформы (её папки/ветки/службы) добавятся при фактической сборке.");
     }
 
     // Дельта-захват: что НОВОГО появилось после снимка (докачанная игра и т.п.)
@@ -271,9 +1064,23 @@ public static partial class AutoPortableBuilder
             ? config.Profiles.FirstOrDefault() ?? throw new InvalidOperationException("В пакете нет профилей.")
             : config.FindProfile(profileName);
 
-        var existing = profile.Links
+        EnsureSnapshotBelongsToThisMachine(before, log);
+
+        // AllLinks(), а не profile.Links: ссылки уровня ИГРЫ тоже защищают путь, иначе
+        // дельта повторно захватывала уже вынесенную папку игры.
+        var existing = profile.AllLinks()
             .Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\'))
             .ToList();
+
+        // Токены приложения — для фильтра «шумных» корней (ProgramData/Local/Roaming), как в
+        // DetectChangedDirectories. Без них --capture-delta уносил ЛЮБЫЕ новые системные папки
+        // (фоновые апдейтеры, антивирус, MSI-кэш) и ставил junction на месте системной папки.
+        var deltaTokens = BuildTokens(profile.Name, "");
+        var programFilesRoots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+        };
 
         var beforeMap = before.Directories.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
         var candidates = new List<string>();
@@ -287,6 +1094,25 @@ public static partial class AutoPortableBuilder
             var full = Path.GetFullPath(entry.Path).TrimEnd('\\');
             if (IsTemporaryInstallerFolder(full) || MapPortableTarget(full) is null)
             {
+                continue;
+            }
+
+            // Junction/symlink — это уже собранный ДРУГОЙ пакет (на бездисковом клиенте его
+            // Run.bat мог создать ссылку после снимка). Захват означал бы, что два пакета
+            // начнут драться за один путь, а чужая ссылка уедет в наш манифест.
+            if (IsReparsePoint(full))
+            {
+                log($"  пропуск (это ссылка другого пакета): {full}");
+                continue;
+            }
+
+
+            // В Program Files берём всё новое (вендорные имена ≠ имени проги), а в шумных
+            // ProgramData/Local/Roaming — только совпадающее по токенам приложения.
+            var inProgramFiles = programFilesRoots.Any(r => SamePath(entry.Root, r));
+            if (!inProgramFiles && !MatchesTokens(Path.GetFileName(full), deltaTokens))
+            {
+                log($"  пропуск (посторонняя новая папка в системном корне): {full}");
                 continue;
             }
 
@@ -337,8 +1163,6 @@ public static partial class AutoPortableBuilder
                 Name = Path.GetFileName(path),
                 Source = path,
                 Target = MapPortableTarget(path)!,
-                Kind = LinkKind.Junction,
-                MoveExisting = true,
                 OverwriteEmptySource = true,
                 ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup
             });
@@ -406,14 +1230,80 @@ public static partial class AutoPortableBuilder
         return $"{value:0.#} {units[i]}";
     }
 
+    // Папка бинарей self-update Electron-лаунчера: electron-builder ставит per-user в
+    // %LOCALAPPDATA%\Programs\<app>, а electron-updater обновляется АТОМАРНО — сносит эту
+    // папку целиком и распаковывает заново. Junction на неё смертелен: обновление стирает
+    // данные ВНУТРИ портабл-пакета через ссылку (реальный случай — Sirus Launcher на выходе
+    // затирал Local\Programs\<app> в пакете и ломал портабл). Такие бинари в junction НЕ
+    // выносим: они живут локально и обновляются на месте, а в портабл едет только конфиг.
+    // Признаки: путь под %LOCALAPPDATA%\Programs\ + рядом апдейтер (<app>-updater) ИЛИ
+    // внутри конфиг electron-updater resources\app-update.yml.
+    // Тип механизма самообновления приложения — показываем оператору ДО сборки, чтобы он
+    // сразу понимал, переживёт ли пакет апдейт лаунчера. Раньше это знание было размазано
+    // по двум фиксам (electron-builder и Squirrel) и наружу не выходило вообще.
+    internal static string DescribeSelfUpdate(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path).TrimEnd('\\');
+            if (IsSelfUpdatingElectronBinaries(full))
+            {
+                return "electron-builder (апдейт сносит папку целиком — берём в пакет, Run.bat вернёт её через :absorb)";
+            }
+
+            // Squirrel: рядом Update.exe и версионные папки app-<версия>.
+            var hasUpdateExe = File.Exists(Path.Combine(full, "Update.exe"));
+            var hasVersionDirs = Directory.Exists(full) && Directory.EnumerateDirectories(full, "app-*")
+                .Any(d => { var n = Path.GetFileName(d); return n.Length > 4 && char.IsDigit(n[4]); });
+            if (hasUpdateExe && hasVersionDirs)
+            {
+                return "Squirrel (обновляется внутри своей папки — junction безопасен, запускаем стабильный стаб)";
+            }
+
+            if (Directory.Exists(full) && Directory.EnumerateDirectories(full)
+                .Any(d => Path.GetFileName(d).EndsWith("-updater", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "свой апдейтер рядом (проверьте после первого обновления, что пакет цел)";
+            }
+
+            return "не обнаружено (обычная установка)";
+        }
+        catch
+        {
+            return "не удалось определить";
+        }
+    }
+
+    internal static bool IsSelfUpdatingElectronBinaries(string path)
+    {
+        string full;
+        try { full = Path.GetFullPath(path).TrimEnd('\\'); }
+        catch { return false; }
+
+        var lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var localPrograms = Path.Combine(lad, "Programs");
+        if (!full.StartsWith(localPrograms + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (File.Exists(Path.Combine(full, "resources", "app-update.yml")))
+        {
+            return true;
+        }
+
+        var name = Path.GetFileName(full);
+        return Directory.Exists(Path.Combine(lad, name + "-updater"))
+            || Directory.Exists(Path.Combine(localPrograms, name + "-updater"));
+    }
+
     private static PackageBuildResult BuildFromPaths(
         string appName,
         string portableRoot,
         List<string> paths,
         IReadOnlyCollection<string> tokens,
-        string clientResourcesRoot,
-        string sharedResourcesRoot,
         bool applyAfterBuild,
+        OperationMode applyMode,
         Action<string> log)
     {
         Directory.CreateDirectory(portableRoot);
@@ -423,11 +1313,13 @@ public static partial class AutoPortableBuilder
         {
             Name = appName,
             PortableRoot = "{configDir}",
-            ClientResourcesRoot = clientResourcesRoot,
-            SharedResourcesRoot = sharedResourcesRoot,
             ConfigDirectory = portableRoot
         };
 
+        // Бинари self-update Electron-лаунчеров junction'ить НЕЛЬЗЯ (автообновление
+        // сносит папку через ссылку и стирает данные ВНУТРИ пакета). Их не выносим,
+        // но в поиск запускателя отдаём — лаунчер стартует из локальной папки.
+        var launcherOnlyFolders = new List<string>();
         foreach (var path in paths.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (IsTemporaryInstallerFolder(path))
@@ -443,13 +1335,24 @@ public static partial class AutoPortableBuilder
                 continue;
             }
 
+            // Самообновляемые программы (electron-builder) раньше в пакет НЕ брались: их
+            // апдейтер сносит свою папку и, если это junction, вычищает содержимое пакета.
+            // Но без бинарей пакет перестаёт быть переносимым — на другой машине программы
+            // просто нет, а линкер существует ради «взял, перенёс, работает».
+            //
+            // Берём в пакет, а риск закрываем в Run.bat подпрограммой :absorb: если пакет
+            // опустел после обновления, программа втягивается в него обратно с диска.
+            if (IsSelfUpdatingElectronBinaries(path))
+            {
+                launcherOnlyFolders.Add(path);
+                log($"Самообновляемая программа: бинари берём в пакет, Run.bat вернёт их при обновлении (:absorb): {path}");
+            }
+
             profile.Links.Add(new LinkRule
             {
                 Name = Path.GetFileName(path.TrimEnd('\\')),
                 Source = path,
                 Target = target,
-                Kind = LinkKind.Junction,
-                MoveExisting = true,
                 OverwriteEmptySource = true,
                 ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup
             });
@@ -460,12 +1363,36 @@ public static partial class AutoPortableBuilder
         Deduplicate(profile, log);
         if (profile.Links.Count == 0 && profile.Batches.Count == 0 && !specialLauncherAdded)
         {
-            throw new InvalidOperationException("Не найдено папок, которые можно вынести в portable.");
+            // Отдельный случай: единственное, что нашли — папка бинарей self-update лаунчера,
+            // и мы её СОЗНАТЕЛЬНО не выносим (апдейт снёс бы данные в пакете через ссылку).
+            // Ронять сборку тут нельзя: у свежеустановленной программы конфига ещё нет, и
+            // оператор видел бы «не найдено папок» сразу после строки «бинарь не выносим» —
+            // тупик без объяснения. Пакет собираем: Run.bat + reg работают и без переноса,
+            // а данные подхватятся при следующей пересборке.
+            if (launcherOnlyFolders.Count == 0)
+            {
+                throw new InvalidOperationException("Не найдено папок, которые можно вынести в portable.");
+            }
+
+            log("Переносить нечего: у этого лаунчера бинарь обновляется сам и остаётся локально,");
+            log("а папок с данными (конфиг/профиль) пока нет — вероятно, программу ещё не запускали.");
+            log("Собираю пакет с Run.bat и реестром. Запустите программу и пересоберите — данные войдут в пакет.");
+        }
+
+        // Спец-профиль сработал, но запуска не задал (профиль-файл, выгруженный из пакета
+        // без Run.bat, или профиль «только папки»). Раньше общий поиск exe при этом
+        // выключался, и пакет собирался БЕЗ Run.bat с бодрым «Запускатель задан
+        // спец-профилем» — тот же баг, что ловили на Arizona, только общий. Теперь в таком
+        // случае ищем exe как обычно (полный прогон CLI 2026-12-12).
+        if (specialLauncherAdded && !profile.AllBatches().Any())
+        {
+            log("Спец-профиль не задал запуск — ищу главный .exe сам.");
+            specialLauncherAdded = false;
         }
 
         if (!specialLauncherAdded)
         {
-            var launcher = FindBestLauncher(profile.Links.Select(link => link.Source), enrichedTokens, log);
+            var launcher = FindBestLauncher(profile.Links.Select(link => link.Source).Concat(launcherOnlyFolders), enrichedTokens, log);
             if (launcher is not null)
             {
                 profile.Batches.Add(new BatchRule
@@ -492,16 +1419,36 @@ public static partial class AutoPortableBuilder
 
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
         Deduplicate(profile, log);
+        CarryOverPreviousLinks(profile, portableRoot, log);
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
+        // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
+        // доставку пакета (обрезанный ZIP, прерванное копирование, вырезанный антивирусом .reg).
+        try
+        {
+            PackageIntegrity.Write(portableRoot, log);
+        }
+        catch (Exception ex)
+        {
+            log($"Не удалось записать контрольные суммы: {ex.Message} (пакет собран, проверка целостности будет пропущена).");
+        }
+
         WriteBuildReport(profile, portableRoot, log);
         LogBuildPlan(profile, log);
 
         if (applyAfterBuild)
         {
-            var result = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), log);
+            var result = PortableEngine.Execute(profile, new ExecutionOptions(true, applyMode), log);
             if (!result.Success)
             {
+                // Причина «папки заняты» известна поимённо — доносим её до вызывающего.
+                // «Проверьте лог» отправляло оператора искать ответ в ленте, которая к тому
+                // моменту уже уехала вверх (живой прогон 2026-08-29).
+                if (result.Holders.Count > 0)
+                {
+                    throw new PackageBusyException(result.Holders);
+                }
+
                 throw new InvalidOperationException("Автосборка завершилась с ошибками. Проверьте лог.");
             }
         }
@@ -514,9 +1461,18 @@ public static partial class AutoPortableBuilder
     // (напр. Steam, обновлявшийся в фоне) утекали в пакет по совпадению ключевого слова.
     private static bool AddSpecialAppRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, ISet<string> confirmed, Action<string> log)
     {
+        // Профили-файлы идут ПЕРВЫМИ и, если сработали, отменяют встроенные: оператор должен
+        // иметь возможность переопределить наше поведение для своей программы, не дожидаясь
+        // новой версии exe.
+        if (AddExternalProfileRules(profile, paths, portableRoot, confirmed, log))
+        {
+            return true;
+        }
+
         if (IsBlueStacks(profile, paths) && AddBlueStacksRules(profile, paths, portableRoot, log)) { confirmed.Add("BlueStacks"); }
         if (IsRsiLauncher(profile, paths) && AddRsiLauncherRules(profile, paths, portableRoot, log)) { confirmed.Add("RSI"); }
         if (IsRageMp(profile, paths) && AddRageMpRules(profile, paths, portableRoot, log)) { confirmed.Add("RAGEMP"); }
+        if (IsArizonaLauncher(profile, paths) && AddArizonaLauncherRules(profile, paths, portableRoot, log)) { confirmed.Add("Arizona"); }
         if (IsSteam(profile, paths) && AddSteamRules(profile, paths, log)) { confirmed.Add("Steam"); }
         if (IsRiot(profile, paths) && AddRiotRules(profile, paths, log)) { confirmed.Add("Riot"); }
         if (IsFaceit(profile, paths) && AddFaceitRules(profile, paths, log)) { confirmed.Add("FACEIT"); }
@@ -713,6 +1669,12 @@ public static partial class AutoPortableBuilder
         var ubiRoot = FindParentDirectoryNamed(ubiExe, "Ubisoft Game Launcher") ?? Path.GetDirectoryName(ubiExe) ?? "";
         AddKnownDirectoryLink(profile, ubiRoot, log);
         AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ubisoft Game Launcher"), log);
+        // ProgramData\Ubisoft — общий для всех пользователей список установленных файлов и
+        // кэш статистики. Без него лаунчер на старте пишет в лог «Failed to create temporary
+        // installed files … Installed_files_temp.txt, 3» и «Post patching operations have
+        // failed» (видно живьём), а на бездисковом клиенте эта папка ещё и обнуляется
+        // откатом образа. Папки нет — AddKnownDirectoryLink просто пропустит.
+        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Ubisoft"), log);
 
         profile.Batches.Add(new BatchRule
         {
@@ -972,6 +1934,146 @@ public static partial class AutoPortableBuilder
         return true;
     }
 
+    /// <summary>
+    /// Применить профили-файлы из папки «profiles» рядом с exe.
+    /// </summary>
+    /// <remarks>
+    /// Профиль срабатывает, только если его маркер существует на машине И относится к тому,
+    /// что собирают прямо сейчас. Без второй половины профиль инди-игры цеплялся бы к любой
+    /// сборке (маркер-то на диске есть), и в пакет Steam уехали бы чужие папки.
+    /// </remarks>
+    internal static bool AddExternalProfileRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, ISet<string> confirmed, Action<string> log)
+    {
+        var applied = false;
+
+        foreach (var external in ExternalProfileStore.Load(log))
+        {
+            if (!ExternalProfileMatches(external, profile, paths))
+            {
+                continue;
+            }
+
+            log($"Профиль из файла: «{external.Name}» ({Path.GetFileName(external.SourceFile)}).");
+
+            foreach (var folder in external.Folders)
+            {
+                var path = ExternalProfileStore.ExpandPath(folder);
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
+
+                if (!Directory.Exists(path))
+                {
+                    log($"  папка пропущена (нет на этом ПК): {path}");
+                    continue;
+                }
+
+                AddKnownDirectoryLink(profile, path, log);
+            }
+
+            foreach (var key in external.RegistryKeys.Where(k => !string.IsNullOrWhiteSpace(k)))
+            {
+                ExportRegistryKey(profile, portableRoot, key.Trim(), log);
+            }
+
+            var launcher = ExternalProfileStore.ExpandPath(external.LauncherExe);
+            if (!string.IsNullOrWhiteSpace(launcher) && File.Exists(launcher))
+            {
+                profile.Batches.Add(new BatchRule
+                {
+                    Name = external.Name,
+                    Path = @"{portableRoot}\Run.bat",
+                    TargetExe = launcher,
+                    Arguments = string.IsNullOrWhiteSpace(external.LauncherArgs) ? "%*" : external.LauncherArgs,
+                    WorkingDirectory = Path.GetDirectoryName(launcher) ?? ""
+                });
+                log($"  запуск: {Path.GetFileName(launcher)}");
+            }
+            else if (!string.IsNullOrWhiteSpace(external.LauncherExe))
+            {
+                log($"  ВНИМАНИЕ: запускатель из профиля не найден — {external.LauncherExe}. Run.bat соберётся без него.");
+            }
+
+            if (external.PreRunLines.Count > 0)
+            {
+                AppendPreRunLines(portableRoot, external.PreRunLines, external.Name, log);
+            }
+
+            confirmed.Add(external.Name);
+            applied = true;
+        }
+
+        return applied;
+    }
+
+    private static bool ExternalProfileMatches(ExternalAppProfile external, AppProfile profile, IReadOnlyCollection<string> paths)
+    {
+        if (external.DetectPaths.Count == 0)
+        {
+            return false; // профиль без маркера подошёл бы ко ВСЕМУ — это не профиль
+        }
+
+        var context = paths
+            .Concat(profile.Links.Select(link => PathTokens.Expand(link.Source, profile)))
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => { try { return Path.GetFullPath(p).TrimEnd('\\'); } catch { return ""; } })
+            .Where(p => p.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var raw in external.DetectPaths)
+        {
+            var detect = ExternalProfileStore.ExpandPath(raw);
+            if (string.IsNullOrWhiteSpace(detect) || (!File.Exists(detect) && !Directory.Exists(detect)))
+            {
+                continue; // на этой машине такого нет
+            }
+
+            foreach (var item in context)
+            {
+                if (detect.Equals(item, StringComparison.OrdinalIgnoreCase)
+                    || detect.StartsWith(item + "\\", StringComparison.OrdinalIgnoreCase)
+                    || item.StartsWith(detect + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // Дописать строки профиля в PortablePreRun.bat, не затирая то, что туда положил другой
+    // профиль: вставляем ПЕРЕД завершающим «exit /b 0», иначе строки оказались бы в мёртвом коде.
+    private static void AppendPreRunLines(string portableRoot, IEnumerable<string> lines, string profileName, Action<string> log)
+    {
+        var dir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "PortablePreRun.bat");
+
+        var block = new List<string> { "", $"rem --- {profileName} (профиль из файла) ---" };
+        block.AddRange(lines.Where(l => l is not null).Select(l => l.TrimEnd()));
+
+        var existing = File.Exists(path)
+            ? File.ReadAllLines(path).ToList()
+            : ["@echo off", "exit /b 0"];
+
+        var exitAt = existing.FindLastIndex(l => l.Trim().Equals("exit /b 0", StringComparison.OrdinalIgnoreCase));
+        if (exitAt >= 0)
+        {
+            existing.InsertRange(exitAt, block);
+        }
+        else
+        {
+            existing.AddRange(block);
+            existing.Add("exit /b 0");
+        }
+
+        File.WriteAllLines(path, existing, new UTF8Encoding(false));
+        log($"  PortablePreRun.bat: добавлено строк {block.Count - 2}.");
+    }
+
     private static bool AddBlueStacksRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, Action<string> log)
     {
         var programFiles = FindBlueStacksProgramFiles(profile, paths);
@@ -994,12 +2096,16 @@ public static partial class AutoPortableBuilder
         {
             instance = "Nougat32";
         }
+        // Имя инстанса НЕ замораживаем в Run.bat: BlueStacks переименовывает инстансы при
+        // обновлении образа Android (Nougat32 → Rvc64), а оператор может создать свой. Пакет,
+        // собранный полгода назад, запускал несуществующий инстанс. Поэтому Run.bat берёт имя
+        // из %BS_INSTANCE%, которое PortablePreRun.bat вычисляет по факту перед каждым запуском.
         profile.Batches.Add(new BatchRule
         {
             Name = "BlueStacks",
             Path = @"{portableRoot}\Run.bat",
             TargetExe = player,
-            Arguments = $"--instance {instance} %*",
+            Arguments = "--instance %BS_INSTANCE% %*",
             WorkingDirectory = programFiles
         });
 
@@ -1016,24 +2122,8 @@ public static partial class AutoPortableBuilder
             });
         }
 
-        var driver = Path.Combine(programFiles, "BstkDrv_nxt.sys");
-        if (File.Exists(driver) && profile.Services.All(service => !service.Name.Equals("BlueStacksDrv_nxt", StringComparison.OrdinalIgnoreCase)))
-        {
-            profile.Services.Add(new ServiceRule
-            {
-                Name = "BlueStacksDrv_nxt",
-                // Путь драйвера — из реально найденной папки установки (может быть
-                // Program Files (x86) / другой язык ОС), а не захардкоженная константа.
-                BinaryPath = @"\??\" + driver,
-                Type = "kernel",
-                StartMode = "auto",
-                StartAfterApply = true
-            });
-        }
-
-        ExportScheduledTask(portableRoot, "BlueStacksHelper_nxt", profile, log);
-        WriteBlueStacksPreRun(portableRoot, log);
-        log($"BlueStacks: запуск через HD-Player.exe --instance {instance}, добавлены service/task self-heal.");
+        WriteBlueStacksPreRun(portableRoot, instance, log);
+        log($"BlueStacks: запуск через HD-Player.exe, инстанс определяется перед стартом (сейчас — {instance}).");
         return true;
     }
 
@@ -1099,12 +2189,11 @@ public static partial class AutoPortableBuilder
         var rageRoot = Path.GetDirectoryName(launcher) ?? @"C:\RAGEMP";
         AddCustomDirectoryLink(profile, rageRoot, @"{portableRoot}\RAGEMP", log);
 
-        if (string.IsNullOrWhiteSpace(profile.SharedResourcesRoot))
-        {
-            profile.SharedResourcesRoot = @"\\SERVER\RAGEMP";
-        }
+        // Сетевая папка ресурсов RAGE MP по умолчанию (\\SERVER\RAGEMP);
+        // NormalizeShareRoot приводит пустое значение к этому дефолту.
+        var shareRoot = NormalizeShareRoot("");
 
-        WriteRageMpPreRun(portableRoot, profile.SharedResourcesRoot, log);
+        WriteRageMpPreRun(portableRoot, shareRoot, log);
         profile.Batches.Add(new BatchRule
         {
             Name = "RAGE Multiplayer",
@@ -1114,7 +2203,7 @@ public static partial class AutoPortableBuilder
             WorkingDirectory = rageRoot
         });
 
-        log($"RAGE MP: client_resources будут перенаправляться в сетевую папку {profile.SharedResourcesRoot}.");
+        log($"RAGE MP: client_resources будут перенаправляться в сетевую папку {shareRoot}.");
         return true;
     }
 
@@ -1203,20 +2292,6 @@ public static partial class AutoPortableBuilder
         AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FACEIT"), log);
         AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FACEIT"), log);
 
-        var serviceExe = Path.Combine(faceitRoot, "faceitservice.exe");
-        if (File.Exists(serviceExe))
-        {
-            profile.Services.RemoveAll(service => service.Name.Equals("FACEITService", StringComparison.OrdinalIgnoreCase));
-            profile.Services.Add(new ServiceRule
-            {
-                Name = "FACEITService",
-                BinaryPath = serviceExe,
-                Type = "own",
-                StartMode = "demand",
-                StartAfterApply = false
-            });
-        }
-
         profile.Batches.Add(new BatchRule
         {
             Name = "FACEIT",
@@ -1230,7 +2305,7 @@ public static partial class AutoPortableBuilder
         return true;
     }
 
-    private static void WriteBlueStacksPreRun(string portableRoot, Action<string> log)
+    private static void WriteBlueStacksPreRun(string portableRoot, string fallbackInstance, Action<string> log)
     {
         Directory.CreateDirectory(Path.Combine(portableRoot, ConfigStore.PortableDirectoryName));
 
@@ -1239,8 +2314,16 @@ public static partial class AutoPortableBuilder
 $ErrorActionPreference = 'SilentlyContinue'
 
 $conf = Join-Path $env:ProgramData 'BlueStacks_nxt\bluestacks.conf'
+$text = $null
 if (Test-Path -LiteralPath $conf) {
-    $text = [IO.File]::ReadAllText($conf)
+    # try/catch обязателен: $ErrorActionPreference = 'SilentlyContinue' глушит и ошибки
+    # .NET-методов. Без него занятый (запущенным BlueStacks) или недоступный по правам conf
+    # давал $text = $null, обработка ниже превращала его в огрызок из одних наших ключей,
+    # и запись СТИРАЛА настройки клиента — список инстансов, RAM, разрешение.
+    try { $text = [IO.File]::ReadAllText($conf) } catch { $text = $null }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($text)) {
     $settings = [ordered]@{
         'bst.launch_store_on_boot' = '0'
         'bst.enable_boot_banner' = '0'
@@ -1258,6 +2341,9 @@ if (Test-Path -LiteralPath $conf) {
         'bst.enable_bsx_app_shortcuts' = '0'
         'bst.feature.nowgg_login_popup' = '0'
         'bst.do_not_show_link_account_popup' = '1'
+        'bst.feature.enable_mobile_notification' = '0'
+        'bst.feature.send_notification_stats' = '0'
+        'bst.feature.send_internal_notification_stats' = '0'
     }
 
     foreach ($entry in $settings.GetEnumerator()) {
@@ -1291,21 +2377,78 @@ foreach ($t in $cleanTargets) {
 }
 Get-ChildItem -LiteralPath $env:TEMP -Filter 'BlueStacks*' -Force -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# --- Актуальное имя инстанса для Run.bat ---------------------------------
+# BlueStacks переименовывает инстансы при смене образа Android (Nougat32 -> Rvc64),
+# и оператор может создать свой. Имя, вмороженное при сборке, через полгода
+# указывает в пустоту, поэтому выбираем инстанс заново перед каждым запуском.
+function Get-BsScore([string]$name) {
+    $n = $name.ToLowerInvariant()
+    $s = 50
+    if     ($n -like '*tiramisu*') { $s = 130 }   # Android 13
+    elseif ($n -like '*rvc*')      { $s = 110 }   # Android 11
+    elseif ($n -like '*pie*')      { $s = 90  }   # Android 9
+    elseif ($n -like '*nougat*')   { $s = 70  }   # Android 7
+    if ($n -like '*64*') { $s += 5 }              # 64-бит: нужен современным играм
+    return $s
+}
+
+# Основной образ (не клон) — им BlueStacks стартует по умолчанию.
+$primary = @()
+if (Test-Path -LiteralPath $conf) {
+    $m = [regex]::Match([IO.File]::ReadAllText($conf), 'bst\.installed_images="([^"]+)"')
+    if ($m.Success) {
+        $primary = $m.Groups[1].Value -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    }
+}
+
+# Берём только инстансы с реальным диском — папка без .bstk/Data.vhdx не запустится.
+$found = @()
+$engine = Join-Path $env:ProgramData 'BlueStacks_nxt\Engine'
+if (Test-Path -LiteralPath $engine) {
+    foreach ($d in Get-ChildItem -LiteralPath $engine -Directory -ErrorAction SilentlyContinue) {
+        if ((Test-Path -LiteralPath (Join-Path $d.FullName ($d.Name + '.bstk'))) -or
+            (Test-Path -LiteralPath (Join-Path $d.FullName 'Data.vhdx'))) { $found += $d.Name }
+    }
+}
+
+$pick = $found |
+    Sort-Object -Descending `
+        @{ Expression = { if ($primary -contains $_) { 1 } else { 0 } } },
+        @{ Expression = { Get-BsScore $_ } } |
+    Select-Object -First 1
+
+if (-not $pick) { $pick = '__FALLBACK_INSTANCE__' }
+# Имя уходит в командную строку Run.bat — оставляем только безопасные символы.
+$pick = ($pick -replace '[^A-Za-z0-9_.-]', '')
+if ($pick) {
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'bluestacks-instance.txt'), $pick,
+        (New-Object Text.ASCIIEncoding))
+}
 """;
+        script = script.Replace("__FALLBACK_INSTANCE__", fallbackInstance);
         File.WriteAllText(scriptPath, script, new UTF8Encoding(false));
 
         var toolsRoot = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Tools");
         Directory.CreateDirectory(toolsRoot);
 
         var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
+        // setlocal здесь НЕЛЬЗЯ: BS_INSTANCE должна пережить возврат в Run.bat и дожить
+        // до строки запуска HD-Player.exe.
         var batch = """
 @echo off
-setlocal
-if exist "%~dp0BlueStacksPreRun.ps1" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0BlueStacksPreRun.ps1"
+if exist "%~dp0BlueStacksPreRun.ps1" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0BlueStacksPreRun.ps1" >nul 2>nul
+set "BS_INSTANCE=__FALLBACK_INSTANCE__"
+rem Значение уходит в строку запуска Run.bat ВНЕ кавычек, поэтому проверяем его здесь, на
+rem стороне чтения: фильтр внутри PowerShell-скрипта не спасает, если файл подменили или
+rem скрипт вообще не отработал (PowerShell заблокирован политикой, снесён антивирусом).
+rem findstr отбирает только строку из безопасных символов ДО того, как она попадёт в set.
+if exist "%~dp0bluestacks-instance.txt" for /f "tokens=* delims=" %%i in ('findstr /R /C:"^[A-Za-z0-9_.-][A-Za-z0-9_.-]*$" "%~dp0bluestacks-instance.txt"') do set "BS_INSTANCE=%%i"
 exit /b 0
 """;
+        batch = batch.Replace("__FALLBACK_INSTANCE__", fallbackInstance);
         File.WriteAllText(preRunPath, batch, new UTF8Encoding(false));
-        log("BlueStacks: добавлен PortablePreRun.bat, отключающий старт магазина и лишние баннеры перед запуском.");
+        log("BlueStacks: PortablePreRun.bat отключает старт магазина и баннеры и подбирает живой инстанс перед запуском.");
     }
 
     private static void WriteRageMpPreRun(string portableRoot, string shareRoot, Action<string> log)
@@ -1423,15 +2566,313 @@ exit /b 0
                                          link.Target.Contains("Roberts Space Industries", StringComparison.OrdinalIgnoreCase));
     }
 
+    // ВНИМАНИЕ: сверка по имени — только по ЦЕЛОМУ слову. Подстрочный Contains("RAGE")
+    // срабатывал на «Storage Wars», «Garage», «Average»: спец-правило считало себя
+    // подтверждённым, находило РЕАЛЬНУЮ установку RAGE MP на машине и уносило её целиком
+    // в пакет чужой игры (плюс подменяло Run.bat на её updater.exe). По путям — сегмент,
+    // а не подстрока (как в IsSteam/IsEpic через HasPathSegment).
+    // Лаунчер Arizona Games — он же лаунчер Родины: сайт rodina-rp.com отдаёт тот же файл,
+    // а проект выбирается уже внутри окна. Разобрано на живой установке 2026-08-30.
+    private static bool IsArizonaLauncher(AppProfile profile, IEnumerable<string> paths)
+    {
+        return MatchesAppName(profile.Name, "Rodina", "Родина", "Arizona")
+            || paths.Any(path => HasPathSegment(path, "Arizona Games Launcher")
+                                 || HasPathSegment(path, "arizona-launcher")
+                                 || HasPathSegment(path, "arizona-launcher-updater"))
+            || profile.Links.Any(link => HasPathSegment(link.Source, "arizona-launcher")
+                                         || HasPathSegment(link.Source, "Arizona Games Launcher"));
+    }
+
+    // Что в этом лаунчере важно и неочевидно:
+    //
+    // 1. Сам он — electron-builder в %LOCALAPPDATA%\Programs: junction на его папку смертелен
+    //    (автообновление сносит её целиком). Это решает общее правило self-update, здесь мы
+    //    только следим, чтобы внутрь неё не уехала ссылка.
+    // 2. КЛИЕНТ ИГРЫ он качает В СВОЮ папку `bin\<проект>` — 11 ГБ на СИСТЕМНОМ диске, — а
+    //    затем распаковывает в игровую папку (`gamePath` из settings.json). После распаковки
+    //    кэш не нужен: проверено опытом — папку спрятали, лаунчер показал «100% Готово к
+    //    игре» и перекачку не начал. В пакет его тащить нельзя: это 11 ГБ мусора.
+    // 3. Всё, что реально нужно портаблу, лежит в конфиге: аккаунт, автологин и ПУТЬ К ИГРЕ.
+    //    Поэтому пакет выходит крошечным (~250 МБ), а сама игра живёт на игровом диске и
+    //    откат образа её не трогает.
+    private static bool AddArizonaLauncherRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, Action<string> log)
+    {
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var config = Path.Combine(appData, "arizona-launcher");
+
+        if (!Directory.Exists(config) && !paths.Any(p => HasPathSegment(p, "Arizona Games Launcher")))
+        {
+            return false;
+        }
+
+        AddKnownDirectoryLink(profile, config, log);
+        AddKnownDirectoryLink(profile, Path.Combine(localAppData, "arizona-launcher-updater"), log);
+
+        // Бинари лаунчера — ТОЖЕ в пакет, вопреки общему правилу про self-update Electron.
+        //
+        // Общее правило исключает такие папки: апдейтер сносит их через ссылку и стирает
+        // данные внутри пакета. Но для клуба это означало «перенёс пакет — а он не
+        // работает, ставь лаунчер руками на каждой машине», то есть не портабл вовсе.
+        // Проверено на живой установке: лаунчер запускается через junction нормально, а
+        // если обновление и снесёт саму ссылку — данные останутся в пакете, и Run.bat
+        // пересоздаст её при следующем запуске (для того самолечение и есть).
+        // Худшее, что случится при обновлении, — новые бинари лягут в пакет, что и нужно.
+        var binaries = Path.Combine(localAppData, "Programs", "Arizona Games Launcher");
+        if (Directory.Exists(binaries) || IsReparsePoint(binaries))
+        {
+            AddKnownDirectoryLink(profile, binaries, log);
+        }
+
+        // Кэш распаковки внутри папки лаунчера: 11 ГБ, после установки не нужен.
+        var binCache = Path.Combine(localAppData, "Programs", "Arizona Games Launcher", "bin");
+        RemoveChildLinks(profile, binCache, log);
+        profile.Links = profile.Links
+            .Where(link => !HasPathSegment(link.Source, "bin")
+                           || !HasPathSegment(link.Source, "Arizona Games Launcher"))
+            .ToList();
+
+        // Спец-профиль ОБЯЗАН задать запуск сам: как только он сработал, общий поиск
+        // запускателя выключается («Запускатель задан спец-профилем»). Без этой строки
+        // пакет собирался с ссылками, но БЕЗ Run.bat — то есть не запускался вовсе, а при
+        // пересборке batch-файл молча не обновлялся (Batches: 0).
+        var launcherExe = Path.Combine(binaries, "Arizona Games Launcher.exe");
+        if (File.Exists(launcherExe) && !profile.AllBatches().Any())
+        {
+            profile.Batches.Add(new BatchRule
+            {
+                Name = string.IsNullOrWhiteSpace(profile.Name) ? "Arizona" : profile.Name,
+                Path = @"{portableRoot}\Run.bat",
+                TargetExe = launcherExe,
+                Arguments = "%*",
+                WorkingDirectory = binaries
+            });
+        }
+
+        // САМА ИГРА — тоже в пакет. Линкер существует ради готового переносного проекта:
+        // «взял папку — там всё». Пока клиент лежал снаружи (D:\Games\<игра>), пакет был
+        // половиной дела: его надо было помнить, копировать отдельно и следить, чтобы буква
+        // диска совпала. Путь берём из конфига лаунчера (gamePath) — он его сам туда пишет.
+        var gameFolder = ReadArizonaGamePath();
+        if (!string.IsNullOrWhiteSpace(gameFolder) && Directory.Exists(gameFolder))
+        {
+            // Игра лежит на произвольном пути (D:\Games\<игра>), а не в известной папке
+            // Windows — обычная ссылка такой путь не берёт («вне стандартных путей»).
+            // Задаём цель в пакете явно, как это делает правило RAGEMP.
+            var gameName = Path.GetFileName(gameFolder.TrimEnd('\\'));
+            if (string.IsNullOrWhiteSpace(gameName)) { gameName = "Game"; }
+
+            var size = TryFolderSizeGb(gameFolder);
+            AddCustomDirectoryLink(profile, gameFolder, $@"{{portableRoot}}\Games\{gameName}", log);
+            log($"  • игра ({size}) забирается в пакет: {gameFolder}");
+        }
+
+        WriteArizonaGamePathPreRun(portableRoot, log);
+
+        log("Лаунчер Arizona/Родина:");
+        log("  • бинари лаунчера — В ПАКЕТ: перенёс на другой ПК и работает, ставить нечего;");
+        log("  • конфиг (аккаунт, автологин, путь к игре) — в пакет;");
+        log("  • кэш распаковки bin\\<проект> в пакет не берём: после установки он не нужен;");
+        log("  • сама игра остаётся на игровом диске по пути из settings.json (gamePath)");
+        log("    и переносится копированием папки — откат образа её не трогает.");
+        return true;
+    }
+
+    // Путь к игре живёт в settings.json лаунчера жёсткой строкой («D:\Games\Rodina») и
+    // переезжает в пакет вместе с конфигом. На машине, где игровой диск назван другой
+    // буквой или папка лежит иначе, лаунчер игру не находит и предлагает качать 11 ГБ
+    // заново. Чинится не руками в JSON, а одной строкой в текстовом файле пакета: скрипт
+    // перед каждым запуском подставляет актуальный путь.
+    // Куда лаунчер поставил игру. Он сам пишет это в свой settings.json полем gamePath,
+    // так что гадать по дискам не нужно.
+    private static string ReadArizonaGamePath()
+    {
+        try
+        {
+            var settings = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "arizona-launcher", "settings.json");
+            if (!File.Exists(settings))
+            {
+                return "";
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settings));
+            if (doc.RootElement.TryGetProperty("gamePath", out var value)
+                && value.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                return value.GetString() ?? "";
+            }
+        }
+        catch
+        {
+            // конфига нет или он битый — просто не добавим игру, сборка не падает
+        }
+
+        return "";
+    }
+
+    private static string TryFolderSizeGb(string folder)
+    {
+        try
+        {
+            var bytes = new DirectoryInfo(folder)
+                .EnumerateFiles("*", SearchOption.AllDirectories)
+                .Sum(f => f.Length);
+            return bytes >= 1L << 30
+                ? $"{bytes / (double)(1L << 30):0.#} ГБ"
+                : $"{bytes / (double)(1L << 20):0} МБ";
+        }
+        catch
+        {
+            return "размер не посчитан";
+        }
+    }
+
+    private static void WriteArizonaGamePathPreRun(string portableRoot, Action<string> log)
+    {
+        var hidden = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName);
+        Directory.CreateDirectory(hidden);
+
+        // Текущий путь берём из живого конфига — он станет значением по умолчанию.
+        var currentPath = "";
+        try
+        {
+            var settings = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "arizona-launcher", "settings.json");
+            if (File.Exists(settings))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settings));
+                if (doc.RootElement.TryGetProperty("gamePath", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    currentPath = value.GetString() ?? "";
+                }
+            }
+        }
+        catch
+        {
+            // конфига ещё нет (лаунчер не запускали) — оператор впишет путь сам
+        }
+
+        var pathFile = Path.Combine(hidden, "game-path.txt");
+        if (!File.Exists(pathFile))
+        {
+            File.WriteAllText(pathFile,
+                "rem Папка с игрой на ЭТОМ ПК. Одна строка, без кавычек." + Environment.NewLine +
+                "rem Пусто — линкер найдёт сам рядом с пакетом (…\\Games\\<имя>)." + Environment.NewLine +
+                currentPath + Environment.NewLine,
+                new UTF8Encoding(false));
+        }
+
+        var script = """
+$ErrorActionPreference = 'SilentlyContinue'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$pkg  = Split-Path -Parent $here
+
+function Test-Game([string]$p) {
+    if (-not $p) { return $false }
+    return (Test-Path (Join-Path $p 'models')) -or (Test-Path (Join-Path $p 'data'))
+}
+
+$cfgPath = Join-Path $env:APPDATA 'arizona-launcher\settings.json'
+
+# 0. Путь, который сейчас стоит в лаунчере, РАБОТАЕТ — не трогаем ничего.
+#    Иначе скрипт затирал бы осознанный выбор оператора: он перевыбрал папку в лаунчере,
+#    скачал туда игру, а при следующем запуске путь молча возвращался к старому.
+#    Чиним только то, что сломано.
+if (Test-Path $cfgPath) {
+    try {
+        $cur = (Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).gamePath
+        if (Test-Game $cur) { exit 0 }
+    } catch { }
+}
+
+# 1. Путь из настройки пакета (первая строка без rem)
+$wanted = ''
+$file = Join-Path $here 'game-path.txt'
+if (Test-Path $file) {
+    $wanted = (Get-Content $file | Where-Object { $_ -and $_ -notmatch '^\s*rem\b' } | Select-Object -First 1).Trim()
+}
+
+# 2. Игра ВНУТРИ пакета — главный случай: путь сходится, куда пакет ни перенеси.
+#    Ручная настройка выше имеет приоритет: она для игры, оставленной снаружи.
+if (-not (Test-Game $wanted)) {
+    $games = Join-Path $pkg 'Games'
+    if (Test-Path $games) {
+        foreach ($d in (Get-ChildItem $games -Directory -ErrorAction SilentlyContinue)) {
+            if (Test-Game $d.FullName) { $wanted = $d.FullName; break }
+        }
+    }
+}
+
+# 3. Всё ещё нет — ищем рядом: тот же диск, соседняя папка Games
+if (-not (Test-Game $wanted)) {
+    $drive = Split-Path -Qualifier $pkg
+    $guesses = @(
+        (Join-Path $drive '\Games\Rodina'),
+        (Join-Path (Split-Path -Parent $pkg) 'Games\Rodina'),
+        (Join-Path (Split-Path -Parent (Split-Path -Parent $pkg)) 'Games\Rodina'),
+        (Join-Path $pkg 'Game')
+    )
+    foreach ($g in $guesses) { if (Test-Game $g) { $wanted = $g; break } }
+}
+
+if (-not (Test-Game $wanted)) { exit 0 }   # игру не нашли — молча выходим, лаунчер спросит сам
+
+# 4. Прописываем найденный путь в конфиг лаунчера
+$cfg = $cfgPath
+if (-not (Test-Path $cfg)) { exit 0 }
+try {
+    $j = Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json
+    $changed = $false
+    if ("$($j.gamePath)" -ne $wanted) {
+        if ($j.PSObject.Properties.Name -contains 'gamePath') { $j.gamePath = $wanted }
+        else { $j | Add-Member -NotePropertyName gamePath -NotePropertyValue $wanted -Force }
+        $changed = $true
+    }
+    foreach ($game in @('rodina','arizona')) {
+        if ($j.$game -and "$($j.$game.gamePath)" -ne $wanted -and (Test-Game $wanted)) {
+            if ($j.$game.PSObject.Properties.Name -contains 'gamePath') { $j.$game.gamePath = $wanted }
+            else { $j.$game | Add-Member -NotePropertyName gamePath -NotePropertyValue $wanted -Force }
+            $changed = $true
+        }
+    }
+    if ($changed) {
+        [System.IO.File]::WriteAllText($cfg, ($j | ConvertTo-Json -Depth 12), (New-Object System.Text.UTF8Encoding($false)))
+    }
+} catch { }
+exit 0
+""";
+        File.WriteAllText(Path.Combine(hidden, "RodinaPreRun.ps1"), script, new UTF8Encoding(false));
+
+        var preRun = """
+@echo off
+setlocal
+if exist "%~dp0RodinaPreRun.ps1" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0RodinaPreRun.ps1" >nul 2>nul
+exit /b 0
+""";
+        File.WriteAllText(Path.Combine(hidden, "PortablePreRun.bat"), preRun, new UTF8Encoding(false));
+
+        log($"  • путь к игре настраивается файлом .portable\\game-path.txt (сейчас: " +
+            $"{(string.IsNullOrWhiteSpace(currentPath) ? "не задан, будет найден рядом" : currentPath)});");
+    }
+
     private static bool IsRageMp(AppProfile profile, IEnumerable<string> paths)
     {
-        return profile.Name.Contains("RAGE", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("RAGEMP", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("RAGEMP", StringComparison.OrdinalIgnoreCase) ||
-                                 path.Contains("RAGE MP", StringComparison.OrdinalIgnoreCase) ||
-                                 path.Contains("RAGE Multiplayer", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("RAGEMP", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Target.Contains("RAGEMP", StringComparison.OrdinalIgnoreCase));
+        return MatchesAppName(profile.Name, "RAGE", "RAGEMP", "RAGE MP", "RAGE Multiplayer")
+            || paths.Any(path => HasPathSegment(path, "RAGEMP") ||
+                                 HasPathSegment(path, "RAGE MP") ||
+                                 HasPathSegment(path, "RAGE Multiplayer"))
+            || profile.Links.Any(link => HasPathSegment(link.Source, "RAGEMP") ||
+                                         HasPathSegment(link.Target, "RAGEMP"));
+    }
+
+    // Имя приложения содержит указанное слово как ЦЕЛОЕ слово (с учётом camelCase).
+    private static bool MatchesAppName(string name, params string[] words)
+    {
+        return !string.IsNullOrWhiteSpace(name)
+            && words.Any(word => ContainsTokenAtWordStart(name, word));
     }
 
     // Сегмент пути ровно равен name (\Steam\ или …\Steam в конце): подстрочный Contains
@@ -1501,15 +2942,14 @@ exit /b 0
 
     private static bool IsEa(AppProfile profile, IEnumerable<string> paths)
     {
+        // «Origin» — только целым словом: Contains ловил «Assassin's Creed Origins» и уносил
+        // всю установку EA App в пакет игры Ubisoft.
         return profile.Name.Equals("EA", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("EA App", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("EA Desktop", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Origin", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Electronic Arts", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("EA Desktop", StringComparison.OrdinalIgnoreCase) ||
-                                 path.Contains("Electronic Arts", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("EA Desktop", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Source.Contains("Electronic Arts", StringComparison.OrdinalIgnoreCase));
+            || MatchesAppName(profile.Name, "EA App", "EA Desktop", "Origin", "Electronic Arts")
+            || paths.Any(path => HasPathSegment(path, "EA Desktop") ||
+                                 HasPathSegment(path, "Electronic Arts"))
+            || profile.Links.Any(link => HasPathSegment(link.Source, "EA Desktop") ||
+                                         HasPathSegment(link.Source, "Electronic Arts"));
     }
 
     private static bool IsUbisoft(AppProfile profile, IEnumerable<string> paths)
@@ -1586,12 +3026,12 @@ exit /b 0
 
     private static bool IsFourGame(AppProfile profile, IEnumerable<string> paths)
     {
-        return profile.Name.Contains("4game", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Innova", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("4game", StringComparison.OrdinalIgnoreCase) ||
-                                 path.Contains("Innova", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("4game", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Target.Contains("4game", StringComparison.OrdinalIgnoreCase));
+        // «Innova» целым словом — иначе матчилось «Innovative…».
+        return MatchesAppName(profile.Name, "4game", "Innova")
+            || paths.Any(path => HasPathSegment(path, "4game") ||
+                                 HasPathSegment(path, "Innova"))
+            || profile.Links.Any(link => HasPathSegment(link.Source, "4game") ||
+                                         HasPathSegment(link.Target, "4game"));
     }
 
     private static string? FindBlueStacksProgramFiles(AppProfile profile, IEnumerable<string> paths)
@@ -1736,10 +3176,50 @@ exit /b 0
         return Path.GetDirectoryName(launcher) ?? launcher;
     }
 
+    // Папки, которые лаунчер ПЕРЕСОЗДАЁТ САМ при каждом запуске, снося чужую ссылку.
+    // Ставить на них junction бессмысленно и вредно: ссылка живёт до первого старта
+    // программы, после чего проверка пакета честно говорит «не применён», и оператор
+    // каждый раз чинит то, что не ломалось.
+    //
+    // Замерено этапом 6 на живом Battle.net: сразу после применения
+    // C:\ProgramData\Battle.net_components — junction в пакет; через 25 секунд после
+    // запуска лаунчера на том же месте РЕАЛЬНАЯ папка (служба Update Helper при этом
+    // остановлена, то есть папку пересоздаёт сам Battle.net, проверяя свои компоненты).
+    // Данные в ней самовосстанавливающиеся — 3,5 МБ хелпера, которые лаунчер разложит
+    // заново на любой машине, поэтому в пакете им делать нечего.
+    internal static readonly string[] SelfHealingFolders =
+    [
+        "Battle.net_components"
+    ];
+
+    // «reg export» пишет многострочные строковые значения так, что «reg import» их не
+    // читает: ветка восстанавливается, а значение становится пустым — молча, с кодом 0.
+    // Переписываем такие значения в hex(1) сразу после экспорта, пока файл ещё наш.
+    private static void NormalizeExport(string regFilePath, Action<string> log)
+    {
+        var fixedValues = RegistryExportFix.NormalizeMultilineValues(regFilePath);
+        if (fixedValues > 0)
+        {
+            log($"  многострочных значений переписано в hex: {fixedValues} (иначе не восстановились бы)");
+        }
+    }
+
+    internal static bool IsSelfHealingFolder(string path)
+    {
+        var name = Path.GetFileName(path.TrimEnd('\\'));
+        return SelfHealingFolders.Contains(name, StringComparer.OrdinalIgnoreCase);
+    }
+
     private static void AddKnownDirectoryLink(AppProfile profile, string source, Action<string> log)
     {
         if (string.IsNullOrWhiteSpace(source) || !Directory.Exists(source))
         {
+            return;
+        }
+
+        if (IsSelfHealingFolder(source))
+        {
+            log($"Пропущена самовосстанавливающаяся папка (лаунчер пересоздаёт её сам): {source}");
             return;
         }
 
@@ -1759,8 +3239,6 @@ exit /b 0
             Name = Path.GetFileName(source.TrimEnd('\\')),
             Source = source,
             Target = target,
-            Kind = LinkKind.Junction,
-            MoveExisting = true,
             OverwriteEmptySource = true,
             ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup
         });
@@ -1774,6 +3252,12 @@ exit /b 0
             return;
         }
 
+        if (IsSelfHealingFolder(source))
+        {
+            log($"Пропущена самовосстанавливающаяся папка (лаунчер пересоздаёт её сам): {source}");
+            return;
+        }
+
         if (profile.Links.Any(link => SamePath(PathTokens.Expand(link.Source, profile), source)))
         {
             return;
@@ -1784,8 +3268,6 @@ exit /b 0
             Name = Path.GetFileName(source.TrimEnd('\\')),
             Source = source,
             Target = target,
-            Kind = LinkKind.Junction,
-            MoveExisting = true,
             OverwriteEmptySource = true,
             ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup
         });
@@ -1814,9 +3296,16 @@ exit /b 0
 
     private static string? DetectBlueStacksInstance(AppProfile profile, IEnumerable<string> paths)
     {
+        // Инстансы и bluestacks.conf живут в ProgramData, а собирают BlueStacks обычно по
+        // папке Program Files — без этого дефолта conf не находился и имя инстанса
+        // сваливалось в fallback (пакет запускал несуществующий Nougat32).
+        var defaultDataRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BlueStacks_nxt");
+
         var candidates = profile.Links
             .SelectMany(link => new[] { PathTokens.Expand(link.Source, profile), PathTokens.Expand(link.Target, profile) })
             .Concat(paths)
+            .Append(defaultDataRoot)
             .Select(path => Path.Combine(path, "bluestacks.conf"))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -2134,7 +3623,7 @@ exit /b 0
 
     private static void ExportRegistryKey(AppProfile profile, string portableRoot, string key, Action<string> log)
     {
-        if (!ProcessReturnsZero("reg.exe", $"query \"{key}\""))
+        if (!ProcessReturnsZero(RegExePath, $"query \"{key}\""))
         {
             return;
         }
@@ -2143,43 +3632,52 @@ exit /b 0
         Directory.CreateDirectory(registryRoot);
         var fileName = SafeFileName(profile.Name + "__" + FriendlyRegistryName(key)) + ".reg";
         var filePath = Path.Combine(registryRoot, fileName);
-        if (ProcessReturnsZero("reg.exe", $"export \"{key}\" \"{filePath}\" /y"))
+        if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
         {
+            NormalizeExport(filePath, log);
             profile.RegistryFiles.Add(@"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Registry\" + fileName);
             log($"Реестр экспортирован: {key}");
         }
     }
 
-    private static void ExportScheduledTask(string portableRoot, string taskName, AppProfile profile, Action<string> log)
+
+    // Папки-компоненты Windows и Microsoft, которые нельзя утаскивать в пакет НИКОГДА,
+    // даже если имя совпало с токеном приложения.
+    //
+    // Поймано живьём на Battle.net: имя платформы даёт токен «net», а он честно совпадает
+    // с «Microsoft.NET» — точка считается границей слова. В план сборки попадала системная
+    // папка .NET на 7,8 МБ, и применение увезло бы её на игровой диск, оставив на C:
+    // junction. На бездисковой машине с откатом образа это ломает уже не игру, а систему.
+    internal static bool IsSystemComponentFolder(string folderName)
     {
-        if (profile.Tasks.Any(task => task.Name.Equals(taskName, StringComparison.OrdinalIgnoreCase)))
+        if (string.IsNullOrWhiteSpace(folderName))
         {
-            return;
+            return false;
         }
 
-        var output = CaptureProcessOutput("schtasks.exe", $"/Query /TN \"{taskName}\" /XML");
-        var xmlStart = output.IndexOf("<?xml", StringComparison.OrdinalIgnoreCase);
-        if (xmlStart < 0)
+        var name = folderName.Trim();
+        foreach (var blocked in SystemComponentFolders)
         {
-            xmlStart = output.IndexOf("<Task", StringComparison.OrdinalIgnoreCase);
+            if (name.Equals(blocked, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
 
-        if (xmlStart < 0)
-        {
-            return;
-        }
-
-        var tasksRoot = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Tasks");
-        Directory.CreateDirectory(tasksRoot);
-        var xmlPath = Path.Combine(tasksRoot, taskName + ".xml");
-        File.WriteAllText(xmlPath, output[xmlStart..], Encoding.Unicode);
-        profile.Tasks.Add(new TaskRule
-        {
-            Name = taskName,
-            XmlPath = @"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Tasks\" + taskName + ".xml"
-        });
-        log($"Задача планировщика экспортирована: {taskName}");
+        // Всё, что начинается с «Windows » или «Microsoft » — компоненты ОС: Windows Defender,
+        // Windows NT, Microsoft Office, Microsoft Shared и подобные.
+        return name.StartsWith("Windows ", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Microsoft ", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static readonly string[] SystemComponentFolders =
+    [
+        "Microsoft.NET", "dotnet", "Common Files", "WindowsApps", "WindowsPowerShell",
+        "Windows", "Windows Defender", "Windows NT", "Windows Kits", "Windows Photo Viewer",
+        "Internet Explorer", "Reference Assemblies", "MSBuild", "Package Cache",
+        "ModifiableWindowsApps", "Microsoft", "Microsoft Shared", "Microsoft Office",
+        "Uninstall Information", "Windows Sidebar", "Windows Mail", "Windows Media Player"
+    ];
 
     private static List<string> DiscoverRelatedDirectories(string mainFolder, IReadOnlyCollection<string> tokens, Action<string> log)
     {
@@ -2195,7 +3693,9 @@ exit /b 0
             foreach (var directory in EnumerateTopDirectories(root))
             {
                 var name = Path.GetFileName(directory);
-                if (MatchesTokens(name, tokens))
+                // Junction/symlink — уже портабл-изированная папка другого пакета, не
+                // источник для новой сборки (иначе тянем чужой reg/данные по ложному токену).
+                if (MatchesTokens(name, tokens) && !IsReparsePoint(directory) && !IsSystemComponentFolder(name))
                 {
                     result.Add(directory);
                 }
@@ -2285,8 +3785,6 @@ exit /b 0
                     Name = value,
                     Source = source,
                     Target = ToPortableTokenPath(portableRoot, target),
-                    Kind = LinkKind.Junction,
-                    MoveExisting = true,
                     OverwriteEmptySource = true,
                     ExistingSourceAction = existingSourceAction
                 });
@@ -2311,8 +3809,6 @@ exit /b 0
                     Name = folderName,
                     Source = source,
                     Target = ToPortableTokenPath(portableRoot, target),
-                    Kind = LinkKind.Junction,
-                    MoveExisting = true,
                     OverwriteEmptySource = true,
                     ExistingSourceAction = existingSourceAction
                 });
@@ -2327,8 +3823,6 @@ exit /b 0
                 Name = Path.GetFileName(gameFolder.TrimEnd('\\')) is { Length: > 0 } name ? name : "GameFolder",
                 Source = gameFolder,
                 Target = linkedGameFolder,
-                Kind = LinkKind.Junction,
-                MoveExisting = true,
                 OverwriteEmptySource = true,
                 ExistingSourceAction = LauncherExistingSourceAction(backupFolders, "GameFolder", "LinkedGameFolder")
             });
@@ -2352,8 +3846,6 @@ exit /b 0
                     Name = folderName,
                     Source = source,
                     Target = target,
-                    Kind = LinkKind.Junction,
-                    MoveExisting = true,
                     OverwriteEmptySource = true,
                     ExistingSourceAction = existingSourceAction
                 });
@@ -2368,27 +3860,6 @@ exit /b 0
             {
                 profile.RegistryFiles.Add(@"{portableRoot}\" + Path.GetRelativePath(portableRoot, reg));
                 log($"INI Regs: {reg}");
-            }
-        }
-
-        if (ini.TryGetValue("Services", out var services))
-        {
-            foreach (var (name, raw) in services)
-            {
-                var parts = raw.Split('|', StringSplitOptions.TrimEntries);
-                if (string.IsNullOrWhiteSpace(name) || parts.Length == 0 || string.IsNullOrWhiteSpace(parts[0]))
-                {
-                    continue;
-                }
-
-                profile.Services.Add(new ServiceRule
-                {
-                    Name = name,
-                    BinaryPath = ResolveLauncherRelativePath(portableRoot, ExpandLauncherValue(parts[0])),
-                    StartMode = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "auto",
-                    StartAfterApply = parts.Length <= 2 || !parts[2].Equals("false", StringComparison.OrdinalIgnoreCase)
-                });
-                log($"INI Service: {name}");
             }
         }
 
@@ -2575,7 +4046,9 @@ exit /b 0
             // Аргументы идут в start ВНЕ кавычек — та же санитизация, что у LauncherArgs.
             var args = SanitizeLauncherArgs(rawArgs);
             script.AppendLine($"if exist \"{EscapeBatchQuoted(exe)}\" start \"\" \"{EscapeBatchQuoted(exe)}\" {args}".TrimEnd());
-            script.AppendLine("timeout /t 1 /nobreak >nul 2>nul");
+            // ping, а не timeout: timeout читает stdin и при запуске батника из скрипта
+            // (перенаправленный ввод) падает, оставляя errorlevel 1 у успешного запуска.
+            script.AppendLine("ping -n 2 127.0.0.1 >nul 2>nul");
             count++;
         }
 
@@ -2660,7 +4133,11 @@ exit /b 0
         };
 
         var result = value.Trim();
-        foreach (var (token, replacement) in replacements)
+        // "$ProgramFiles" — голый префикс без границы, поэтому при обработке короткого
+        // токена раньше длинного ("ProgramFilesx86" начинается с "ProgramFiles") замена
+        // съедала часть длинного токена ("$ProgramFilesx86" -> "%ProgramFiles%x86").
+        // Сортировка по убыванию длины гарантирует, что длинный токен подставится первым.
+        foreach (var (token, replacement) in replacements.OrderByDescending(kv => kv.Key.Length))
         {
             result = result
                 .Replace("%" + token + "%", replacement, StringComparison.OrdinalIgnoreCase)
@@ -2881,7 +4358,10 @@ exit /b 0
         };
 
         var result = value;
-        foreach (var (token, replacement) in replacements)
+        // См. комментарий в NormalizeLauncherBatchValue: длинный токен ("ProgramFilesx86")
+        // должен подставляться раньше короткого ("ProgramFiles"), иначе "$ProgramFiles"
+        // как префикс без границы съедает часть длинного токена.
+        foreach (var (token, replacement) in replacements.OrderByDescending(kv => kv.Key.Length))
         {
             if (string.IsNullOrWhiteSpace(replacement))
             {
@@ -2935,8 +4415,6 @@ exit /b 0
                 Name = appName + " AppData",
                 Source = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), appName),
                 Target = @"{portableRoot}\AppData",
-                Kind = LinkKind.Junction,
-                MoveExisting = true,
                 OverwriteEmptySource = true
             });
             log($"Layout AppData: %APPDATA%\\{appName} -> AppData");
@@ -2959,8 +4437,6 @@ exit /b 0
                 Name = name,
                 Source = Path.Combine(windowsRoot, name),
                 Target = @"{portableRoot}\" + folderName + "\\" + name,
-                Kind = LinkKind.Junction,
-                MoveExisting = true,
                 OverwriteEmptySource = true
             });
             log($"Layout {folderName}: {Path.Combine(windowsRoot, name)} -> {folderName}\\{name}");
@@ -2985,7 +4461,14 @@ exit /b 0
         }
     }
 
-    private static List<string> DetectChangedDirectories(InstallSnapshot before, IReadOnlyCollection<string> tokens, Action<string> log)
+    /// <param name="skipped">
+    /// Новые папки, отброшенные по несовпадению имени. Нужны для честного отказа: имя пакета
+    /// оператор задаёт своё («Rodina RP»), а программа на диске зовётся иначе («Arizona Games
+    /// Launcher») — и тогда способ А отвечал «новых папок 0», хотя установка прошла. Поймано
+    /// на лаунчере Родины (2026-08-30).
+    /// </param>
+    private static List<string> DetectChangedDirectories(
+        InstallSnapshot before, IReadOnlyCollection<string> tokens, Action<string> log, List<string>? skipped = null)
     {
         var beforeMap = before.Directories.ToDictionary(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
         var changed = new List<string>();
@@ -2997,6 +4480,16 @@ exit /b 0
 
             // Временные папки установщика — мимо в любом случае.
             if (IsTemporaryInstallerFolder(entry.Path))
+            {
+                continue;
+            }
+
+            // Reparse-точка (junction/symlink) — это уже портабл-изированная папка ДРУГОГО
+            // пакета, а НЕ новая установка (установщик кладёт реальные папки). Если её
+            // подхватить в дельту, её имя утечёт в токены и потащит чужой reg: junction
+            // C:\Program Files\OpenTTD от прошлой сборки давал токен «openttd» в пакете
+            // Notepad++ и тянул в него ключи OpenTTD.
+            if (IsReparsePoint(entry.Path))
             {
                 continue;
             }
@@ -3019,6 +4512,7 @@ exit /b 0
                 else
                 {
                     log($"  пропуск (посторонняя новая папка в системном корне): {entry.Path}");
+                    skipped?.Add(entry.Path);
                 }
 
                 continue;
@@ -3081,6 +4575,20 @@ exit /b 0
     // Папки вида "<имя>.bak.<число>" создаёт :relink в Run.bat как резервную копию
     // при перепривязке junction. В свежий портабл их тащить НЕЛЬЗЯ: это бэкап-мусор,
     // он раздувает пакет (могут быть сотни МБ) и плодит дубли/вложенные ссылки.
+    // Папка — reparse-точка (junction/symlink)? Такие в discovery/дельту не берём: это
+    // уже собранные пакеты, а не новые установки. Ошибка чтения атрибутов => не reparse.
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (new DirectoryInfo(path).Attributes & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool IsRelinkBackup(string path)
     {
         var name = Path.GetFileName(path.TrimEnd('\\', '/'));
@@ -3125,7 +4633,22 @@ exit /b 0
         yield return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         yield return Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         yield return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        // %LOCALAPPDATA%\Programs — стандартное место установки electron-builder: там живут
+        // Obsidian, Discord, GitHub Desktop, Sirus и игровые RP-лаунчеры. Сама папка
+        // «Programs» существует задолго до установки, поэтому в снимке по верхнему уровню
+        // новое приложение НЕ появлялось никогда: способ А отвечал «новых папок 0» на любом
+        // Electron-приложении. Поймано на лаунчере Родины (2026-08-30).
+        yield return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
         yield return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        // Documents\My Games — стандартная папка сейвов игр. Ищем в ней подпапку игры по
+        // токену (Skyrim/Fallout/Civ/… держат сейвы тут), иначе на клиенте они теряются.
+        // Сам Documents НЕ сканируем — там личные файлы (риск утащить не то).
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games");
+        // %USERPROFILE%\Saved Games — вторая стандартная папка сейвов Windows (Ubisoft-серии,
+        // Cyberpunk, Fallout 76…). Без неё сейвы оттуда пропадали на клиенте при каждом ребуте.
+        yield return PortableEngine.SavedGamesRoot();
     }
 
     private static IEnumerable<string> EnumerateTopDirectories(string root)
@@ -3143,7 +4666,15 @@ exit /b 0
     private static string? MapPortableTarget(string source)
     {
         var full = Path.GetFullPath(source).TrimEnd('\\');
-        return TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ProgramFiles")
+        // My Games проверяем ПЕРВЫМ: он под Documents, но это данные игр — маппим в пакет
+        // как MyGames\<игра>, чтобы сейвы ехали с портаблом.
+        return TryMap(full, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games"), "MyGames")
+            ?? TryMap(full, PortableEngine.SavedGamesRoot(), "SavedGames")
+            // Сам Documents — только для папок, которые сюда УЖЕ отобраны поимённо
+            // (см. DiscoverGameDataDirectories: точное совпадение с названием игры).
+            // Массовый обход Documents по-прежнему запрещён: там личные файлы.
+            ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Documents")
+            ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ProgramFiles")
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "ProgramFilesX86")
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ProgramData")
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Local")
@@ -3173,7 +4704,7 @@ exit /b 0
         {
             foreach (var exe in SafeEnumerateExe(root).Take(5000))
             {
-                var score = ScoreLauncher(exe, tokens);
+                var score = ScoreLauncher(exe, tokens, root);
                 if (score > 0)
                 {
                     candidates.Add((exe, score));
@@ -3241,13 +4772,109 @@ exit /b 0
         }
     }
 
-    private static int ScoreLauncher(string exe, IReadOnlyCollection<string> tokens)
+    // «Главные» exe, которые программы САМИ регистрируют в App Paths при установке — эталон
+    // «что именно запускает пользователь». Поймано живым тестом: у 7-Zip рядом лежат два
+    // равных по формальным признакам GUI-exe (7zFM.exe — File Manager и 7zG.exe), скорер брал
+    // 7zG.exe, а и App Paths, и ярлык в меню Пуск указывают на 7zFM.exe. Читаем один раз.
+    private static readonly Lazy<HashSet<string>> RegisteredMainExes = new(() =>
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roots = new (RegistryKey Hive, string SubKey)[]
+        {
+            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths"),
+            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths")
+        };
+
+        foreach (var (hive, subKey) in roots)
+        {
+            try
+            {
+                using var key = hive.OpenSubKey(subKey);
+                if (key is null)
+                {
+                    continue;
+                }
+
+                foreach (var name in key.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var child = key.OpenSubKey(name);
+                        var path = child?.GetValue("")?.ToString()?.Trim().Trim('"');
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            result.Add(Path.GetFullPath(path));
+                        }
+                    }
+                    catch
+                    {
+                        // битая запись App Paths не должна ронять сборку
+                    }
+                }
+            }
+            catch
+            {
+                // недоступная ветка — просто меньше подсказок
+            }
+        }
+
+        return result;
+    });
+
+    private static bool IsRegisteredMainExe(string exe)
+    {
+        try
+        {
+            return RegisteredMainExes.Value.Contains(Path.GetFullPath(exe));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static int ScoreLauncher(string exe, IReadOnlyCollection<string> tokens, string? scanRoot = null)
     {
         var fileName = Path.GetFileNameWithoutExtension(exe);
         var lowerPath = exe.ToLowerInvariant();
         var lowerName = fileName.ToLowerInvariant();
 
         if (LauncherBadWords.Any(word => lowerName.Contains(word, StringComparison.OrdinalIgnoreCase)))
+        {
+            return -100;
+        }
+
+        // Плохие слова раньше искались только в ИМЕНИ файла. Но апдейтеры кладут
+        // скачанный пакет обновления в отдельную папку с НОРМАЛЬНЫМ именем exe —
+        // напр. ...\sirus-launcher-v2-updater\pending\SirusLauncher-2.0.13.exe.
+        // По имени он даже сильнее матчил токены и как крупный инсталлятор
+        // выигрывал у настоящего лаунчера. Такой exe внутри updater/pending/cache/
+        // temp/crash — это НЕ рабочий лаунчер, отсекаем по сегментам ПУТИ.
+        // «temp»/«tmp» намеренно НЕ включены: легитимный лаунчер может оказаться под
+        // путём с Temp-предком, и отсечь его хуже, чем пропустить апдейтер. Ключевые
+        // маркеры скачанных обновлений/кэша — pending и *-updater — этого достаточно.
+        // Сегменты берём только НИЖЕ корня сканирования. Предки корня к программе отношения
+        // не имеют: «C:\Users\X\Downloads\App» отсекался как «папка загрузок» (-100), а
+        // «D:\Games\2077\…» получал штраф «версионная папка» — оба exe оставались без
+        // Run.bat («Запускатель .exe не найден»). Поймано полным прогоном CLI 2026-12-12.
+        var dirPart = Path.GetDirectoryName(lowerPath) ?? string.Empty;
+        if (!string.IsNullOrEmpty(scanRoot))
+        {
+            var lowerRoot = scanRoot.TrimEnd('\\', '/').ToLowerInvariant();
+            if (dirPart.StartsWith(lowerRoot, StringComparison.Ordinal))
+            {
+                dirPart = dirPart[lowerRoot.Length..];
+            }
+        }
+
+        var dirSegments = dirPart.Split('\\', '/', StringSplitOptions.RemoveEmptyEntries);
+        if (dirSegments.Any(seg =>
+                seg is "pending" or "cache" or "crashpad" or "crashes"
+                    or "crashreports" or "download" or "downloads" or "backup" or "backups"
+                || seg.EndsWith("-updater", StringComparison.Ordinal)
+                || seg.EndsWith("_updater", StringComparison.Ordinal)
+                || seg == "updater"))
         {
             return -100;
         }
@@ -3282,7 +4909,93 @@ exit /b 0
             // ignore
         }
 
+        // Консольная утилита (PE subsystem = CUI) — это НЕ лаунчер: у 7-Zip крупный CLI
+        // 7z.exe за счёт размера перебивал оконный 7zFM.exe (то, что реально запускают).
+        // Лаунчер/игра — всегда оконное приложение, поэтому консольным даём штраф.
+        // Программа сама зарегистрировала этот exe как свой главный — сильнейший сигнал,
+        // перебивает эвристики по имени/размеру (иначе у 7-Zip побеждал 7zG.exe вместо 7zFM.exe).
+        if (IsRegisteredMainExe(exe))
+        {
+            score += 150;
+        }
+
+        if (IsConsoleSubsystem(exe))
+        {
+            score -= 60;
+        }
+
+        // Squirrel-лаунчеры (GitHub Desktop, Discord, Slack…) держат exe в версионной папке
+        // app-<версия>, а в корне — СТАБИЛЬНЫЙ стаб <app>.exe (всегда на текущую версию).
+        // Путь app-<версия> МЕНЯЕТСЯ при каждом апдейте → Run.bat с ним сломается. Штрафуем
+        // версионный exe, чтобы победил root-стаб. НЕ -100: если стаба нет, версионный —
+        // единственный запускатель, пусть остаётся запасным.
+        if (dirSegments.Any(seg => seg.StartsWith("app-", StringComparison.OrdinalIgnoreCase)
+                && seg.Length > 4 && char.IsDigit(seg[4])))
+        {
+            score -= 70;
+        }
+
+        // Та же беда у Ubisoft Connect, но папка называется иначе: exe лежит в
+        // `Ubisoft Game Launcher\patch\13225\UbisoftConnect.exe`, а в корне — стабильные
+        // `upc.exe` и `UbisoftConnect.exe`. Номер патча растёт при каждом обновлении, и
+        // Run.bat с ним ломается. Поймано живьём: собранный пакет Ubisoft указывал на
+        // patch\13225. Штрафуем любой exe, лежащий в ЧИСТО ЧИСЛОВОЙ папке (13225, 1.2.3),
+        // а также прямо в папке `patch`/`patches`.
+        if (dirSegments.Any(IsVersionedSegment))
+        {
+            score -= 70;
+        }
+
         return score;
+    }
+
+    // Сегмент пути, который меняется при обновлении программы: «13225», «1.2.3.4», «patch».
+    // Из-за таких путь запускателя протухает после первого же апдейта лаунчера.
+    private static bool IsVersionedSegment(string segment)
+    {
+        if (segment.Equals("patch", StringComparison.OrdinalIgnoreCase) ||
+            segment.Equals("patches", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Только цифры и точки, и хотя бы одна цифра: «13225», «2.7.1». Имя вроде «x64»
+        // сюда не попадает — в нём есть буквы.
+        return segment.Length > 0
+            && segment.Any(char.IsDigit)
+            && segment.All(c => char.IsDigit(c) || c == '.');
+    }
+
+    // Поле Subsystem из PE-заголовка: 3 = IMAGE_SUBSYSTEM_WINDOWS_CUI (консоль), 2 = GUI.
+    // Смещение Subsystem в Optional Header = 68 и для PE32, и для PE32+ (оно идёт раньше
+    // полей, различающихся размером). Любая ошибка чтения => считаем не-консолью (не штрафуем).
+    internal static bool IsConsoleSubsystem(string exe)
+    {
+        try
+        {
+            using var fs = File.OpenRead(exe);
+            using var br = new BinaryReader(fs);
+            fs.Seek(0x3C, SeekOrigin.Begin);
+            var peOffset = br.ReadInt32();
+            if (peOffset <= 0 || peOffset > fs.Length - 4)
+            {
+                return false;
+            }
+
+            fs.Seek(peOffset, SeekOrigin.Begin);
+            if (br.ReadUInt32() != 0x00004550) // "PE\0\0"
+            {
+                return false;
+            }
+
+            // peOffset + 4 (сигнатура) + 20 (COFF header) = старт Optional Header; Subsystem на +68.
+            fs.Seek(peOffset + 4 + 20 + 68, SeekOrigin.Begin);
+            return br.ReadUInt16() == 3;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void ExportRegistry(AppProfile profile, string portableRoot, IReadOnlyCollection<string> tokens, ISet<string> confirmed, Action<string> log)
@@ -3291,6 +5004,7 @@ exit /b 0
         Directory.CreateDirectory(registryRoot);
 
         var exported = 0;
+        var writtenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var keys = RegistryCandidateKeys(tokens)
             .Concat(SearchRegistryKeys(tokens, log))
             .Concat(UninstallRegistryKeys(tokens))
@@ -3303,20 +5017,24 @@ exit /b 0
 
         foreach (var key in keys)
         {
-            if (!ProcessReturnsZero("reg.exe", $"query \"{key}\""))
+            if (!ProcessReturnsZero(RegExePath, $"query \"{key}\""))
             {
                 continue;
             }
 
             var fileName = SafeFileName(profile.Name + "__" + FriendlyRegistryName(key)) + ".reg";
             var filePath = Path.Combine(registryRoot, fileName);
-            if (ProcessReturnsZero("reg.exe", $"export \"{key}\" \"{filePath}\" /y"))
+            if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
             {
+                NormalizeExport(filePath, log);
                 profile.RegistryFiles.Add(@"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Registry\" + fileName);
+                writtenFiles.Add(fileName);
                 exported++;
                 log($"Реестр экспортирован: {key}");
             }
         }
+
+        RemoveStaleRegistryFiles(registryRoot, profile.Name, writtenFiles, log);
 
         if (exported == 0)
         {
@@ -3325,6 +5043,48 @@ exit /b 0
         else
         {
             log($"Reg-файлов добавлено в portable: {exported}");
+        }
+    }
+
+    // Run.bat импортирует .reg ГЛОБОМ по папке, а не по манифесту. Поэтому при пересборке
+    // пакета (переехали на другой диск, сменился путь установки, собрали в ту же папку другое
+    // приложение) старые файлы с ПРЕЖНИМИ путями оставались рядом с новыми и перетирали их
+    // на клиенте — порядок обхода ФС не определён. Удаляем только СВОИ файлы этого профиля
+    // («<Профиль>__*.reg»), которых больше нет в манифесте. Файлы оператора (install.reg и
+    // прочие без «__») и reg игр (они в подпапке Games) не трогаем.
+    private static void RemoveStaleRegistryFiles(string registryRoot, string profileName, ISet<string> keep, Action<string> log)
+    {
+        var prefix = SafeFileName(profileName) + "__";
+        var removed = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(registryRoot, "*.reg", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileName(file);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || keep.Contains(name))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(file);
+                    removed++;
+                }
+                catch (Exception ex)
+                {
+                    log($"  не удалось убрать устаревший reg-файл {name}: {ex.Message}");
+                }
+            }
+        }
+        catch
+        {
+            // недоступная папка не должна ронять сборку
+        }
+
+        if (removed > 0)
+        {
+            log($"Убрано устаревших reg-файлов прошлой сборки: {removed}.");
         }
     }
 
@@ -3410,20 +5170,68 @@ exit /b 0
             @"HKLM\SOFTWARE\WOW6432Node"
         };
 
-        foreach (var token in tokens.Where(token => token.Length >= 4).Distinct(StringComparer.OrdinalIgnoreCase))
+        // Ищем ОБХОДОМ РЕЕСТРА на ограниченную глубину, а не `reg query /s`.
+        // Почему: `/k` без `/s` смотрит только ПРЯМЫХ детей SOFTWARE, и ключи вида
+        // HKCU\SOFTWARE\<Вендор>\<Игра> не находились вовсе (замер: /f MediaPlayer /k → 0,
+        // с /s → 151) — на клиенте игра каждый раз просила настройку. Но `/s` рекурсивно
+        // сканирует весь куст на КАЖДЫЙ токен × 3 корня и вешает сборку на минуты
+        // (поймано живым прогоном). Обход .NET на 2 уровня (вендор → продукт) закрывает
+        // нужный случай и работает за доли секунды.
+        foreach (var (hive, prefix, subKey) in RegistrySearchRoots())
         {
-            foreach (var root in keyRoots)
+            foreach (var key in EnumerateRegistryKeysBounded(hive, prefix, subKey, depth: 2))
             {
-                var output = CaptureProcessOutput("reg.exe", $"query \"{root}\" /f \"{token}\" /k");
-                foreach (var key in ParseRegQueryKeys(output, token))
+                var name = key.Name;
+                var matched = tokens.FirstOrDefault(token =>
+                    token.Length >= 4 && ContainsTokenAtWordStart(name, token));
+                if (matched is not null && IsUsefulRegistryKey(key.FullPath, matched))
                 {
-                    if (IsUsefulRegistryKey(key, token))
-                    {
-                        yield return key;
-                    }
+                    yield return key.FullPath;
                 }
             }
+        }
+    }
 
+    private static IEnumerable<(RegistryKey Hive, string Prefix, string SubKey)> RegistrySearchRoots()
+    {
+        yield return (Registry.CurrentUser, @"HKEY_CURRENT_USER\SOFTWARE", "SOFTWARE");
+        yield return (Registry.LocalMachine, @"HKEY_LOCAL_MACHINE\SOFTWARE", "SOFTWARE");
+        yield return (Registry.LocalMachine, @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node", @"SOFTWARE\WOW6432Node");
+    }
+
+    // Обход подключей на глубину depth. Имя ключа + полный путь; ошибки доступа к отдельным
+    // ветвям пропускаем (часть HKLM закрыта даже админу).
+    private static IEnumerable<(string Name, string FullPath)> EnumerateRegistryKeysBounded(
+        RegistryKey hive, string prefix, string subKey, int depth)
+    {
+        RegistryKey? root = null;
+        try { root = hive.OpenSubKey(subKey); }
+        catch { root = null; }
+        if (root is null)
+        {
+            yield break;
+        }
+
+        using (root)
+        {
+            string[] names;
+            try { names = root.GetSubKeyNames(); }
+            catch { yield break; }
+
+            foreach (var name in names)
+            {
+                yield return (name, prefix + "\\" + name);
+
+                if (depth <= 1)
+                {
+                    continue;
+                }
+
+                foreach (var child in EnumerateRegistryKeysBounded(hive, prefix + "\\" + name, subKey + "\\" + name, depth - 1))
+                {
+                    yield return child;
+                }
+            }
         }
     }
 
@@ -3510,17 +5318,33 @@ exit /b 0
             && leaf.Contains(token.ToLowerInvariant(), StringComparison.Ordinal);
     }
 
+    // Список должен совпадать с RegistryGameCollector.IsTooBroadRegistryKey — раньше здесь
+    // блокировались только три корня SOFTWARE, поэтому билдер экспортировал ЦЕЛИКОМ ветки
+    // вроде HKCU\SOFTWARE\Microsoft (замер: 9.5 МБ), а Run.bat импортировал их на КАЖДОМ
+    // старте на КАЖДОМ клубном ПК. Триггер бытовой: установщик тянет WebView2 → появляется
+    // папка «Program Files (x86)\Microsoft» → EnrichTokens даёт токен «Microsoft».
     private static bool IsTooBroadRegistryKey(string key)
     {
         var normalized = NormalizeRegistryKey(key).TrimEnd('\\');
-        var broadKeys = new[]
+        var roots = new[]
         {
             @"HKEY_CURRENT_USER\SOFTWARE",
             @"HKEY_LOCAL_MACHINE\SOFTWARE",
             @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node"
         };
 
-        return broadKeys.Any(item => string.Equals(normalized, item, StringComparison.OrdinalIgnoreCase));
+        var containers = new[]
+        {
+            "",
+            @"\Microsoft",
+            @"\Microsoft\Windows",
+            @"\Microsoft\Windows\CurrentVersion",
+            @"\Microsoft\Windows\CurrentVersion\Uninstall",
+            @"\Classes"
+        };
+
+        return roots.Any(root => containers.Any(container =>
+            string.Equals(normalized, root + container, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static IEnumerable<string> ParseRegQueryKeys(string output, string token)
@@ -3621,7 +5445,7 @@ exit /b 0
         return text.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
     }
 
-    private static IReadOnlyCollection<string> BuildTokens(string appName, string mainFolder)
+    internal static IReadOnlyCollection<string> BuildTokens(string appName, string mainFolder)
     {
         var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AddTokenSet(values, appName);
@@ -3631,14 +5455,25 @@ exit /b 0
             AddTokenSet(values, Path.GetFileName(mainFolder.TrimEnd('\\')));
         }
 
+        // Склейка слов имени («UbisoftGameLauncher») — специфичный токен и остаётся.
+        // НО: если после отсева коротких слов осталось одно родовое слово, склейка вырождается
+        // в него же и проскакивает мимо стоп-листа. Живой случай: «EA Desktop» → «EA» короче
+        // трёх букв → склейка = «Desktop» → в токены попадали «Desktop» и «DesktopLauncher»,
+        // и пакет EA утащил Telegram Desktop (2,3 ГБ переписки), Docker Desktop и GitHub
+        // Desktop внутрь себя. Поэтому склейку тоже проверяем по стоп-листу.
         var joined = string.Concat(SplitWords(appName));
-        if (joined.Length >= 3)
+        if (joined.Length >= 3 && !TokenStopWords.Contains(joined, StringComparer.OrdinalIgnoreCase))
         {
             values.Add(joined);
             values.Add(joined + "Launcher");
         }
 
-        return values.Where(value => value.Length >= 3).ToList();
+        // Финальный фильтр: ни один токен не имеет права быть родовым словом — как бы он
+        // ни получился (из имени, из имени папки, из склейки).
+        return values
+            .Where(value => value.Length >= 3)
+            .Where(value => !TokenStopWords.Contains(value, StringComparer.OrdinalIgnoreCase))
+            .ToList();
     }
 
     private static IReadOnlyCollection<string> EnrichTokens(IReadOnlyCollection<string> tokens, IEnumerable<string> paths)
@@ -3649,7 +5484,10 @@ exit /b 0
             AddTokenSet(values, Path.GetFileName(path.TrimEnd('\\')));
         }
 
-        return values.Where(value => value.Length >= 3).ToList();
+        return values
+            .Where(value => value.Length >= 3)
+            .Where(value => !TokenStopWords.Contains(value, StringComparer.OrdinalIgnoreCase))
+            .ToList();
     }
 
     private static void AddTokenSet(HashSet<string> values, string value)
@@ -3700,9 +5538,61 @@ exit /b 0
             .Where(word => word.Length >= 3);
     }
 
-    private static bool MatchesTokens(string value, IReadOnlyCollection<string> tokens)
+    internal static bool MatchesTokens(string value, IReadOnlyCollection<string> tokens)
     {
-        return tokens.Any(token => value.Contains(token, StringComparison.OrdinalIgnoreCase));
+        return tokens.Any(token => ContainsTokenAtWordStart(value, token));
+    }
+
+    // Токен должен совпасть с ЦЕЛЫМ словом: начаться на границе слова И на ней закончиться.
+    // Раньше конец слова не проверялся, и родовой токен из многословного имени захватывал
+    // чужие папки: имя «Video Studio Pro» давало токен «Pro», он матчил «Protection»
+    // (Defender ATP) и «Programs» — то есть в пакет уезжал КОРЕНЬ всех per-user установок.
+    // camelCase учитываем: «sirus» по-прежнему ловит «SirusLauncher» (граница — заглавная
+    // после строчной), а «bluestacks» — «BlueStacks_nxt» (граница — «_»).
+    internal static bool ContainsTokenAtWordStart(string value, string token)
+    {
+        if (string.IsNullOrEmpty(token))
+        {
+            return false;
+        }
+
+        var idx = value.IndexOf(token, StringComparison.OrdinalIgnoreCase);
+        while (idx >= 0)
+        {
+            if (IsTokenWordStart(value, idx) && IsTokenWordEnd(value, idx + token.Length))
+            {
+                return true;
+            }
+
+            idx = value.IndexOf(token, idx + 1, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    // Начало слова: начало строки либо предыдущий символ — не буква (пробел, «-», «_», цифра).
+    private static bool IsTokenWordStart(string value, int index)
+    {
+        return index == 0 || !char.IsLetter(value[index - 1]);
+    }
+
+    // Конец слова: конец строки, не-буква, либо camelCase-«горб» — заглавная после строчной
+    // («Sirus|Launcher»). Именно эта проверка отсекает «pro» внутри «Programs»/«Protection»,
+    // но не ломает CamelCase-имена приложений.
+    private static bool IsTokenWordEnd(string value, int index)
+    {
+        if (index >= value.Length)
+        {
+            return true;
+        }
+
+        var next = value[index];
+        if (!char.IsLetter(next))
+        {
+            return true;
+        }
+
+        return char.IsUpper(next) && index > 0 && char.IsLower(value[index - 1]);
     }
 
     private static bool IsTemporaryInstallerFolder(string path)
@@ -3778,7 +5668,7 @@ exit /b 0
 
             lines.Add("");
             lines.Add($"Запуск:  {string.Join(", ", profile.Batches.Select(b => b.Name))}");
-            lines.Add($"Службы:  {profile.Services.Count}   Задачи: {profile.Tasks.Count}   Игры: {profile.Games.Count}");
+            lines.Add($"Игры: {profile.Games.Count}");
             lines.Add("");
             lines.Add($"Проверка целостности: ClubPortableLinker.exe --verify-package --package \"{portableRoot}\"");
 
@@ -3808,16 +5698,9 @@ exit /b 0
         log($"Папок (перенос данных на игровой диск + junction на старом пути): {links.Count}");
         foreach (var l in links)
         {
-            var kind = l.Kind switch
-            {
-                LinkKind.Junction => "junction",
-                LinkKind.SymlinkDir => "symlink",
-                LinkKind.HardlinkFile => "hardlink",
-                _ => l.Kind.ToString()
-            };
             // Пара путей ДВУМЯ строками: одной строкой (source -> target) в узкой
             // колонке журнала WordWrap рвал пути на 3-4 визуальные строки в кашу.
-            log($"  [{kind}] {PathTokens.Expand(l.Source, profile)}");
+            log($"  [junction] {PathTokens.Expand(l.Source, profile)}");
             log($"      -> {PathTokens.Expand(l.Target, profile)}");
         }
 
@@ -3833,11 +5716,6 @@ exit /b 0
         }
 
         log($"Запуск: {string.Join(", ", batches.Select(b => Path.GetFileName(PathTokens.Expand(b.Path, profile))))}");
-        if (profile.Services.Count > 0)
-        {
-            log($"Службы: {profile.Services.Count}   Задачи: {profile.Tasks.Count}");
-        }
-
         log("==============================================================");
         log("");
     }

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Security.Principal;
 
@@ -6,44 +6,181 @@ namespace ClubPortableLinker;
 
 public partial class Form1 : Form
 {
-    // Строгий тёмный графит (нейтрально-тёмная база) + один тёплый оранжевый акцент.
-    // Без фиолета и лишней пестроты — солиднее для рабочего инструмента.
-    private static readonly Color Bg = Color.FromArgb(18, 19, 22);
-    private static readonly Color BgTop = Color.FromArgb(30, 32, 36);
-    private static readonly Color BgBottom = Color.FromArgb(13, 14, 17);
-    private static readonly Color HeaderBg = Color.FromArgb(24, 25, 29);
-    private static readonly Color HeaderTop = Color.FromArgb(40, 42, 47);
-    private static readonly Color HeaderBottom = Color.FromArgb(20, 21, 25);
-    private static readonly Color Surface = Color.FromArgb(30, 32, 36);
-    private static readonly Color SurfaceTop = Color.FromArgb(40, 42, 47);
-    private static readonly Color SurfaceBottom = Color.FromArgb(25, 27, 31);
-    private static readonly Color Surface2 = Color.FromArgb(43, 45, 50);
-    private static readonly Color Border = Color.FromArgb(68, 71, 80);
-    private static readonly Color TextPrimary = Color.FromArgb(240, 241, 244);
-    private static readonly Color TextMuted = Color.FromArgb(154, 158, 168);
-    private static readonly Color Accent = Color.FromArgb(255, 120, 58);
-    private static readonly Color Accent2 = Color.FromArgb(255, 170, 92);
-    private static readonly Color AccentPink = Color.FromArgb(255, 140, 78);
-    private static readonly Color Success = Color.FromArgb(74, 200, 150);
-    private static readonly Color Warning = Color.FromArgb(238, 178, 70);
+    // Палитра «Клубный оранж 2.0» (Claude Design, 2026-12-11, доска «Палитры для C#»).
+    // Эволюция прежней графитово-оранжевой темы: база нейтральнее и плотнее, карточки
+    // плоские (без градиентов), поля ввода ТЕМНЕЕ карточки — как в макете, акцент чище
+    // (#FF783A), текст на нём тёмный. Все пары текст/фон в макете проверены на 4.5:1.
+    private static readonly Color Bg = Color.FromArgb(18, 19, 22);            // #121316 фон окна
+    private static readonly Color BgTop = Color.FromArgb(18, 19, 22);
+    private static readonly Color BgBottom = Color.FromArgb(18, 19, 22);
+    private static readonly Color HeaderBg = Color.FromArgb(24, 25, 29);      // #18191d шапка, сайдбар, подвал
+    private static readonly Color HeaderTop = HeaderBg;
+    private static readonly Color HeaderBottom = HeaderBg;
+    private static readonly Color Surface = Color.FromArgb(30, 32, 36);       // #1e2024 карточки
+    private static readonly Color SurfaceTop = Surface;
+    private static readonly Color SurfaceBottom = Surface;
+    private static readonly Color Surface2 = Color.FromArgb(22, 23, 27);      // #16171b поля, вторичные кнопки
+    private static readonly Color Border = Color.FromArgb(52, 55, 63);        // #34373f
+    private static readonly Color TextPrimary = Color.FromArgb(240, 241, 244);// #f0f1f4
+    private static readonly Color TextMuted = Color.FromArgb(162, 166, 176);  // #a2a6b0
+    private static readonly Color Accent = Color.FromArgb(255, 120, 58);      // #ff783a
+    private static readonly Color Accent2 = Color.FromArgb(255, 150, 98);     // #ff9662 hover акцента
+    private static readonly Color Success = Color.FromArgb(74, 200, 150);     // #4ac896
+    private static readonly Color Warning = Color.FromArgb(238, 178, 70);     // #eeb246
+
+    // Новое из макета: приглушённый текст второго уровня и подписи-подсказки. Раньше для них
+    // брали TextMuted, из-за чего подпись и значение сливались в одну серую массу.
+    private static readonly Color TextDim = Color.FromArgb(138, 142, 152);    // #8a8e98
+    private static readonly Color TextFaint = Color.FromArgb(112, 116, 126);  // #70747e
+    private static readonly Color Info = Color.FromArgb(255, 170, 92);        // #ffaa5c «к сведению»
+    // «soft»-подложки макета (rgba 0.14 поверх карточки) — смешаны заранее: альфы у
+    // контролов WinForms нет.
+    private static readonly Color AccentSoft = DesignKit.Blend(Color.FromArgb(255, 120, 58), Color.FromArgb(24, 25, 29), 0.14);
+    private static readonly Color OnAccent = Color.FromArgb(28, 15, 7);       // #1c0f07 текст на оранжевом
+
+    // Ниже — цвета, которые раньше были рассыпаны по коду сырыми Color.FromArgb (одно и то же
+    // значение в 2-3 местах). Из-за этого смена темы требовала правок в десятке точек, а часть
+    // мест неизбежно забывалась и оставалась от старой темы. Теперь любой редизайн — правка
+    // только этого блока.
+    private static readonly Color Danger = Color.FromArgb(255, 128, 140);   // #ff808c
+    private static readonly Color LogBg = Color.FromArgb(14, 15, 17);       // #0e0f11 глубже фона окна
+    private static readonly Color LogFg = Color.FromArgb(226, 228, 233);    // #e2e4e9
+    // Выбранная строка таблицы: тёплая подложка в тон акценту. Нейтральный серый на тёмном
+    // фоне не читался — оператор не видел, что именно выбрал.
+    private static readonly Color RowSelected = Color.FromArgb(52, 34, 27);   // #34221b — accsoft поверх фона
+
+    // Чётные строки чуть светлее фона: в таблице на полтора десятка пакетов взгляд иначе
+    // соскальзывает со строки на соседнюю, и оператор открывает не тот пакет. Разница
+    // намеренно маленькая — полосы не должны спорить с выделением и цветом состояния.
+    private static readonly Color RowAlternate = Color.FromArgb(21, 22, 26);  // #15161a
+
+    // Строка под курсором. Таблицы кликают мышью, и без отклика непонятно, по какой строке
+    // ты сейчас попадёшь — особенно когда строки длинные, а взгляд в колонке «СОСТОЯНИЕ».
+    private static readonly Color RowHover = Color.FromArgb(38, 40, 45);      // #26282d hover макета
+    private readonly Dictionary<ListView, int> _hoverRows = [];
+    private string? _lastPlatformSummary;
+
+    /// <summary>Фон строки таблицы: выделение · курсор · чередование · обычный фон.</summary>
+    private Color RowBackColor(ListView list, bool selected, int index)
+    {
+        if (selected)
+        {
+            return RowSelected;
+        }
+
+        return _hoverRows.TryGetValue(list, out var hover) && hover == index
+            ? RowHover
+            : index % 2 == 1 ? RowAlternate : Bg;
+    }
+
+    /// <summary>Подсвечивать строку под курсором. Перерисовываем только две строки, не таблицу.</summary>
+    private void WireRowHover(ListView list)
+    {
+        _hoverRows[list] = -1;
+
+        list.MouseMove += (_, e) =>
+        {
+            var item = list.GetItemAt(e.X, e.Y);
+            var index = item?.Index ?? -1;
+            if (!_hoverRows.TryGetValue(list, out var previous) || previous == index)
+            {
+                return;
+            }
+
+            _hoverRows[list] = index;
+            InvalidateRow(list, previous);
+            InvalidateRow(list, index);
+        };
+
+        list.MouseLeave += (_, _) =>
+        {
+            if (_hoverRows.TryGetValue(list, out var previous) && previous >= 0)
+            {
+                _hoverRows[list] = -1;
+                InvalidateRow(list, previous);
+            }
+        };
+    }
+
+    private static void InvalidateRow(ListView list, int index)
+    {
+        if (index >= 0 && index < list.Items.Count)
+        {
+            list.Invalidate(list.Items[index].Bounds);
+        }
+    }
+
+    // Подложка сайдбара: темнее плиток меню (#25252d) на всей высоте, иначе между плитками
+    // видна светлая полоса.
+    private static readonly Color SidebarTop = HeaderBg;
+    private static readonly Color SidebarBottom = HeaderBg;
+
+    // Выключенная кнопка: чуть СВЕТЛЕЕ карточки (#25252d), а не темнее её. Тёмная заливка
+    // читалась как дыра в карточке — особенно рядом, когда неактивны сразу несколько кнопок.
+    private static readonly Color DisabledFill = Color.FromArgb(27, 28, 32);  // #1b1c20 ≈ card2 с прозрачностью .42
+    private static readonly Color DisabledEdge = Color.FromArgb(42, 44, 51);  // #2a2c33
+
+    private static readonly Color CardGradTop = Surface;
+    private static readonly Color CardGradBottom = Surface;
+    // Кнопки с ПРЕДУСЛОВИЕМ: пока условие не выполнено, кнопка выключена.
+    //
+    // Раньше все 49 кнопок окна были активны всегда, а нажатие на ту, что не может
+    // сработать, отвечало технической ошибкой в журнале на другом краю экрана. Условие
+    // живёт рядом с кнопкой, одним списком на всё окно — иначе следующая вкладка снова
+    // обзаведётся собственным механизмом и своей же дырой.
+    private readonly List<(RoundedButton Button, Func<bool> CanRun)> _gated = [];
+    private Control? _packageHint;
+
+    private RoundedButton Gate(RoundedButton button, Func<bool> canRun)
+    {
+        _gated.Add((button, canRun));
+        return button;
+    }
+
+    // Предусловия, общие для нескольких вкладок.
+    private bool PackageOpen => _config is not null && !string.IsNullOrWhiteSpace(_packageFolder.Text);
+
+    private bool CatalogRowSelected => _packageCatalog.SelectedItems.Count > 0;
+    private static readonly Color DisabledText = Color.FromArgb(96, 100, 110); // #60646e текст выключенной кнопки
+    private static readonly Color ControlBg = HeaderBg;                     // пункт меню в покое — фон сайдбара
+    private static readonly Color ControlHover = Color.FromArgb(38, 40, 45); // #26282d
 
     private readonly TextBox _appName = new();
     private readonly TextBox _portableRoot = new();
-    private readonly TextBox _clientResources = new();
-    private readonly TextBox _sharedResources = new();
     private readonly TextBox _installerPath = new();
     private readonly TextBox _mainFolder = new();
     private readonly TextBox _packageFolder = new();
     private readonly TextBox _gameName = new();
     private readonly TextBox _gameFolder = new();
-    private readonly ComboBox _builds = new();
-    private readonly ListBox _packageCatalog = new();
-    private readonly ListBox _recipeList = new();
-    private readonly ListBox _platformList = new();
+    private readonly DarkComboBox _builds = new();
+    // Каталог пакетов таблицей (макет v3): «Пакет · Путь · Размер · Проверен · Состояние».
+    private readonly ListView _packageCatalog = new DarkListView();
+    private Control? _catalogEmpty;
+    // Размеры считаются в фоне и кэшируются на сессию: пересчитывать 400 ГБ при каждом
+    // применении фильтра нельзя.
+    private readonly Dictionary<string, long> _catalogSizes = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _catalogSizeScan;
+    // Таблица вместо ListBox (макет v3): колонки «Лаунчер | Путь на этом ПК | Состояние»
+    // с цветным маркером. Моноширинная строка «✓  Steam  —  C:\...» читалась плохо: имя,
+    // путь и состояние сливались, а длинные пути уезжали за горизонтальный скролл.
+    private readonly ListView _platformList = new DarkListView();
     private List<LauncherStatus> _platformsBound = new();
     private readonly LinkerSettings _settings = LinkerSettings.Load();
     private Label? _statusLabel;
-    private readonly CheckedListBox _games = new();
+    // Таблица игр пакета (макет v3): «Вкл · Игра · Папка · Reg-файл».
+    private readonly ListView _games = new DarkListView();
+    private Control? _gamesEmpty;
+    // Итоги последнего «Найти игры платформы»: имя игры → увидит ли её клиент.
+    private readonly Dictionary<string, (bool Ok, string Text)> _gameVerdicts = new(StringComparer.OrdinalIgnoreCase);
+    // Карточка «Результат проверки» на вкладке ②: вердикт и пять метрик.
+    private readonly Label[] _verifyValues = new Label[5];
+    private readonly Control?[] _verifyDots = new Control[5];
+    private Label? _verifyBadge;
+    private Label? _verifySubtitle;
+    private Label? _verifyReadyText;
+    private DesignKit.IconTile? _verifyTile;
+    private DesignKit.StateCard? _verifyReady;
+    private Label? _verifyDetails;
     private List<GameModule> _gamesBound = new();
     // RichTextBox: журнал подсвечивает строки по смыслу (ошибки/успех/предупреждения) —
     // в простом TextBox это невозможно.
@@ -64,8 +201,44 @@ public partial class Form1 : Form
     private bool _updatingDestination;
     private PortableConfig? _config;
     private InstallSnapshot? _snapshot;
+
+    // Снимок сделан без установщика («я поставлю сам»). В этом режиме имя пакета не должно
+    // отбрасывать находки: оператор ставил программу сам и знает, что появилось.
+    private bool _snapshotWithoutInstaller;
     private RegistryKeySnapshot? _regSnapshot;
     private bool _busy;
+
+    // Счётчики для карточки «Состояние» в сайдбаре (как в макете v2).
+    private int _platformsKnown;
+    private int _platformsFoundHere;
+
+    // Журнал: накопитель строк + фильтр «Всё / Ошибки / Успех» (макет v3). Строки храним
+    // отдельно от RichTextBox — там хвост обрезается по лимиту и классификация теряется.
+    private readonly List<string> _logLines = [];
+    private LogKind _logFilter = LogKind.Any;
+    private int _logErrors;
+    private int _logSuccess;
+    // Свёрнутый журнал (макет v3): панель уходит в полоску 40px, место достаётся работе.
+    private TableLayoutPanel? _workspace;
+    private Control? _logPanel;
+    private Control? _logStrip;
+    private Label? _stripBadge;
+    private RoundedButton? _filterAll;
+    private RoundedButton? _filterErrors;
+    private RoundedButton? _filterSuccess;
+
+    // Фильтр по списку лаунчеров (макет v3): 18 платформ, нужную искать глазами долго.
+    private readonly TextBox _platformFilter = new();
+
+    // Карточка выполнения (макет v3): цифры прогресса переноса.
+    private Label? _zipStatsLabel;
+    private Label? _zipEtaLabel;
+    private ProgressBar? _zipBar;
+    private DateTime _progressStartedUtc;
+
+    // Единственное окно полного журнала (см. OpenFullLog): раньше плодились и не диспозились.
+    private Form? _fullLogWindow;
+    private RichTextBox? _fullLogBox;
     private bool _loadingPackage;
     private Panel? _zipOverlay;
     private Label? _zipBarLabel;
@@ -80,17 +253,19 @@ public partial class Form1 : Form
         _appName.Text = "";
         _portableRoot.Text = "";
         _packageFolder.Text = "";
-        _clientResources.Text = DetectClientResourcesRoot();
-        _sharedResources.Text = "";
         _gameName.Text = "";
         _lastAppNameForDestination = "";
 
-        _appName.PlaceholderText = "Название, напр. Steam, BlueStacks";
-        _portableRoot.PlaceholderText = @"Куда собрать, напр. D:\Programs\Steam";
-        _packageFolder.PlaceholderText = @"Папка готового пакета (с .portable\manifest.json)";
-        _sharedResources.PlaceholderText = @"Сетевая папка (только для RAGE MP), напр. \\SERVER\RAGEMP";
-        _gameName.PlaceholderText = "Название игры внутри платформы";
-        _gameFolder.PlaceholderText = @"Папка, куда платформа ставит игру, напр. D:\OnlineGames\<игра>";
+        _appName.PlaceholderText = "напр. Steam";
+        _portableRoot.PlaceholderText = @"D:\Programs\Steam";
+        _packageFolder.PlaceholderText = @"D:\Programs\Ubisoft";
+        _gameName.PlaceholderText = "напр. Rayman Origins";
+        _gameFolder.PlaceholderText = @"D:\OnlineGames\<игра>";
+        // Два ГЛАВНЫХ поля первого экрана оставались без подсказок, хотя все остальные их имели:
+        // оператор видел два одинаковых пустых поля в «Способ А» и «Способ В» и не понимал, что
+        // в одно кладут .exe установщика, а в другое — папку уже установленной программы.
+        _installerPath.PlaceholderText = @"D:\Distr\Setup.exe";
+        _mainFolder.PlaceholderText = @"C:\Program Files\Steam";
         // Имя игры авто-подставляется из имени папки установки — и идёт в токены reg-поиска.
         _gameFolder.TextChanged += (_, _) =>
         {
@@ -101,14 +276,37 @@ public partial class Form1 : Form
             }
         };
         _appName.TextChanged += (_, _) => UpdatePortableDestinationName();
-        _builds.SelectedIndexChanged += (_, _) => RefreshGamesList();
+        _builds.SelectedIndexChanged += (_, _) =>
+        {
+            // Отметки игр живут в таблице и попадают в манифест только по кнопке «Сохранить».
+            // Переключение сборки перерисовывает таблицу — молча теряя проставленные галочки.
+            // Автосохранять нельзя (это запись манифеста и пересборка Run.bat), но и молчать
+            // неправильно: оператор был уверен, что отметил игры.
+            if (!_loadingPackage && HasUnsavedGameChanges())
+            {
+                Warn("Отметки игр не были сохранены и сброшены при переключении сборки. Отмечайте игры и нажимайте «Сохранить» до смены сборки.");
+            }
+
+            RefreshGamesList();
+        };
         // Ручная смена пути пакета сбрасывает загруженный конфиг — иначе кнопки
         // «Пакета» работали бы по СТАРОМУ пакету (stale _config). Сама загрузка
         // (LoadPackage) ставит текст под guard'ом и не сбрасывает.
-        _packageFolder.TextChanged += (_, _) => { if (!_loadingPackage) { _config = null; } };
+        _packageFolder.TextChanged += (_, _) =>
+        {
+            if (!_loadingPackage) { _config = null; }
+
+            UpdateActionStates();
+        };
+
+        // Поля, от которых зависит доступность кнопок на вкладке ①.
+        _installerPath.TextChanged += (_, _) => UpdateActionStates();
+        _mainFolder.TextChanged += (_, _) => UpdateActionStates();
     }
 
     // Тёмная рамка заголовка окна (вместо светлой системной) — под общую тему.
+    private static int ToColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -120,6 +318,16 @@ public partial class Form1 : Form
             {
                 DwmSetWindowAttribute(Handle, 19, ref useDark, sizeof(int));
             }
+
+            // Win11 (макет 2.0): заголовок окна того же цвета, что шапка, рамка — цвета линий,
+            // углы скруглены. Окно читается одним цельным блоком, без светло-серой полосы
+            // системного заголовка над тёмной шапкой. На Win10 вызовы просто не срабатывают.
+            var caption = ToColorRef(HeaderBg);
+            DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));   // DWMWA_CAPTION_COLOR
+            var edge = ToColorRef(Border);
+            DwmSetWindowAttribute(Handle, 34, ref edge, sizeof(int));      // DWMWA_BORDER_COLOR
+            var round = 2;                                                 // DWMWCP_ROUND
+            DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));     // DWMWA_WINDOW_CORNER_PREFERENCE
         }
         catch
         {
@@ -151,15 +359,16 @@ public partial class Form1 : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Padding = Padding.Empty,
             BackColor = Bg
         };
         // 86px: на 78 подзаголовок («Portable-пакеты, junction…») срезался по
         // нижней кромке шапки. Теперь обе строки + квадрат-лого помещаются с запасом.
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));    // аварийные баннеры (высоту считает UpdateBannerRow)
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
         var workspace = new TableLayoutPanel
         {
@@ -172,20 +381,35 @@ public partial class Form1 : Form
         // (Percent): на любом мониторе/DPI пропорция держится, а не фиксированные
         // пиксели журнала съедают рабочий центр. Раньше центр ужимался до ~590px и
         // кнопки/карточки резались.
-        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 216));
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 252));
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 74));
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26));
 
         _tabs = BuildTabs();
+        _workspace = workspace;
         workspace.Controls.Add(BuildSidebar(), 0, 0);
         workspace.Controls.Add(BuildTabHost(_tabs), 1, 0);
-        workspace.Controls.Add(BuildLogPanel(), 2, 0);
+
+        // Журнал и его свёрнутая полоска живут в одной ячейке: переключаем видимость
+        // и ширину колонки, а не пересобираем раскладку.
+        var logHost = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
+        _logPanel = BuildLogPanel();
+        _logStrip = BuildLogStrip();
+        logHost.Controls.Add(_logPanel);
+        logHost.Controls.Add(_logStrip);
+        _logStrip.Visible = false;
+        workspace.Controls.Add(logHost, 2, 0);
 
         root.Controls.Add(BuildHeader(), 0, 0);
-        root.Controls.Add(workspace, 0, 1);
-        root.Controls.Add(BuildFooter(), 0, 2);
+        root.Controls.Add(BuildBanners(root), 0, 1);
+        root.Controls.Add(workspace, 0, 2);
+        root.Controls.Add(BuildFooter(), 0, 3);
 
         Controls.Add(root);
+        // Журнал-шторка: по умолчанию свёрнут (макет 2.0), последняя строка — в подвале.
+        // Самотест держит его открытым: по нему сверяется палитра.
+        ToggleJournal(_settings.JournalOpen || UiSelfTest.Running, remember: false);
+        UpdateDiskPill();
         WireDropTarget(this);
         WireDropTarget(root);
         SelectTab(0);
@@ -217,6 +441,34 @@ public partial class Form1 : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        // Операция идёт в фоновом потоке пула: закрытие окна завершает процесс и УБИВАЕТ её
+        // на середине. Самое опасное место — перенос данных (robocopy /MOVE): на старом пути
+        // папка уже пуста, junction ещё не создан → лаунчер сломан, в журнале ни строки.
+        // Поэтому пока идёт работа — закрыться не даём (кроме выключения Windows, где
+        // отменять бесполезно и вредно).
+        if (_busy && e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing))
+        {
+            e.Cancel = true;
+            Append("Дождитесь окончания операции — закрывать окно сейчас нельзя (данные переносятся).");
+            try
+            {
+                MessageBox.Show(
+                    this,
+                    "Операция ещё выполняется (может идти перенос данных).\n\n" +
+                    "Закрытие окна прервёт её на середине: данные могут остаться между старым путём и пакетом.\n" +
+                    "Дождитесь строки «Готово» в журнале.",
+                    "Идёт работа — закрывать нельзя",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            catch
+            {
+                // окно уже могло уйти — молчим, главное что закрытие отменено
+            }
+
+            return;
+        }
+
         try
         {
             var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
@@ -256,9 +508,70 @@ public partial class Form1 : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        ApplyDarkScrollbars(this);
+        UpdateActionStates();   // на старте пакет не открыт, строка не выбрана, снимка нет
         ScanPlatforms();
         ScanPackageCatalog(false);
     }
+
+    // Скроллбары ListView/RichTextBox/панелей рисует Windows, и по умолчанию они СВЕТЛЫЕ:
+    // на тёмной теме справа у каждого списка торчала белая полоса. Тема «DarkMode_Explorer»
+    // (Win10 1809+) переключает их на тёмные. На старых сборках вызов просто ничего не
+    // делает — поэтому всё в try и без проверок версии.
+    private static void ApplyDarkScrollbars(Control root)
+    {
+        try
+        {
+            SetPreferredAppMode(ForceDarkAppMode);
+            FlushMenuThemes();
+        }
+        catch
+        {
+            // uxtheme без этих ординалов (до 1809) — просто останутся светлые скроллбары
+        }
+
+        foreach (var control in Walk(root))
+        {
+            try
+            {
+                if (control is ListView or RichTextBox or ListBox or TreeView or ScrollableControl)
+                {
+                    SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+                }
+                else if (control is ComboBox or TextBox)
+                {
+                    SetWindowTheme(control.Handle, "DarkMode_CFD", null);
+                }
+            }
+            catch
+            {
+                // отдельный контрол без хэндла/темы не должен ронять запуск
+            }
+        }
+    }
+
+    private static IEnumerable<Control> Walk(Control root)
+    {
+        foreach (Control child in root.Controls)
+        {
+            yield return child;
+            foreach (var inner in Walk(child))
+            {
+                yield return inner;
+            }
+        }
+    }
+
+    private const int ForceDarkAppMode = 2;
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? appName, string? idList);
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
+    private static extern int SetPreferredAppMode(int mode);
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#136")]
+    private static extern void FlushMenuThemes();
 
     private TabControl BuildTabs()
     {
@@ -272,11 +585,12 @@ public partial class Form1 : Form
             Font = new Font("Segoe UI", 9F)
         };
         // 4 вкладки: ① Создать (внутри — пикер «Платформы») · ② Применить/Проверить ·
-        // ③ Игры и reg · ④ Библиотека (Каталог пакетов + Шаблоны).
+        // ③ Игры и reg · ④ Библиотека (Каталог пакетов).
         tabs.TabPages.Add(NewTab("① Создать пакет", BuildAutoPanel()));
         tabs.TabPages.Add(NewTab("② Применить / Проверить", BuildApplyPanel()));
         tabs.TabPages.Add(NewTab("③ Игры и reg", BuildGameRegistryPanel()));
         tabs.TabPages.Add(NewTab("④ Библиотека", BuildLibraryPanel()));
+        tabs.TabPages.Add(NewTab("⑤ Обслуживание", BuildMaintenancePanel()));
         tabs.SelectedIndexChanged += (_, _) =>
         {
             UpdateNavigation();
@@ -284,10 +598,15 @@ public partial class Form1 : Form
             {
                 ScanPlatforms();              // пикер платформ на вкладке «Создать»
             }
-            else if (tabs.SelectedIndex == 3)
+            else if (tabs.SelectedIndex == 3 && _catalogAll.Count == 0)
             {
+                // Только если каталог ещё не собран. Раньше скан запускался при КАЖДОМ входе
+                // на вкладку, а он заново обходит все диски и, главное, перезапускает подсчёт
+                // размеров с начала списка (StartCatalogSizeScan сперва отменяет прежний).
+                // Клубный пакет — сотни гигабайт, первый считается минутами: оператор, ходящий
+                // между вкладками, никогда не видел размеров у последних пакетов. Для явного
+                // обновления есть кнопка «Сканировать».
                 ScanPackageCatalog(false);    // Библиотека: каталог пакетов
-                RefreshRecipes();             //            + шаблоны
             }
         };
         return tabs;
@@ -311,6 +630,8 @@ public partial class Form1 : Form
 
     private Control BuildHeader()
     {
+        // Шапка макета «Клубный оранж 2.0»: 64 px, плоский фон панели и линия снизу. Слева
+        // плитка-знак и название, справа однострочные пилюли состояния и кнопка гайда.
         var header = new GradientGrid
         {
             Dock = DockStyle.Fill,
@@ -318,18 +639,34 @@ public partial class Form1 : Form
             RowCount = 1,
             GradTop = HeaderTop,
             GradBottom = HeaderBottom,
-            // Симметричный вертикальный паддинг: и плитка-лого, и блок текста
-            // делят одну центральную линию, поэтому центрируются на одном Y.
-            Padding = new Padding(22, 6, 18, 6)
+            Padding = new Padding(18, 0, 18, 1)
         };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        // AutoSize: колонка сама подгоняется под суммарную ширину пилюль (они тоже
-        // саморазмерные). Раньше фикс-500px не вмещали все чипы на FHD — крайний
-        // («ClientResources»/имя ПК) резался.
+        // AutoSize: колонка сама подгоняется под суммарную ширину пилюль.
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        header.Paint += (_, e) =>
+        {
+            using var line = new Pen(Border);
+            e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
+            // Отсвет акцента по нижней линии: ярко под логотипом, к правому краю гаснет.
+            if (header.Width > 40)
+            {
+                using var glow = new LinearGradientBrush(new Rectangle(0, 0, header.Width, 1),
+                    Color.FromArgb(200, Accent), Color.FromArgb(0, Accent), LinearGradientMode.Horizontal)
+                {
+                    Blend = new Blend { Factors = [0f, 0.15f, 1f], Positions = [0f, 0.12f, 1f] }
+                };
+                using var glowPen = new Pen(glow, 1f);
+                e.Graphics.DrawLine(glowPen, 0, header.Height - 1, header.Width * 0.6f, header.Height - 1);
+            }
+        };
 
-        header.Controls.Add(new LogoMark { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0, 0, 8, 0) }, 0, 0);
+        var logo = new LogoMark { Size = new Size(38, 38), Anchor = AnchorStyles.Left, Margin = Padding.Empty, Cursor = Cursors.Hand };
+        logo.Click += (_, _) => ShowAbout();
+        _tips.SetToolTip(logo, "О программе");
+        header.Controls.Add(logo, 0, 0);
 
         var title = new TableLayoutPanel
         {
@@ -337,30 +674,28 @@ public partial class Form1 : Form
             ColumnCount = 1,
             RowCount = 2,
             BackColor = Color.Transparent,
-            Padding = new Padding(10, 0, 0, 0)
+            Padding = new Padding(2, 0, 0, 0)
         };
         // 50/50 + заголовок прижат к низу своей строки, подзаголовок к верху своей:
-        // обе строки «обнимают» центральную линию, поэтому пара текста центрируется
-        // ровно по середине — на одном уровне с центром квадратной плитки-лого.
+        // пара текста центрируется ровно по середине шапки, на одном уровне с плиткой.
         title.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         title.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         title.Controls.Add(new Label
         {
             Text = "Club Portable Linker",
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI Semibold", 14F),
+            Font = new Font("Segoe UI", 12.5F, FontStyle.Bold),
             ForeColor = TextPrimary,
             AutoEllipsis = true,
             TextAlign = ContentAlignment.BottomLeft
         }, 0, 0);
         title.Controls.Add(new Label
         {
-            Text = "Portable-пакеты, junction и реестр для клубных CCBOOT-систем",
+            Text = "Portable-пакеты, junction и реестр для бездисковых CCBoot-клубов",
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 9F),
+            Font = new Font("Segoe UI", 8.5F),
             ForeColor = TextMuted,
-            // AutoEllipsis: на узком окне подзаголовок не переносится на 2-ю строку
-            // (которая срезалась по нижней кромке шапки), а ужимается в «…».
+            // На узком окне подзаголовок не переносится, а ужимается в «…».
             AutoEllipsis = true,
             TextAlign = ContentAlignment.TopLeft
         }, 0, 1);
@@ -377,48 +712,45 @@ public partial class Form1 : Form
             BackColor = Color.Transparent
         };
         var admin = IsCurrentProcessAdministrator();
-        var hasClientResources = !string.IsNullOrWhiteSpace(DetectClientResourcesRoot());
 
-        // Кнопка справки — открывает GUIDE.md рядом с программой (правый край).
-        var help = SecondaryButton("?");
-        help.Width = 36;
-        help.Height = 32;
-        help.Margin = new Padding(9, 6, 0, 0);
+        // Кнопка гайда — иконка-квадрат 34 px у правого края (макет 2.0).
+        var help = SecondaryButton("");
+        help.Glyph = "help-circle";
+        help.GlyphSize = 17f;
+        help.GlyphLeft = 8.5f;
+        help.GlyphWeight = 1.9f;
+        help.Size = new Size(34, 34);
+        help.Margin = new Padding(8, 0, 0, 0);
         help.Click += (_, _) => OpenGuide();
         _tips.SetToolTip(help, "Открыть гайд (GUIDE.md): сборка, применение, игры и reg");
         pills.Controls.Add(help);
 
-        pills.Controls.Add(StatusPill(Environment.MachineName, Accent2));
-        pills.Controls.Add(StatusPill(admin ? "admin" : "без admin", admin ? Success : Warning));
-        // Маркер по смыслу: зелёный при наличии, янтарный — когда ClientResources не найдены.
-        pills.Controls.Add(StatusPill(hasClientResources ? "ClientResources OK" : "ClientResources нет", hasClientResources ? Success : Warning));
-
         // Игровой диск — ЖИВАЯ пилюля: в клубе D:/E: физически переключают, и пропавший
         // диск — главная причина «всё сломалось». Обновляется таймером.
-        _diskPill = new PillChip("диск…", TextMuted)
-        {
-            AutoFit = true,
-            Height = 32,
-            Margin = new Padding(9, 6, 0, 0)
-        };
+        _diskPill = new PillChip("проверяю…", TextMuted) { Title = "Игровой диск", AutoFit = true };
         _diskPill.FitWidth();
         _tips.SetToolTip(_diskPill, "Игровой диск (несистемный, с макс. свободным местом). Сюда собираются пакеты и ставятся игры.");
         pills.Controls.Add(_diskPill);
+
+        var adminPill = (PillChip)StatusPill("Права", admin ? "admin" : "без admin", admin ? Success : Warning);
+        _tips.SetToolTip(adminPill, admin
+            ? "Линкер запущен от имени администратора: ссылки и импорт .reg доступны."
+            : "Без прав администратора mklink /J и импорт .reg не сработают.");
+        pills.Controls.Add(adminPill);
+
+        var pcPill = (PillChip)StatusPill("Этот ПК", Environment.MachineName, Info);
+        _tips.SetToolTip(pcPill, "Имя этого компьютера — по нему видно, на какой машине собран пакет.");
+        pills.Controls.Add(pcPill);
+
+        // Индикатор «операция выполняется» — со спиннером, виден из любой вкладки.
+        _busyPill = new PillChip("работаю…", Accent) { Title = "Операция", AutoFit = true, Accented = true, Visible = false };
+        _busyPill.FitWidth();
+        pills.Controls.Add(_busyPill);
+
         UpdateDiskPill();
         _diskTimer = new System.Windows.Forms.Timer { Interval = 15000 };
         _diskTimer.Tick += (_, _) => UpdateDiskPill();
         _diskTimer.Start();
-
-        // Индикатор «операция выполняется» — виден из любой вкладки.
-        _busyPill = new PillChip("⏳ выполняется…", Accent)
-        {
-            AutoFit = true,
-            Height = 32,
-            Margin = new Padding(9, 6, 0, 0),
-            Visible = false
-        };
-        _busyPill.FitWidth();
-        pills.Controls.Add(_busyPill);
 
         header.Controls.Add(pills, 2, 0);
         return header;
@@ -437,7 +769,7 @@ public partial class Form1 : Form
             }
 
             MessageBox.Show(this,
-                "GUIDE.md не найден рядом с программой.\n\nКоротко: «① Создать пакет» — собрать портабл (данные переезжают на игровой диск, на C: остаются ссылки); «② Применить/Проверить» — применить и проверить готовый пакет; «③ Игры и reg» — затащить регистрацию игры (D:\\Games) в пакет; «④ Библиотека» — каталог пакетов и рецепты. В клубе запуск — Run.bat из корня пакета.",
+                "GUIDE.md не найден рядом с программой.\n\nКоротко: «① Создать пакет» — собрать портабл (данные переезжают на игровой диск, на C: остаются ссылки); «② Применить/Проверить» — применить и проверить готовый пакет; «③ Игры и reg» — затащить регистрацию игры (D:\\Games) в пакет; «④ Библиотека» — каталог собранных пакетов. В клубе запуск — Run.bat из корня пакета.",
                 "Справка", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -464,13 +796,15 @@ public partial class Form1 : Form
             if (best is null)
             {
                 _diskPill.Text = "игрового диска НЕТ";
-                _diskPill.Marker = Color.FromArgb(255, 128, 140);
+                _diskPill.Marker = Danger;
             }
             else
             {
                 _diskPill.Text = $"{best.Name.TrimEnd('\\')} {best.AvailableFreeSpace / (1024L * 1024 * 1024)} ГБ свободно";
                 _diskPill.Marker = Success;
             }
+
+            UpdateDiskBanner(best is not null);
         }
         catch
         {
@@ -484,56 +818,96 @@ public partial class Form1 : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
-            GradTop = Color.FromArgb(34, 36, 41),
-            GradBottom = Color.FromArgb(18, 19, 23),
-            Padding = new Padding(14, 16, 14, 14)
+            RowCount = 4,
+            // Подложка сайдбара должна быть ТЕМНЕЕ плиток меню. С градиентом карточек
+            // (#2c2c35 → #1b1b21) верх подложки оказывался светлее кнопок (#25252d): между
+            // плитками читалась светлая полоса, и меню выглядело «в полосочку».
+            GradTop = SidebarTop,
+            GradBottom = SidebarBottom,
+            Padding = new Padding(12, 14, 12, 14)
         };
-        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
+        // Макет 2.0: меню сверху, свободное место посередине, внизу — карточка состояния и
+        // подсказка. Справа тонкая линия отделяет сайдбар от рабочей области.
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // заголовок
+        sidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // меню — по числу кнопок
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // свободное место
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));  // карточка состояния
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));  // подсказка
+        sidebar.RowCount = 5;
+        sidebar.Paint += (_, e) =>
+        {
+            using var line = new Pen(Border);
+            e.Graphics.DrawLine(line, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
+        };
 
         sidebar.Controls.Add(new Label
         {
             Text = "РАБОЧИЕ РЕЖИМЫ",
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI Semibold", 9F),
-            ForeColor = Accent2,
+            Font = new Font("Segoe UI Semibold", 8F),
+            ForeColor = TextMuted,
+            Padding = new Padding(10, 0, 0, 0),
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleLeft
         }, 0, 0);
 
         var nav = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            // Dock.Top + AutoSize: панель занимает ровно столько, сколько нужно кнопкам,
+            // чтобы строка сетки (AutoSize) не растягивала её на весь сайдбар.
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = Color.Transparent
         };
-        nav.Controls.Add(NavButton("① Создать пакет", 0));
-        nav.Controls.Add(NavButton("② Применить / Проверить", 1));
-        nav.Controls.Add(NavButton("③ Игры и reg", 2));
-        nav.Controls.Add(NavButton("④ Библиотека", 3));
-        nav.Controls.Add(NavButton("Журнал", -1));
+        nav.Controls.Add(NavButton("Создать пакет", 0, "plus-square", "1"));
+        nav.Controls.Add(NavButton("Применить / Проверить", 1, "check-circle", "2"));
+        nav.Controls.Add(NavButton("Игры и reg", 2, "gamepad", "3"));
+        nav.Controls.Add(NavButton("Библиотека", 3, "layers", "4"));
+        nav.Controls.Add(NavButton("Обслуживание", 4, "wrench", "5"));
+        // Кнопка «Журнал» убрана: она не переключала вкладку, а лишь ставила фокус в панель
+        // журнала, которая и так ВСЕГДА видна справа. В списке «рабочих режимов» она читалась
+        // как пятый режим — и сбивала: оператор жал её, ожидая экран, и ничего не менялось.
+        // Свернуть/развернуть/скопировать журнал — кнопками в шапке самой панели.
         sidebar.Controls.Add(nav, 0, 1);
 
-        sidebar.Controls.Add(BuildStatusCard(), 0, 2);
+        sidebar.Controls.Add(BuildStatusCard(), 0, 3);
+        sidebar.Controls.Add(BuildHintCard(), 0, 4);
         return sidebar;
     }
 
-    private Control BuildFooter()
+    // Подсказка внизу сайдбара (макет 2.0). Раньше этот текст жил в подвале окна, где
+    // его вытеснила последняя строка журнала.
+    private static Control BuildHintCard()
     {
-        return new Label
+        var card = new CardPanel
         {
-            Text = "Подсказка: сначала смотрите план/проверку, потом применяйте. Готовый запуск для клуба — Run.bat в корне portable-папки.",
             Dock = DockStyle.Fill,
-            BackColor = HeaderBg,
-            ForeColor = TextMuted,
-            Padding = new Padding(22, 0, 12, 0),
-            // На узком окне подсказка обрезается видимым «…», а не молча по краю.
-            AutoEllipsis = true,
-            TextAlign = ContentAlignment.MiddleLeft
+            Padding = new Padding(14, 10, 10, 10),
+            Margin = new Padding(0, 8, 4, 0)
         };
+        // MarkupLabel переносит по словам сам: обычный Label с AutoEllipsis резал текст в «…».
+        card.Controls.Add(new DesignKit.MarkupLabel
+        {
+            Dock = DockStyle.Fill,
+            ForeColor = TextMuted,
+            AccentColor = TextPrimary,
+            Font = new Font("Segoe UI", 8.5F),
+            LineSpacing = 1.25f,
+            Markup = "Запуск для клиентов — **Run.bat** в корне пакета. Перед переносом пакета — **Stop.bat**."
+        });
+        card.Controls.Add(new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 22,
+            BackColor = Color.Transparent,
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI Semibold", 9F),
+            Text = "Подсказка"
+        });
+        return card;
     }
 
     private static TabPage NewTab(string title, Control content)
@@ -553,8 +927,8 @@ public partial class Form1 : Form
         var panel = new GradientPanel
         {
             Dock = DockStyle.Fill,
-            GradTop = Color.FromArgb(34, 36, 41),
-            GradBottom = Color.FromArgb(18, 19, 23),
+            GradTop = CardGradTop,
+            GradBottom = CardGradBottom,
             Padding = new Padding(16, 14, 16, 16)
         };
 
@@ -562,7 +936,7 @@ public partial class Form1 : Form
         var console = new Panel
         {
             Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(16, 17, 20),
+            BackColor = LogBg,
             // Симметричные горизонтальные поля: раньше справа было 6 против 10 слева,
             // и текст неровно жался к скроллбару.
             Padding = new Padding(10, 8, 10, 8)
@@ -574,36 +948,67 @@ public partial class Form1 : Form
         _log.ReadOnly = true;
         _log.WordWrap = true;
         _log.Font = new Font("Consolas", 9.4F);
-        _log.BackColor = Color.FromArgb(16, 17, 20);
-        _log.ForeColor = Color.FromArgb(220, 222, 228);
+        _log.BackColor = LogBg;
+        _log.ForeColor = LogFg;
         _log.BorderStyle = BorderStyle.None;
 
         console.Controls.Add(_log);
 
+        // Полоса фильтров под шапкой журнала (макет v3). Счётчики на кнопках показывают,
+        // сколько ошибок/успехов накопилось — оператору не надо вычитывать весь журнал,
+        // чтобы понять, было ли что-то плохое.
+        var filters = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 38,
+            BackColor = Color.Transparent,
+            Padding = new Padding(0, 4, 0, 6)
+        };
+        _filterAll = SecondaryButton("Всё");
+        _filterAll.Height = 28;
+        _filterAll.Click += (_, _) => SetLogFilter(LogKind.Any);
+        _tips.SetToolTip(_filterAll, "Показывать все строки журнала.");
+        _filterErrors = SecondaryButton("Ошибки");
+        _filterErrors.Height = 28;
+        _filterErrors.Click += (_, _) => SetLogFilter(LogKind.Error);
+        _tips.SetToolTip(_filterErrors, "Только строки с ошибками и отказами.");
+        _filterSuccess = SecondaryButton("Успех");
+        _filterSuccess.Height = 28;
+        _filterSuccess.Click += (_, _) => SetLogFilter(LogKind.Success);
+        _tips.SetToolTip(_filterSuccess, "Только успешно завершённые шаги.");
+        filters.Controls.Add(ButtonGrid(_filterAll, _filterErrors, _filterSuccess));
+
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 36,
+            Height = 40,
             BackColor = Color.Transparent
         };
         var headerLabel = new Label
         {
-            Text = "● Журнал действий",
+            Text = "Журнал",
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI Semibold", 11F),
+            Font = new Font("Segoe UI Semibold", 10.5F),
             ForeColor = TextPrimary,
             BackColor = Color.Transparent,
+            AutoEllipsis = true,
             TextAlign = ContentAlignment.MiddleLeft
         };
+
         // Компактные кнопки-иконки: место в шапке журнала ограничено (правая колонка 320px).
+        var collapseButton = SecondaryButton("›");
+        collapseButton.Dock = DockStyle.Right;
+        collapseButton.Width = 30;
+        collapseButton.Click += (_, _) => ToggleJournal(false);
+        _tips.SetToolTip(collapseButton, "Свернуть журнал в полоску (место уйдёт рабочей области)");
         var fullLogButton = SecondaryButton("⤢");
         fullLogButton.Dock = DockStyle.Right;
-        fullLogButton.Width = 42;
+        fullLogButton.Width = 30;
         fullLogButton.Click += (_, _) => OpenFullLog();
         _tips.SetToolTip(fullLogButton, "Открыть журнал в большом окне");
         var copyLogButton = SecondaryButton("⧉");
         copyLogButton.Dock = DockStyle.Right;
-        copyLogButton.Width = 42;
+        copyLogButton.Width = 30;
         copyLogButton.Click += (_, _) =>
         {
             try
@@ -615,8 +1020,20 @@ public partial class Form1 : Form
         _tips.SetToolTip(copyLogButton, "Скопировать весь журнал в буфер обмена");
         var clearLogButton = SecondaryButton("✕");
         clearLogButton.Dock = DockStyle.Right;
-        clearLogButton.Width = 42;
-        clearLogButton.Click += (_, _) => _log.Clear();
+        clearLogButton.Width = 30;
+        // Чистим и накопитель, и счётчики, а не только текст на экране. Раньше `_log.Clear()`
+        // прятал текст, но `_logLines` оставался: счётчики «Ошибки N / Успех M» продолжали
+        // висеть, красный бейдж не гас, а первый же клик по фильтру перерисовывал журнал из
+        // накопителя — «удалённые» строки возвращались целиком.
+        clearLogButton.Click += (_, _) =>
+        {
+            _logLines.Clear();
+            _logErrors = 0;
+            _logSuccess = 0;
+            _log.Clear();
+            UpdateLogFilterCounters();
+            FillFullLogBox(); // если открыто окно полного журнала — оно тоже пустеет
+        };
         _tips.SetToolTip(clearLogButton, "Очистить журнал на экране (файл лога сохраняется)");
         // Fill добавляем первым (докуется последним и занимает остаток); правые кнопки —
         // в порядке clear, copy, full: докуются с конца списка, поэтому справа налево
@@ -625,10 +1042,99 @@ public partial class Form1 : Form
         header.Controls.Add(clearLogButton);
         header.Controls.Add(copyLogButton);
         header.Controls.Add(fullLogButton);
+        header.Controls.Add(collapseButton);
 
+        // Порядок важен: при Dock=Top контролы ложатся в обратном порядке добавления,
+        // поэтому фильтры добавляем ПОСЛЕ console, но ДО header — иначе полоса фильтров
+        // окажется над заголовком.
         panel.Controls.Add(console);
+        panel.Controls.Add(filters);
         panel.Controls.Add(header);
+        UpdateLogFilterCounters();
         return panel;
+    }
+
+    // Свёрнутый журнал: вертикальная полоска с бейджем ошибок. Клик — развернуть обратно.
+    private Control BuildLogStrip()
+    {
+        var strip = new GradientPanel
+        {
+            Dock = DockStyle.Fill,
+            GradTop = CardGradTop,
+            GradBottom = CardGradBottom,
+            Padding = new Padding(2, 10, 2, 10),
+            Cursor = Cursors.Hand
+        };
+
+        var open = new Label
+        {
+            Text = "‹",
+            Dock = DockStyle.Top,
+            Height = 26,
+            Font = new Font("Segoe UI", 12F),
+            ForeColor = TextMuted,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleCenter
+        };
+        var title = new Label
+        {
+            // Вертикально написать текст в WinForms без своей отрисовки нельзя, поэтому
+            // просто раскладываем буквы по одной в столбик — читается так же.
+            Text = string.Join(Environment.NewLine, "ЖУРНАЛ".ToCharArray()),
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 8F),
+            ForeColor = TextMuted,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.TopCenter
+        };
+        _stripBadge = new Label
+        {
+            Text = "",
+            Dock = DockStyle.Bottom,
+            Height = 24,
+            Font = new Font("Consolas", 9F, FontStyle.Bold),
+            ForeColor = Danger,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleCenter
+        };
+
+        strip.Controls.Add(title);
+        strip.Controls.Add(open);
+        strip.Controls.Add(_stripBadge);
+        foreach (Control c in new Control[] { strip, open, title, _stripBadge })
+        {
+            c.Click += (_, _) => ToggleJournal(true);
+            _tips.SetToolTip(c, "Развернуть журнал");
+        }
+
+        return strip;
+    }
+
+    private void ToggleJournal(bool open, bool remember = true)
+    {
+        if (_workspace is null || _logPanel is null || _logStrip is null)
+        {
+            return;
+        }
+
+        // Свёрнутый журнал уходит целиком: о нём напоминает кнопка в подвале со счётчиком
+        // ошибок и последняя строка рядом с ней. Вертикальная полоска «Ж-У-Р-Н-А-Л» больше
+        // не нужна и съедала 40 px рабочей области.
+        _workspace.SuspendLayout();
+        _logPanel.Visible = open;
+        _logStrip.Visible = false;
+        _workspace.ColumnStyles[2] = open
+            ? new ColumnStyle(SizeType.Percent, 26)
+            : new ColumnStyle(SizeType.Absolute, 0);
+        _workspace.ColumnStyles[1] = new ColumnStyle(SizeType.Percent, open ? 74 : 100);
+        _workspace.ResumeLayout(true);
+        UpdateFooterJournalButton();
+
+        if (remember && _settings.JournalOpen != open)
+        {
+            _settings.JournalOpen = open;
+            try { _settings.Save(); } catch { /* настройка — не повод ронять окно */ }
+        }
     }
 
     private Control BuildAutoPanel()
@@ -638,32 +1144,40 @@ public partial class Form1 : Form
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 168 + 318 + 168 + 280,
+            Height = 146 + 236 + 288,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 3,
             BackColor = Bg
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 318));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 280));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 146));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 236));
+        // Карточка лаунчеров забирает ОСТАТОК высоты, а не фиксированные 288: при
+        // Height=670 остаток ровно 288 (низкий экран ничего не теряет), а на развёрнутом
+        // окне таблица растёт и показывает все платформы разом — см. Reflow ниже.
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        // --- Общие поля: что собираем и куда ---
-        var common = NewGrid(3, 2);
-        common.RowStyles[0].Height = 44;
-        common.RowStyles[1].Height = 44;
-        common.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        // --- Общие поля: что собираем и куда. Подписи НАД полями и оба поля в одну строку
+        //     (макет v3): подписи слева забирали 150px ширины у каждого поля, из-за чего
+        //     placeholder'ы обрезались (замер этапа 1).
+        var common = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Surface
+        };
+        common.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
         common.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        common.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+        common.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var browsePortable = SmallButton("...");
+        var browsePortable = SecondaryButton("Выбрать");
+        browsePortable.Width = 88;
+        browsePortable.Height = 30;
         browsePortable.Click += (_, _) => BrowsePortableDestination();
+        _tips.SetToolTip(browsePortable, "Выбрать папку на игровом диске, куда соберётся пакет.");
 
-        common.Controls.Add(Label("Название"), 0, 0);
-        common.Controls.Add(Fill(_appName), 1, 0);
-        common.Controls.Add(Label("Куда собрать"), 0, 1);
-        common.Controls.Add(Fill(_portableRoot), 1, 1);
-        common.Controls.Add(browsePortable, 2, 1);
+        common.Controls.Add(FieldColumn("Название пакета", Fill(_appName)), 0, 0);
+        common.Controls.Add(FieldColumn("Куда собрать — папка на игровом диске", Fill(_portableRoot), browsePortable), 1, 0);
         root.Controls.Add(Card("Что и куда собираем", common), 0, 0);
 
         // --- Два варианта «магической» сборки ---
@@ -680,31 +1194,20 @@ public partial class Form1 : Form
         variants.Controls.Add(BuildFolderVariant(), 1, 0);
         root.Controls.Add(variants, 0, 1);
 
-        // --- Дополнительно: клубные ресурсы ---
-        var advanced = NewGrid(3, 2);
-        advanced.RowStyles[0].Height = 44;
-        advanced.RowStyles[1].Height = 44;
-        advanced.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-        advanced.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        advanced.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-
-        var browseClientResources = SmallButton("...");
-        browseClientResources.Click += (_, _) => BrowseFolder(_clientResources);
-        var browseSharedResources = SmallButton("...");
-        browseSharedResources.Click += (_, _) => BrowseFolder(_sharedResources);
-
-        advanced.Controls.Add(Label("ClientResources"), 0, 0);
-        advanced.Controls.Add(Fill(_clientResources), 1, 0);
-        advanced.Controls.Add(browseClientResources, 2, 0);
-        advanced.Controls.Add(Label("Сетевая папка"), 0, 1);
-        advanced.Controls.Add(Fill(_sharedResources), 1, 1);
-        advanced.Controls.Add(browseSharedResources, 2, 1);
-        root.Controls.Add(Card("Дополнительно — клубные ресурсы (RAGE:MP и т.п.)", advanced), 0, 2);
-
         // Пикер известных платформ прямо здесь: выбрал лаунчер → подставит источник.
-        root.Controls.Add(BuildPlatformsPanel(), 0, 3);
+        root.Controls.Add(BuildPlatformsPanel(), 0, 2);
 
-        return new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Bg, Controls = { root } };
+        // На развёрнутом окне контент держал свои 670 px и под ним оставалась треть экрана
+        // пустоты, а таблица лаунчеров показывала 6 строк из 18 — оператор крутил её колесом
+        // при куче свободного места ниже. Отдаём лишнюю высоту хоста последней карточке;
+        // минимум сохраняем, чтобы на 1366×768 по-прежнему включалась прокрутка, а не
+        // прятались кнопки.
+        var host = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Bg };
+        host.Controls.Add(root);
+        void Reflow() => root.Height = Math.Max(146 + 236 + 288, host.ClientSize.Height);
+        host.SizeChanged += (_, _) => Reflow();
+        Reflow();
+        return host;
     }
 
     private Control BuildInstallerVariant()
@@ -712,49 +1215,53 @@ public partial class Form1 : Form
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 4,
+            ColumnCount = 1,
+            RowCount = 3,
             BackColor = Surface
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));   // поле с подписью
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));   // два шага рядом
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // короткая подпись
 
-        var browseInstaller = SmallButton("...");
+        var browseInstaller = SecondaryButton("Выбрать");
+        browseInstaller.Width = 84;
+        browseInstaller.Height = 30;
         browseInstaller.Click += (_, _) => BrowseInstaller();
+        _tips.SetToolTip(browseInstaller, "Выбрать .exe установщика программы.");
 
-        var step1 = MagicButton("Шаг 1 — снимок и запустить установщик");
+        // Шаг 1 контурный, Шаг 2 залитый и рядом — как в макете: видно, что это одна
+        // последовательность, а не две равнозначные кнопки в столбик.
+        var step1 = SecondaryButton("Шаг 1 — снимок и установщик");
+        step1.Height = 40;
+        step1.Multiline = true;
         step1.Click += (_, _) => StartInstallerWorkflow();
-        _tips.SetToolTip(step1, "Делает снимок системы (папки+реестр) и запускает указанный установщик. Установите программу, затем нажмите Шаг 2.");
-        var step2 = MagicButton("Шаг 2 — собрать портабл");
-        step2.BackColor = Surface2;
-        step2.HoverBackColor = Border;
-        step2.GradientEnd = Color.Empty;
-        step2.BorderColor = Accent;
-        step2.BorderThickness = 1.4f;
+        _tips.SetToolTip(step1, "Снимок системы (папки+реестр). С установщиком — запустит его; без установщика — просто снимет состояние, а вы поставите программу сами или скачаете игру в лаунчере.");
+        // Гейта по установщику здесь БОЛЬШЕ НЕТ. Пустое поле — законный сценарий «снимок и
+        // ставлю сам»: он покрывает инди из архива, портабл-сборки и игру, которую качают
+        // внутри уже собранного лаунчера, то есть всё, чего не знают спец-профили.
+        // Шаг 2 по-прежнему бессмыслен без снимка.
+        var step2 = MainButton("Шаг 2 — собрать портабл");
+        step2.Height = 40;
+        step2.Multiline = true;
         step2.Click += (_, _) => FinishInstallerWorkflow();
-        _tips.SetToolTip(step2, "Сравнивает с снимком из Шага 1, находит новые папки и ветки реестра и собирает портабл.");
+        _tips.SetToolTip(step2, "Сравнивает со снимком из Шага 1, находит новые папки и ветки реестра и собирает портабл.");
+        Gate(step2, () => _snapshot is not null);
 
-        grid.Controls.Add(Fill(_installerPath), 0, 0);
-        grid.Controls.Add(browseInstaller, 1, 0);
-        grid.Controls.Add(step1, 0, 1);
-        grid.SetColumnSpan(step1, 2);
-        grid.Controls.Add(step2, 0, 2);
-        grid.SetColumnSpan(step2, 2);
+        grid.Controls.Add(FieldColumn("Файл установщика", Fill(_installerPath), browseInstaller), 0, 0);
+        grid.Controls.Add(ButtonGrid(step1, step2), 0, 1);
         grid.Controls.Add(new Label
         {
-            Text = "Для новой установки. Снимок до установки + сравнение после — так линкер сам найдёт папки и ветки реестра.",
+            // Строго ОДНА строка: карточка даёт под подпись 34 px, второй строке нужно 45
+            // (замер визуального теста). Про «снимок без установщика» рассказывает подсказка
+            // самой кнопки Шаг 1 — там место не ограничено.
+            Text = "Снимок до установки и сравнение после — папки и реестр найдутся сами.",
             Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9.3F),
+            ForeColor = TextFaint,
+            Font = new Font("Segoe UI", 8.5F),
             TextAlign = ContentAlignment.TopLeft
-        }, 0, 3);
-        grid.SetColumnSpan(grid.GetControlFromPosition(0, 3)!, 2);
+        }, 0, 2);
 
-        return Card("Способ A — поставить с нуля", grid);
+        return Card("А  ·  Поставить с нуля", grid);
     }
 
     private Control BuildFolderVariant()
@@ -762,299 +1269,785 @@ public partial class Form1 : Form
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 4,
+            ColumnCount = 1,
+            RowCount = 3,
             BackColor = Surface
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var browseMain = SmallButton("...");
+        var browseMain = SecondaryButton("Выбрать");
+        browseMain.Width = 84;
+        browseMain.Height = 30;
         browseMain.Click += (_, _) => BrowseFolder(_mainFolder);
+        _tips.SetToolTip(browseMain, "Выбрать главную папку уже установленной программы.");
 
-        var magic = MagicButton("Собрать портабл автоматически");
+        var magic = MainButton("Собрать портабл автоматически");
+        magic.Height = 40;
+        magic.Multiline = true;
         magic.Click += (_, _) => BuildFromInstalledFolder();
-        _tips.SetToolTip(magic, "Прога уже установлена: укажи её главную папку — линкер сам найдёт данные, layout и ветки реестра, перенесёт в портабл и поставит junction. НЕОБРАТИМО.");
+        _tips.SetToolTip(magic, "Программа уже стоит на C:. Линкер сам найдёт данные, layout и ветки реестра, перенесёт в пакет и поставит junction. НЕОБРАТИМО.");
+        // Папка должна СУЩЕСТВОВАТЬ: непустое поле с опечаткой ловилось уже внутри сборки.
+        Gate(magic, () => Directory.Exists(_mainFolder.Text.Trim()));
 
-        grid.Controls.Add(Fill(_mainFolder), 0, 0);
-        grid.Controls.Add(browseMain, 1, 0);
-        grid.Controls.Add(magic, 0, 1);
-        grid.SetColumnSpan(magic, 2);
+        grid.Controls.Add(FieldColumn("Главная папка программы", Fill(_mainFolder), browseMain), 0, 0);
+        grid.Controls.Add(ButtonGrid(magic), 0, 1);
         grid.Controls.Add(new Label
         {
-            Text = "Программа уже стоит на C:. Укажите её главную папку — линкер сам найдёт данные, layout и известные ветки реестра.",
+            Text = "Частый случай. Полный захват произвольного реестра — через способ А.",
             Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9.3F),
+            ForeColor = TextFaint,
+            Font = new Font("Segoe UI", 8.5F),
             TextAlign = ContentAlignment.TopLeft
         }, 0, 2);
-        grid.SetColumnSpan(grid.GetControlFromPosition(0, 2)!, 2);
-        grid.Controls.Add(new Label
-        {
-            Text = "Полный захват произвольного реестра — через Способ A (снимок до/после).",
-            Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9F),
-            TextAlign = ContentAlignment.TopLeft
-        }, 0, 3);
-        grid.SetColumnSpan(grid.GetControlFromPosition(0, 3)!, 2);
 
-        return Card("Способ B — уже установлено", grid);
+        return Card("Б  ·  Уже установлено", grid);
     }
 
-    private GroupBox BuildApplyPanel()
+    // ② «Применить / Проверить» по макету v3: слева — пакет и два блока действий
+    // (безопасные / необратимые), справа — карточка результата проверки.
+    //
+    // Было: одна сетка 4×5, где кнопки лежали в потоке, а итог проверки уходил строками
+    // в журнал — оператор прокручивал его и терял вердикт. Теперь вердикт виден постоянно.
+    private Control BuildApplyPanel()
     {
-        var box = new GroupBox
+        var root = new TableLayoutPanel
         {
-            Text = "Применить или проверить готовую portable-папку",
             Dock = DockStyle.Fill,
-            Padding = new Padding(14),
-            Font = new Font("Segoe UI Semibold", 10F),
-            ForeColor = TextPrimary,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Bg
+        };
+        // 150 хватало на одну строку полей; под ней теперь полоса «пакет не открыт»,
+        // и без этих 38 px поля схлопывались в подчёркивания (поймано на снимке).
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 188));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        // --- верх: какой пакет открыт ---
+        var head = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 1,
             BackColor = Surface
         };
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 166));
+        head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var layout = NewGrid(4, 5);
-        // Прижимаем строки к верху, иначе при Dock=Fill последняя строка
-        // («Что делает запуск») уезжает в низ группы, оставляя пустоту.
-        layout.Dock = DockStyle.Top;
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
-        // Ряды кнопок («Действие», «Точечно») делаем выше — кнопки могут
-        // переноситься на 2 строки при узком окне, и их не должно обрезать.
-        layout.RowStyles.Clear();
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));  // Portable-папка
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));  // Сборка
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 132)); // Действие (до 3 строк кнопок)
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 132)); // Точечно (до 3 строк)
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));  // Что делает запуск
-        layout.Height = 46 + 46 + 132 + 132 + 72;
-
-        var browsePackage = SmallButton("...");
+        var browsePackage = SecondaryButton("Выбрать");
+        browsePackage.Width = 88;
+        browsePackage.Height = 30;
         browsePackage.Click += (_, _) => BrowseFolder(_packageFolder);
+        _tips.SetToolTip(browsePackage, "Выбрать папку готового пакета (внутри лежит .portable\\manifest.json).");
 
-        var openPackage = MainButton("Открыть папку");
-        openPackage.Width = 150;
-        openPackage.Click += (_, _) => LoadPackage();
-
+        // Список сборок рисуем САМИ. Замер пикселей показал у него #0B0B0E — почти чёрный
+        // провал рядом с полем «Папка пакета» (#2C2C35): WinForms игнорирует BackColor у
+        // ComboBox со стилем DropDownList и красит его системным рендером, а FlatStyle.Flat
+        // этого не меняет. Owner-draw возвращает поле в палитру окна вместе со стрелкой.
         _builds.DropDownStyle = ComboBoxStyle.DropDownList;
         _builds.Dock = DockStyle.Fill;
         _builds.FlatStyle = FlatStyle.Flat;
         _builds.BackColor = Surface2;
         _builds.ForeColor = TextPrimary;
+        _builds.DrawMode = DrawMode.OwnerDrawFixed;
+        _builds.ItemHeight = 20;
+        _builds.DrawItem += DrawBuildsItem;
 
-        // Основные действия — крупным акцентным стилем.
-        var primary = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true,
-            BackColor = Surface
-        };
-        // Единая ширина 160 у всех кнопок ряда — разнобой 150/160/170 смотрелся неряшливо.
-        var all = MainButton("⚠ Сделать всё");
-        all.Width = 160;
-        // Необратимое действие — выделяем предупреждающим (янтарным) цветом,
-        // чтобы визуально отличалось от безопасных кнопок.
-        all.BackColor = Warning;
-        all.HoverBackColor = Color.FromArgb(234, 160, 20);
-        all.ForeColor = Color.FromArgb(28, 20, 6);
-        all.Click += (_, _) => Run(true, OperationMode.All);
-        _tips.SetToolTip(all, "Применить пакет полностью: перенести данные, поставить junction-ссылки, импортировать reg, поднять службы/задачи и пересобрать Run.bat. НЕОБРАТИМО — спросит подтверждение.");
-        var check = MainButton("Проверить пакет");
-        check.Width = 160;
-        check.Click += (_, _) => InspectPackage();
-        _tips.SetToolTip(check, "Проверить целостность пакета. Ничего не меняет. В конце — итог: исправен или сколько проблем.");
-        var openFolder = MainButton("Открыть папку");
-        openFolder.Width = 160;
-        openFolder.Click += (_, _) => OpenPackageFolder();
-        _tips.SetToolTip(openFolder, "Открыть папку пакета в Проводнике (там лежат Run.bat и Stop.bat).");
-        var zipBtn = MainButton("Запаковать в ZIP");
-        zipBtn.Width = 160;
-        zipBtn.Click += (_, _) => ExportZipFromUi();
-        _tips.SetToolTip(zipBtn, "Упаковать готовый пакет в ZIP для переноса на другой ПК.");
-        var shortcutBtn = MainButton("Создать ярлык");
-        shortcutBtn.Width = 160;
-        shortcutBtn.Click += (_, _) => CreateLauncherShortcut();
-        _tips.SetToolTip(shortcutBtn, "Создать на рабочем столе ярлык на Run.bat с иконкой программы (для конкретного расположения пакета).");
-        primary.Controls.AddRange(new Control[] { all, check, openFolder, zipBtn, shortcutBtn });
+        var openPackage = MainButton("Открыть пакет");
+        openPackage.Width = 146;
+        openPackage.Anchor = AnchorStyles.Left;
+        openPackage.Click += (_, _) => LoadPackage();
+        _tips.SetToolTip(openPackage, "Прочитать манифест пакета и заполнить список сборок.");
 
-        // Точечные действия — вторичным (приглушённым) стилем.
-        var secondary = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true,
-            BackColor = Surface
-        };
-        var plan = SecondaryButton("План");
-        plan.Width = 100; // ровно с «Ссылки»/«Реестр»
-        plan.Click += (_, _) => Run(false, OperationMode.All);
-        _tips.SetToolTip(plan, "Показать, что будет сделано, НИЧЕГО не меняя на диске (безопасно — посмотреть заранее).");
-        var links = SecondaryButton("Ссылки");
-        links.Width = 100;
-        links.Click += (_, _) => Run(true, OperationMode.Links);
-        _tips.SetToolTip(links, "Только применить junction-ссылки (перенос данных + ссылки на старые пути). НЕОБРАТИМО.");
-        var regs = SecondaryButton("Реестр");
-        regs.Width = 100;
-        regs.Click += (_, _) => Run(true, OperationMode.Registry);
-        _tips.SetToolTip(regs, "Только импортировать reg-файлы пакета в реестр.");
-        var rebuild = SecondaryButton("Пересобрать Run.bat");
-        rebuild.Width = 180;
-        rebuild.Click += (_, _) => Run(true, OperationMode.Batches);
-        _tips.SetToolTip(rebuild, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
-        var regFolder = SecondaryButton("Открыть reg");
-        regFolder.Width = 130;
-        regFolder.Click += (_, _) => OpenRegistryFolder();
-        _tips.SetToolTip(regFolder, "Открыть папку с reg-файлами пакета (можно положить свой .reg).");
-        secondary.Controls.AddRange(new Control[] { plan, links, regs, rebuild, regFolder });
+        head.Controls.Add(FieldColumn("Папка пакета", Fill(_packageFolder), browsePackage), 0, 0);
+        head.Controls.Add(FieldColumn("Сборка внутри пакета", _builds), 1, 0);
+        head.Controls.Add(FieldColumn(" ", openPackage), 2, 0);
 
-        layout.Controls.Add(Label("Portable-папка"), 0, 0);
-        layout.Controls.Add(Fill(_packageFolder), 1, 0);
-        layout.Controls.Add(browsePackage, 2, 0);
-        layout.Controls.Add(openPackage, 3, 0);
-
-        layout.Controls.Add(Label("Сборка"), 0, 1);
-        layout.Controls.Add(_builds, 1, 1);
-
-        layout.Controls.Add(Label("Действие"), 0, 2);
-        layout.Controls.Add(primary, 1, 2);
-        layout.SetColumnSpan(primary, 3);
-
-        layout.Controls.Add(Label("Точечно"), 0, 3);
-        layout.Controls.Add(secondary, 1, 3);
-        layout.SetColumnSpan(secondary, 3);
-
-        var hint = new Label
-        {
-            Text = "Run.bat сам восстанавливает ссылки, импортирует все .reg из .portable\\Registry/Registry/Reg, поднимает задачи/службы и только потом запускает программу.",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopLeft,
-            // На узком окне длинный хинт обрезается видимым «…», а не молча по кромке.
-            AutoEllipsis = true,
-            ForeColor = TextMuted
-        };
-        layout.Controls.Add(Label("Что делает запуск"), 0, 4);
-        layout.Controls.Add(hint, 1, 4);
-        layout.SetColumnSpan(hint, 3);
-
-        box.Controls.Add(layout);
-        return box;
-    }
-
-    private GroupBox BuildGameRegistryPanel()
-    {
-        var box = new GroupBox
-        {
-            Text = "Reg-файлы игр внутри платформы",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(14),
-            Font = new Font("Segoe UI Semibold", 10F),
-            ForeColor = TextPrimary,
-            BackColor = Surface
-        };
-
-        var layout = NewGrid(4, 4);
-        layout.Dock = DockStyle.Top;
-        layout.Height = 44 * 3 + 72 + 6;
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
-
-        var snapshot = MainButton("1. Снимок reg");
-        snapshot.Width = 150;
-        snapshot.Click += (_, _) => StartGameRegistryCapture();
-        _tips.SetToolTip(snapshot, "Снимок реестра ДО установки игры. Нажми это перед тем, как ставить игру внутри платформы.");
-
-        var finish = MainButton("2. Сохранить reg игры");
-        finish.Width = 190;
-        finish.Click += (_, _) => FinishGameRegistryCapture();
-        _tips.SetToolTip(finish, "После установки игры: сравнить с снимком, найти НОВЫЕ ветки реестра и сохранить их как reg этой игры (имя — в поле «Название игры»).");
-
-        var refresh = MainButton("Обновить reg платформы");
-        refresh.Width = 190;
-        refresh.Click += (_, _) => RefreshPlatformRegistry();
-        _tips.SetToolTip(refresh, "Перезахватить reg самой платформы (не игры) в её текущем состоянии.");
-
-        var openReg = MainButton("Папка reg игр");
-        openReg.Width = 150;
-        openReg.Click += (_, _) => OpenGameRegistryFolder();
-        _tips.SetToolTip(openReg, "Открыть папку с reg-файлами игр пакета (можно положить свой .reg вручную).");
-
-        var rebuildRun = MainButton("Пересобрать Run.bat");
-        rebuildRun.Width = 190; // ровно с «Сохранить reg игры»/«Обновить reg платформы» в этой же колонке
-        rebuildRun.Click += (_, _) => Run(true, OperationMode.Batches);
-        _tips.SetToolTip(rebuildRun, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
-
-        var browseGameFolder = SmallButton("...");
-        // Не растягиваем на всю широкую колонку — компактная кнопка слева.
-        browseGameFolder.Dock = DockStyle.None;
-        browseGameFolder.Anchor = AnchorStyles.Left;
-        browseGameFolder.Width = 46;
-        browseGameFolder.Click += (_, _) => BrowseGameFolder();
-        _tips.SetToolTip(browseGameFolder, "Указать папку, куда платформа ставит игру (напр. D:\\OnlineGames\\<игра>). Имя игры подставится из имени папки.");
-
-        // Папка игры — из имени папки авто-подставляется «Название игры» (оно же — токен reg-поиска).
-        layout.Controls.Add(Label("Папка игры"), 0, 0);
-        layout.Controls.Add(Fill(_gameFolder), 1, 0);
-        layout.Controls.Add(browseGameFolder, 2, 0);
-
-        layout.Controls.Add(Label("Название игры"), 0, 1);
-        layout.Controls.Add(Fill(_gameName), 1, 1);
-        layout.Controls.Add(snapshot, 2, 1);
-        layout.Controls.Add(finish, 3, 1);
-
-        var hint = new Label
-        {
-            Text = "Укажите папку игры (имя подставится). Снимок reg → установите игру → сохранить reg игры. Reg попадут в .portable\\Registry\\Games.",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopLeft,
-            AutoEllipsis = true,
-            ForeColor = TextMuted
-        };
-        layout.Controls.Add(hint, 1, 2);
-        layout.Controls.Add(refresh, 3, 2);
-
-        var hint2 = new Label
-        {
-            Text = "Для лаунчеров типа Epic/EA/RSI: сначала откройте portable-папку платформы, выберите сборку, сделайте снимок reg, установите игру, затем сохраните reg игры. При запуске платформы reg применится автоматически.",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopLeft,
-            AutoEllipsis = true,
-            ForeColor = TextMuted
-        };
-        layout.Controls.Add(Label("Автоимпорт"), 0, 3);
-        layout.Controls.Add(hint2, 1, 3);
-        layout.Controls.Add(openReg, 2, 3);
-        layout.Controls.Add(rebuildRun, 3, 3);
-
-        // Хост: сверху — действия (фикс. высота), снизу — список игр платформы.
-        var host = new TableLayoutPanel
+        // Полоса-объяснение под полем: почему действия ниже недоступны. Ответ должен быть
+        // там, куда оператор смотрит, — а не строкой в журнале у правого края окна.
+        var packageCard = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 2,
             BackColor = Surface
         };
-        host.RowStyles.Add(new RowStyle(SizeType.Absolute, layout.Height));
-        host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.Dock = DockStyle.Fill;
-        host.Controls.Add(layout, 0, 0);
-        host.Controls.Add(BuildGamesListSection(), 0, 1);
+        packageCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        packageCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        packageCard.Controls.Add(head, 0, 0);
+        packageCard.Controls.Add(BuildPackageHint(), 0, 1);
+        root.Controls.Add(Card("Пакет", packageCard), 0, 0);
 
-        box.Controls.Add(host);
-        return box;
+        // --- низ: действия слева, результат проверки справа ---
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Bg
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var actions = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Bg
+        };
+        // Обе карточки резиновые: на минимальном окне фиксированные высоты в сумме
+        // превышали доступное место и нижняя карточка вылезала за край вкладки.
+        actions.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
+        actions.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
+        actions.Controls.Add(BuildSafeActionsCard(), 0, 0);
+        actions.Controls.Add(BuildDangerActionsCard(), 0, 1);
+
+        body.Controls.Add(actions, 0, 0);
+        body.Controls.Add(BuildVerifyCard(), 1, 0);
+        root.Controls.Add(body, 0, 1);
+        return root;
     }
 
-    // Список вложенных игр выбранной платформы: галочка = игра включена
-    // (её ссылки/reg идут в сборку и self-heal Run.bat). Управляется кнопкой.
+    private Control BuildSafeActionsCard()
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Surface
+        };
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        // Ряд утилит забирает ОСТАТОК карточки, а не фиксированную высоту: сумма
+        // фиксированных строк больше карточки срезает последнюю строку, и на минимальном
+        // окне кнопки вылезали наружу. Высоту кнопок задаёт сетка (Dock.Fill), поэтому
+        // своих Height у них нет — иначе они не сжимаются вместе с окном.
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        grid.Controls.Add(new Label
+        {
+            Text = "ничего не меняют на диске",
+            Dock = DockStyle.Fill,
+            ForeColor = TextFaint,
+            Font = new Font("Segoe UI", 8.5F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft
+        }, 0, 0);
+
+        // Высоту задаёт строка сетки, а не кнопка: со своими 38 px кнопка при системном
+        // шрифте 125 % вырастала до 58 и вылезала за карточку (замер визуального теста).
+        // Dock.Fill внутри ButtonGrid растянет её ровно по строке на любом масштабе.
+        var check = MainButton("Проверить пакет");
+        check.Click += (_, _) => InspectPackage();
+        _tips.SetToolTip(check, "Проверить целостность пакета. Ничего не меняет. Итог — в карточке справа.");
+        var plan = SecondaryButton("План");
+        plan.Click += (_, _) => Run(false, OperationMode.All);
+        _tips.SetToolTip(plan, "Показать, что будет сделано, НИЧЕГО не меняя на диске.");
+
+        grid.Controls.Add(ButtonGrid(check, plan), 0, 1);
+        Gate(check, () => PackageOpen);
+        Gate(plan, () => PackageOpen);
+
+        var openFolder = SecondaryButton("Открыть папку");
+        openFolder.Width = 136;
+        openFolder.Click += (_, _) => OpenPackageFolder();
+        _tips.SetToolTip(openFolder, "Открыть папку пакета в Проводнике (там лежат Run.bat и Stop.bat).");
+        var regFolder = SecondaryButton("Открыть reg");
+        regFolder.Width = 126;
+        regFolder.Click += (_, _) => OpenRegistryFolder();
+        _tips.SetToolTip(regFolder, "Открыть папку с reg-файлами пакета (можно положить свой .reg).");
+        var zipBtn = SecondaryButton("Запаковать в ZIP");
+        zipBtn.Width = 156;
+        zipBtn.Click += (_, _) => ExportZipFromUi();
+        _tips.SetToolTip(zipBtn, "Упаковать готовый пакет в ZIP для переноса на другой ПК.");
+        var shortcutBtn = SecondaryButton("Создать ярлык");
+        shortcutBtn.Width = 146;
+        shortcutBtn.Click += (_, _) => CreateLauncherShortcut();
+        _tips.SetToolTip(shortcutBtn, "Ярлык на Run.bat на рабочем столе, с иконкой программы.");
+
+        // Сеткой 2×2, а не потоком: в потоке на минимальном окне (1280) четыре кнопки
+        // переносились на вторую строку и вылезали за карточку. Сетка сжимает их вместе
+        // с окном — тот же приём, что уже применён к «Проверить пакет»/«План».
+        var utilities = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Color.Transparent
+        };
+        // Ряды — той же фиксированной высоты, что и строка главных кнопок выше (42), а
+        // ИЗЛИШЕК карточки забирает распорка снизу. Пока ряды делили остаток поровну
+        // (Percent 50/50), на развёрнутом окне они вытягивались до ~62 px рядом с 36-пиксельной
+        // «Проверить пакет» — одна карточка выглядела собранной из разных наборов.
+        utilities.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        utilities.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        utilities.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        utilities.Controls.Add(ButtonGrid(openFolder, regFolder), 0, 0);
+        utilities.Controls.Add(ButtonGrid(zipBtn, shortcutBtn), 0, 1);
+        grid.Controls.Add(utilities, 0, 2);
+        foreach (var button in new[] { openFolder, regFolder, zipBtn, shortcutBtn })
+        {
+            Gate(button, () => PackageOpen);
+        }
+        return Card("Безопасные действия", grid);
+    }
+
+    private Control BuildPackageHint()
+    {
+        var hint = new DesignKit.StateCard
+        {
+            Dock = DockStyle.Fill,
+            Radius = 8,
+            BackColor = DesignKit.Blend(Warning, Surface, 0.10),
+            BorderColor = DesignKit.Blend(Warning, Surface, 0.35),
+            Padding = new Padding(13, 6, 13, 6),
+            Margin = new Padding(3, 2, 3, 3)
+        };
+        hint.Controls.Add(new Label
+        {
+            Dock = DockStyle.Fill,
+            Text = "Пакет не открыт — действия ниже недоступны. Укажите папку и нажмите «Открыть пакет».",
+            ForeColor = TextPrimary,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 8.5F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(24, 0, 0, 0)
+        });
+        hint.Paint += (_, e) => DesignKit.Glyph(e.Graphics, "info-circle",
+            new RectangleF(13, (hint.Height - 15) / 2f, 15, 15), Warning, 1.9f);
+
+        _packageHint = hint;
+        return hint;
+    }
+
+    // Пересчитать доступность всех кнопок с предусловием. Дёшево (десятки проверок),
+    // поэтому вызывается щедро: после любой операции, правки поля и смены выделения.
+    private void UpdateActionStates()
+    {
+        foreach (var (button, canRun) in _gated)
+        {
+            bool allowed;
+            try { allowed = canRun(); }
+            catch { allowed = false; }   // предусловие не должно ронять перерисовку окна
+
+            if (button.Enabled != allowed)
+            {
+                button.Enabled = allowed;
+                button.Invalidate();
+            }
+        }
+
+        if (_packageHint is not null)
+        {
+            _packageHint.Visible = !PackageOpen;
+        }
+    }
+
+    private Control BuildDangerActionsCard()
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Surface
+        };
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        grid.Controls.Add(new Label
+        {
+            Text = "меняют диск и реестр · спросят подтверждение",
+            Dock = DockStyle.Fill,
+            ForeColor = Danger,
+            Font = new Font("Segoe UI", 8.5F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft
+        }, 0, 0);
+
+        // Главная необратимая кнопка — красная и во всю ширину: перепутать её с «Планом»
+        // нельзя даже боковым зрением.
+        // Высоту задаёт строка сетки: со своими 42 px кнопка при системном шрифте 150 %
+        // вырастала до 78 и вылезала за карточку (замер визуального теста).
+        var all = MainButton("Сделать всё  ·  ссылки + реестр + Run.bat");
+        all.BackColor = Danger;
+        all.HoverBackColor = Color.FromArgb(255, 152, 162); // #ff98a2 hover «опасной» кнопки
+        all.ForeColor = OnAccent;
+        all.Click += (_, _) => Run(true, OperationMode.All);
+        _tips.SetToolTip(all, "Применить пакет полностью: перенести данные, поставить junction, импортировать reg, пересобрать Run.bat. НЕОБРАТИМО.");
+        grid.Controls.Add(ButtonGrid(all), 0, 1);
+
+        var links = SecondaryButton("Ссылки");
+        links.Width = 110;
+        links.Height = 34;
+        links.Click += (_, _) => Run(true, OperationMode.Links);
+        // Это же кнопка ПОЧИНКИ ссылок — оператор про это не догадывался и спрашивал, что
+        // делать, если junction сломался или пропал.
+        _tips.SetToolTip(links, "Перенос данных и junction-ссылки на старые пути. Этой же кнопкой чинят пропавшие "
+            + "или битые ссылки — например после отката образа, переименования папки или отвала диска. НЕОБРАТИМО.");
+        var regs = SecondaryButton("Реестр");
+        regs.Width = 110;
+        regs.Height = 34;
+        regs.Click += (_, _) => Run(true, OperationMode.Registry);
+        _tips.SetToolTip(regs, "Только импортировать reg-файлы пакета в реестр.");
+        var rebuild = SecondaryButton("Пересобрать Run.bat");
+        rebuild.Width = 176;
+        rebuild.Height = 34;
+        rebuild.Click += (_, _) => Run(true, OperationMode.Batches);
+        _tips.SetToolTip(rebuild, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
+        var restore = SecondaryButton("Вернуть как было");
+        restore.Width = 166;
+        restore.Height = 34;
+        restore.Click += (_, _) => RestorePackage();
+        _tips.SetToolTip(restore, "Откат: снять junction и увезти данные обратно на исходные пути. Реестр не меняется.");
+
+        foreach (var b in new[] { links, regs, rebuild, restore })
+        {
+            b.BorderColor = Danger;
+            b.ForeColor = Danger;
+        }
+
+        foreach (var button in new[] { all, links, regs, rebuild, restore })
+        {
+            Gate(button, () => PackageOpen);
+        }
+
+        var dangerRows = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Color.Transparent
+        };
+        // Высота ряда — как у строки «Сделать всё» (46), излишек уходит в распорку снизу.
+        dangerRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        dangerRows.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        dangerRows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        dangerRows.Controls.Add(ButtonGrid(links, regs), 0, 0);
+        dangerRows.Controls.Add(ButtonGrid(rebuild, restore), 0, 1);
+        grid.Controls.Add(dangerRows, 0, 2);
+
+        var card = Card("Необратимые действия", grid);
+        if (card is CardPanel panel)
+        {
+            panel.AccentTop = Danger;
+            panel.AccentBottom = Danger;
+        }
+
+        return card;
+    }
+
+    // Карточка результата проверки (макет v3): вердикт и метрики видны постоянно,
+    // а не тонут в журнале.
+    private Control BuildVerifyCard()
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 7,
+            BackColor = Surface
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));   // шапка: вердикт и бейдж
+        for (var i = 0; i < 5; i++)
+        {
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30)); // метрики
+        }
+
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // подробности
+
+        // Шапка карточки из макета (CheckResult.dc.html): плитка с иконкой, вердикт,
+        // строка «<пакет> · проверен HH:mm» и бейдж готовности справа. Раньше здесь была
+        // одна строка «исправен», по которой нельзя было понять ни какой пакет проверен,
+        // ни когда, ни можно ли его раздавать.
+        _verifyBadge = new Label
+        {
+            Text = "пакет ещё не проверяли",
+            Dock = DockStyle.Top,
+            Height = 20,
+            ForeColor = TextFaint,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI Semibold", 10F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        _verifySubtitle = new Label
+        {
+            // Строка узкая (92 px на минимальном окне): длинная подсказка обрезалась.
+            Text = "не выбран",
+            Dock = DockStyle.Fill,
+            ForeColor = TextDim,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 8F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.TopLeft
+        };
+        _verifyTile = new DesignKit.IconTile
+        {
+            Dock = DockStyle.Left,
+            Width = 40,
+            Kind = "info-circle",
+            Tint = TextFaint,
+            TileColor = CardGradBottom,
+            Radius = 11,
+            Weight = 2.2f
+        };
+        _verifyReady = new DesignKit.StateCard
+        {
+            Radius = 7,
+            BackColor = CardGradBottom,
+            BorderColor = Border
+        };
+        _verifyReadyText = new Label
+        {
+            Dock = DockStyle.Fill,
+            Text = "не проверен",
+            ForeColor = TextFaint,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI Semibold", 8F),
+            TextAlign = ContentAlignment.MiddleCenter,
+            AutoEllipsis = true
+        };
+        _verifyReady.Controls.Add(_verifyReadyText);
+
+        // Колонка карточки узкая (~340 px), а в макете она 620: бейдж в одной строке с
+        // заголовком съедал его до «пакет ещё не про…». Кладём бейдж во вторую строку,
+        // рядом с подписью — тексты влезают целиком на любой ширине панели.
+        var subtitleRow = new Panel { Dock = DockStyle.Fill, BackColor = Surface };
+        subtitleRow.Controls.Add(_verifySubtitle);
+        subtitleRow.Controls.Add(WrapRight(_verifyReady, 116, 20));
+
+        var headText = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(14, 2, 4, 0) };
+        headText.Controls.Add(subtitleRow);
+        headText.Controls.Add(_verifyBadge);
+
+        var head = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Margin = new Padding(0, 0, 0, 8) };
+        head.Controls.Add(headText);
+        head.Controls.Add(_verifyTile);
+
+        grid.Controls.Add(head, 0, 0);
+        grid.SetColumnSpan(head, 2);
+
+        string[] names = ["Junction-ссылки", "Файлы реестра (.reg)", "Run.bat и Stop.bat", "Игры без reg-файла", "Размер пакета"];
+        for (var i = 0; i < names.Length; i++)
+        {
+            // Строка метрики: точка нужного цвета + название. Точка и подпись — два контрола,
+            // поэтому кладём их в контейнер: две штуки в одну ячейку TableLayoutPanel
+            // схлопывают строку (ловили это на таблице платформ).
+            var line = new Panel { Dock = DockStyle.Fill, BackColor = Surface };
+            line.Controls.Add(new Label
+            {
+                Text = names[i],
+                Dock = DockStyle.Fill,
+                ForeColor = TextMuted,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.5F),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(6, 0, 0, 0)
+            });
+            line.Controls.Add(VerifyDot(i));
+            grid.Controls.Add(line, 0, i + 1);
+
+            _verifyValues[i] = new Label
+            {
+                Text = "—",
+                Dock = DockStyle.Fill,
+                ForeColor = TextFaint,
+                Font = new Font("Consolas", 9F),
+                TextAlign = ContentAlignment.MiddleRight
+            };
+            grid.Controls.Add(_verifyValues[i], 1, i + 1);
+        }
+
+        _verifyDetails = new Label
+        {
+            Text = "Нажмите «Проверить пакет» — здесь появятся итог и подробности.",
+            Dock = DockStyle.Fill,
+            ForeColor = TextFaint,
+            Font = new Font("Consolas", 8.5F),
+            Margin = new Padding(3, 12, 3, 3),
+            TextAlign = ContentAlignment.TopLeft
+        };
+        grid.Controls.Add(_verifyDetails, 0, 6);
+        grid.SetColumnSpan(_verifyDetails, 2);
+
+        return Card("Результат проверки", grid);
+    }
+
+    // Заполнить карточку итогами проверки. Вызывается из InspectPackage в UI-потоке.
+    /// <summary>
+    /// Пометить вердикт проверки устаревшим после операции, изменившей пакет или машину.
+    /// </summary>
+    /// <remarks>
+    /// Карточка держала результат последней проверки и после применения продолжала уверять
+    /// «Цел, но не применён на этом ПК» — на уже применённом пакете. Перепроверять
+    /// автоматически нельзя: проверка обходит диски и занимает минуты. Поэтому честно
+    /// говорим, что вердикт устарел, и зовём нажать «Проверить пакет».
+    /// </remarks>
+    private void MarkVerifyCardStale()
+    {
+        if (_verifyBadge is null)
+        {
+            return;
+        }
+
+        _verifyBadge.Text = "Состояние изменилось — проверьте заново";
+        _verifyBadge.ForeColor = TextPrimary;
+
+        if (_verifySubtitle is not null)
+        {
+            _verifySubtitle.Text = "нажмите «Проверить пакет»";
+        }
+
+        if (_verifyReadyText is not null)
+        {
+            _verifyReadyText.Text = "устарел";
+            _verifyReadyText.ForeColor = TextFaint;
+        }
+
+        if (_verifyTile is not null)
+        {
+            _verifyTile.Kind = "info-circle";
+            _verifyTile.Tint = TextFaint;
+        }
+    }
+
+    private void UpdateVerifyCard(VerifySummary summary)
+    {
+        if (_verifyBadge is null || _verifyDetails is null)
+        {
+            return;
+        }
+
+        _verifyBadge.Text = summary.State switch
+        {
+            PackageState.Ok => "Пакет исправен",
+            PackageState.NotApplied => "Цел, но не применён на этом ПК",
+            _ => $"Проблем: {summary.Problems}"
+        };
+        var tone = summary.State switch
+        {
+            PackageState.Ok => Success,
+            PackageState.NotApplied => Accent,
+            _ => Danger
+        };
+        _verifyBadge.ForeColor = TextPrimary;
+
+        if (_verifySubtitle is not null)
+        {
+            // Рядом стоит бейдж, места мало: слово «проверен» съедало имя пакета до
+            // «Ubisoft Connect · пров…». Время и так читается как время проверки.
+            var name = string.IsNullOrWhiteSpace(summary.ProfileName) ? "пакет" : summary.ProfileName;
+            _verifySubtitle.Text = $"{name} · {summary.When:HH:mm}";
+        }
+
+        if (_verifyTile is not null)
+        {
+            _verifyTile.Kind = summary.State switch
+            {
+                PackageState.Ok => "shield-check",
+                PackageState.NotApplied => "info-circle",
+                _ => "error-circle"
+            };
+            _verifyTile.Tint = tone;
+            _verifyTile.TileColor = DesignKit.Blend(tone, Surface, 0.14);
+            _verifyTile.Invalidate();
+        }
+
+        if (_verifyReady is not null && _verifyReadyText is not null)
+        {
+            // Главный вопрос оператора к проверке — «можно раздавать?». Отвечаем словами,
+            // а не оттенком: «готов к раздаче» / «раздавать нельзя».
+            _verifyReadyText.Text = summary.State switch
+            {
+                PackageState.Ok => "готов к раздаче",
+                PackageState.NotApplied => "готов, не применён",
+                _ => "раздавать нельзя"
+            };
+            _verifyReadyText.ForeColor = tone;
+            _verifyReady.BackColor = DesignKit.Blend(tone, Surface, 0.12);
+            _verifyReady.BorderColor = DesignKit.Blend(tone, Surface, 0.4);
+            _verifyReady.Invalidate();
+        }
+
+        // Непоставленные ссылки у непримененного пакета — не «плохо», а «ещё не сделано»:
+        // красный тут пугал бы там, где всё в порядке.
+        SetVerifyValue(0, $"{summary.LinksOk} / {summary.LinksTotal}",
+            summary.LinksOk == summary.LinksTotal || summary.State == PackageState.NotApplied);
+        SetVerifyValue(1, summary.RegFiles.ToString(), summary.RegFiles > 0);
+        SetVerifyValue(2, summary.BatchesOk ? "актуальны" : "проблема", summary.BatchesOk);
+        SetVerifyValue(3, summary.GamesTotal == 0 ? "игр нет" : $"{summary.GamesNoReg} из {summary.GamesTotal}", summary.GamesNoReg == 0);
+        SetVerifyValue(4, summary.SizeBytes > 0 ? FormatSize(summary.SizeBytes) : "—", true, neutral: true);
+
+        _verifyDetails.Text = $"последняя проверка {summary.When:dd.MM.yyyy HH:mm}" + Environment.NewLine + summary.Details;
+        _verifyDetails.ForeColor = TextMuted;
+    }
+
+    // Точка-маркер слева от метрики: её цвет всегда совпадает с цветом значения справа.
+    private Control VerifyDot(int index)
+    {
+        var host = new Panel { Dock = DockStyle.Left, Width = 14, BackColor = Surface };
+        host.Paint += (_, e) =>
+        {
+            var color = _verifyValues[index]?.ForeColor ?? TextFaint;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(color);
+            e.Graphics.FillEllipse(brush, (host.Width - 7) / 2f, (host.Height - 7) / 2f, 7, 7);
+        };
+        _verifyDots[index] = host;
+        return host;
+    }
+
+    private void SetVerifyValue(int index, string text, bool good)
+    {
+        if (_verifyValues[index] is not { } label)
+        {
+            return;
+        }
+
+        label.Text = text;
+        label.ForeColor = good ? Success : Danger;
+        _verifyDots[index]?.Invalidate();
+    }
+
+    private void SetVerifyValue(int index, string text, bool good, bool neutral)
+    {
+        if (_verifyValues[index] is not { } label)
+        {
+            return;
+        }
+
+        label.Text = text;
+        label.ForeColor = neutral ? TextMuted : good ? Success : Danger;
+        _verifyDots[index]?.Invalidate();
+    }
+
+    // Итог проверки для карточки: то же, что уходит в журнал, но в цифрах.
+    private sealed record VerifySummary(
+        int LinksOk,
+        int LinksTotal,
+        int RegFiles,
+        bool BatchesOk,
+        int GamesNoReg,
+        int GamesTotal,
+        int Problems,
+        PackageState State,
+        long SizeBytes,
+        string Details,
+        DateTime When,
+        // Имя пакета в шапке карточки: без него не видно, ЧТО именно проверено.
+        string ProfileName = "");
+
+    // ③ «Игры и reg» по макету v3: сверху карточка захвата (поля в ряд, подписи над полями,
+    // Шаг 1 контурный / Шаг 2 акцентный), снизу — таблица игр пакета.
+    //
+    // Было: GroupBox с сеткой 4×4, где подписи и кнопки съедали 580px из 800, полю оставалось
+    // ~290, а подсказке — 294px при нужных 1438 (замер этапа 1). Оператор не видел ни что
+    // вводить, ни что делают шесть одинаково-оранжевых кнопок.
+    private Control BuildGameRegistryPanel()
+    {
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Bg
+        };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 242));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        root.Controls.Add(Card("Добавить игру в пакет", BuildGameCaptureCard()), 0, 0);
+        root.Controls.Add(Card("Игры в пакете", BuildGamesListSection()), 0, 1);
+        return root;
+    }
+
+    private Control BuildGameCaptureCard()
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 3,
+            BackColor = Surface
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));   // поля с подписями сверху
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));   // шаги 1-2
+        // Остаток — резиновый: сумма фиксированных строк, превышающая высоту карточки,
+        // урезает последнюю строку, а контрол в ней сохраняет свою высоту и вылезает наружу.
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // второстепенные действия
+
+        var browseGameFolder = SecondaryButton("Выбрать");
+        browseGameFolder.Width = 88;
+        browseGameFolder.Height = 30;
+        browseGameFolder.Click += (_, _) => BrowseGameFolder();
+        _tips.SetToolTip(browseGameFolder, "Папка, куда платформа ставит игру (напр. D:\\OnlineGames\\<игра>). Имя игры подставится само.");
+
+        grid.Controls.Add(FieldColumn("Папка игры", Fill(_gameFolder), browseGameFolder), 0, 0);
+        grid.Controls.Add(FieldColumn("Название игры", Fill(_gameName)), 1, 0);
+
+        // Шаг 1 контурный, Шаг 2 залитый: по макету главное действие ряда — одно.
+        var snapshot = SecondaryButton("Шаг 1 — снимок reg");
+        snapshot.Width = 210;
+        snapshot.Click += (_, _) => StartGameRegistryCapture();
+        _tips.SetToolTip(snapshot, "Снимок реестра ДО установки игры. Нажми это перед тем, как ставить игру внутри платформы.");
+        var finish = MainButton("Шаг 2 — сохранить reg игры");
+        finish.Width = 250;
+        finish.Click += (_, _) => FinishGameRegistryCapture();
+        _tips.SetToolTip(finish, "После установки игры: найти НОВЫЕ ветки реестра и сохранить их как reg этой игры.");
+
+        var steps = ButtonRow(snapshot, finish);
+        grid.Controls.Add(steps, 0, 1);
+        grid.SetColumnSpan(steps, 2);
+
+        // Второстепенные действия — контурные: они ничего не ломают, но выглядели так же,
+        // как «Сохранить reg», и оператор жал их наугад.
+        var refresh = SecondaryButton("Обновить reg платформы");
+        refresh.Width = 210;
+        refresh.Click += (_, _) => RefreshPlatformRegistry();
+        _tips.SetToolTip(refresh, "Перезахватить reg самой платформы (не игры) в её текущем состоянии.");
+        var openReg = SecondaryButton("Папка reg игр");
+        openReg.Width = 160;
+        openReg.Click += (_, _) => OpenGameRegistryFolder();
+        _tips.SetToolTip(openReg, "Открыть папку с reg-файлами игр пакета (можно положить свой .reg вручную).");
+        var rebuildRun = SecondaryButton("Пересобрать Run.bat");
+        rebuildRun.Width = 190;
+        rebuildRun.Click += (_, _) => Run(true, OperationMode.Batches);
+        _tips.SetToolTip(rebuildRun, "Перегенерировать Run.bat/Stop.bat пакета. НЕ запускает программу.");
+
+        // Вся вкладка работает ВНУТРИ открытого пакета платформы: без него любая её кнопка
+        // отвечала «сначала откройте портабл-платформу» уже после нажатия. «Шаг 2» ждёт
+        // ещё и снимка из «Шага 1» — без него он не с чем сравнивать.
+        foreach (var button in new[] { snapshot, refresh, openReg, rebuildRun })
+        {
+            Gate(button, () => PackageOpen);
+        }
+
+        Gate(finish, () => PackageOpen && _regSnapshot is not null);
+
+        var extra = ButtonRow(refresh, openReg, rebuildRun);
+        extra.Margin = new Padding(0, 8, 0, 0);
+        grid.Controls.Add(extra, 0, 2);
+        grid.SetColumnSpan(extra, 2);
+
+        return grid;
+    }
+
+    // Список игр платформы: таблица «Вкл · Игра · Папка · Reg-файл» вместо строки текста.
+    // Без колонки Reg-файла не было видно главного: у игры без .reg лаунчер на клубном ПК
+    // её не увидит — а раньше это выяснялось уже в клубе.
     private Control BuildGamesListSection()
     {
         var grid = new TableLayoutPanel
@@ -1062,74 +2055,264 @@ public partial class Form1 : Form
             Dock = DockStyle.Fill,
             ColumnCount = 2,
             RowCount = 2,
-            BackColor = Surface,
-            Padding = new Padding(2, 6, 2, 2)
+            BackColor = Surface
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        grid.Controls.Add(new Label
-        {
-            Text = "Игры внутри платформы (галочка — включена в сборку)",
-            Dock = DockStyle.Fill,
-            ForeColor = Accent2,
-            Font = new Font("Segoe UI Semibold", 9F),
-            TextAlign = ContentAlignment.MiddleLeft
-        }, 0, 0);
 
-        var save = MainButton("Сохранить состояние игр");
-        save.Width = 220;
+        // Кнопки того, ради чего всё и делается: узнать, какие игры платформа помнит, и
+        // затащить их регистрацию в пакет. Без этого на клубном ПК библиотека будет пустой.
+        var scanGames = SecondaryButton("Найти игры платформы");
+        scanGames.Width = 190;
+        scanGames.Height = 30;
+        scanGames.Click += (_, _) => ScanPlatformGames();
+        _tips.SetToolTip(scanGames, "Спросить у платформы (Ubisoft/EA/Battle.net/Epic/GOG), какие игры установлены, и сказать, увидит ли их клубный ПК.");
+
+        var syncGames = MainButton("Захватить reg игр");
+        syncGames.Width = 170;
+        syncGames.Height = 30;
+        syncGames.Click += (_, _) => SyncPlatformGames();
+        _tips.SetToolTip(syncGames, "Забрать в пакет ветки реестра игр, которых там ещё нет. Файлы игр не трогает — они остаются на игровом диске.");
+
+        var save = SecondaryButton("Сохранить галочки");
+        save.Width = 160;
+        save.Height = 30;
         save.Click += (_, _) => SaveGamesState();
-        _tips.SetToolTip(save, "Сохранить, какие игры из списка ниже (галочки) включены в сборку и попадут в Run.bat.");
-        grid.Controls.Add(save, 1, 0);
+        _tips.SetToolTip(save, "Сохранить, какие игры включены в сборку, и пересобрать Run.bat.");
+
+        // Все три спрашивают у ПЛАТФОРМЫ, то есть у открытого пакета: без него отвечали
+        // «сначала откройте портабл-платформу» уже после нажатия.
+        foreach (var button in new[] { scanGames, syncGames, save })
+        {
+            Gate(button, () => PackageOpen);
+        }
+
+        var gameActions = ButtonRow(scanGames, syncGames, save);
+        gameActions.WrapContents = false;
+        gameActions.AutoSize = true;
+        gameActions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        gameActions.Dock = DockStyle.Right;
+        grid.Controls.Add(gameActions, 1, 0);
 
         _games.Dock = DockStyle.Fill;
-        _games.HorizontalScrollbar = true; // длинные имена игр не должны молча обрезаться
+        _games.View = View.Details;
+        _games.CheckBoxes = true;
+        _games.FullRowSelect = true;
+        _games.MultiSelect = false;
+        _games.HideSelection = false;
         _games.BackColor = Bg;
         _games.ForeColor = TextPrimary;
         _games.BorderStyle = BorderStyle.None;
-        _games.CheckOnClick = true;
         _games.Font = new Font("Segoe UI", 9.5F);
-        _games.IntegralHeight = false;
-        grid.Controls.Add(_games, 0, 1);
-        grid.SetColumnSpan(_games, 2);
+        _games.Columns.Add("ИГРА", 220);
+        _games.Columns.Add("ПАПКА", 360);
+        _games.Columns.Add("REG-ФАЙЛ", 170);
+        _games.Columns.Add("НА КЛИЕНТЕ", 190);
+        StretchColumn(_games, 1, 120);
+        // OwnerDraw только для шапки: строки рисует система, иначе пришлось бы самому
+        // рисовать чекбоксы — а они тут главный орган управления.
+        _games.OwnerDraw = true;
+        _games.DrawColumnHeader += DrawDarkHeader;
+        _games.DrawItem += (_, e) => e.DrawDefault = true;
+        _games.DrawSubItem += (_, e) => e.DrawDefault = true;
 
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
+        _gamesEmpty = EmptyState(
+            "Игр в пакете нет",
+            "Поставьте игру внутрь платформы, затем нажмите «Найти игры» — линкер сам спросит у лаунчера его список.",
+            glyph: "gamepad",
+            actionText: "Найти игры",
+            actionGlyph: "refresh",
+            action: () => ScanPlatformGames(),
+            canRun: () => PackageOpen);
+        host.Controls.Add(_gamesEmpty);
+        host.Controls.Add(_games);
+        _gamesEmpty.BringToFront();
+
+        grid.Controls.Add(host, 0, 1);
+        grid.SetColumnSpan(host, 2);
         return grid;
     }
 
-    // Перечитать список игр выбранной платформы в чек-лист.
+    // «Найти игры платформы»: спрашиваем у самой платформы её список установленных игр
+    // и говорим по каждой, доедет ли она до клубного ПК.
+    private void ScanPlatformGames()
+    {
+        try
+        {
+            var profile = RequireSelectedProfile();
+            Append("⏳ Спрашиваю платформу, какие игры установлены…");
+            RunBusy(
+                () => GameSync.Analyze(profile, Append).ToList(),
+                coverage =>
+                {
+                    _gameVerdicts.Clear();
+                    if (coverage.Count == 0)
+                    {
+                        Append("Игр этой платформы на ПК не найдено. Если игра точно стоит — проверьте, что открыт пакет нужной платформы.");
+                        RefreshGamesList();
+                        return;
+                    }
+
+                    var blind = 0;
+                    var unknownFolder = 0;
+                    foreach (var item in coverage)
+                    {
+                        _gameVerdicts[item.Game.Name] = (item.VisibleOnClient, item.Verdict);
+                        if (!item.VisibleOnClient)
+                        {
+                            blind++;
+                        }
+                        else if (!item.InstallDirKnown)
+                        {
+                            unknownFolder++;
+                        }
+
+                        // Значок обязан совпадать с вердиктом: игра с неопределённой папкой
+                        // получала «✔» рядом с текстом «папка игры не определена».
+                        var mark = !item.VisibleOnClient ? "✖" : item.InstallDirKnown ? "✔" : "?";
+                        Append($"  {mark} {item.Game.Name} — {item.Verdict}");
+                        Append($"      {item.Game.InstallDir ?? "папка неизвестна"} · {item.Game.Source}");
+
+                        // Игра, найденная у платформы, но отсутствующая в манифесте, всё
+                        // равно должна быть видна в таблице — иначе оператор её не заметит.
+                        if (!_gamesBound.Any(g => g.Name.Equals(item.Game.Name, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _gamesBound.Add(new GameModule { Name = item.Game.Name, Enabled = false });
+                        }
+                    }
+
+                    RefreshGamesListKeepingVerdicts();
+                    Append(blind > 0
+                        ? $"⚠ Не увидит игр: {blind} из {coverage.Count}. Нажмите «Захватить reg игр»."
+                        : unknownFolder > 0
+                            ? $"Игры платформы ({coverage.Count}) клубный ПК увидит, кроме {unknownFolder}: у них не определена папка — проверьте запуском."
+                            : $"✅ Все игры платформы ({coverage.Count}) клубный ПК увидит.");
+                });
+        }
+        catch (Exception ex)
+        {
+            Append("ОШИБКА: " + ex.Message);
+        }
+    }
+
+    // «Захватить reg игр»: забираем в пакет ветки реестра тех игр, которых там ещё нет.
+    private void SyncPlatformGames()
+    {
+        try
+        {
+            var profile = RequireSelectedProfile();
+            var config = _config;
+            if (config is null)
+            {
+                Append("Сначала откройте пакет платформы на вкладке «Применить / Проверить».");
+                return;
+            }
+
+            var portableRoot = PathTokens.Expand(profile.PortableRoot, profile);
+            Append("⏳ Забираю в пакет регистрацию игр…");
+            RunBusy(
+                () =>
+                {
+                    var added = GameSync.Sync(profile, portableRoot, Append);
+                    if (added > 0)
+                    {
+                        ConfigStore.SavePackage(profile.ConfigDirectory, config);
+                        // Run.bat импортирует reg игр при запуске — без пересборки новые
+                        // игры не поедут на клиент, даже когда файлы уже в пакете.
+                        PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), Append);
+                        PackageIntegrity.Write(portableRoot, Append);
+                    }
+
+                    return added;
+                },
+                added =>
+                {
+                    Append(added > 0
+                        ? $"✅ Игр добавлено в пакет: {added}. Run.bat пересобран."
+                        : "Новых игр для захвата нет — пакет уже полный.");
+                    RefreshGamesList();
+                    ScanPlatformGames();
+                });
+        }
+        catch (Exception ex)
+        {
+            Append("ОШИБКА: " + ex.Message);
+        }
+    }
+
+    // Перерисовать таблицу, не потеряв вердикты последнего скана.
+    private void RefreshGamesListKeepingVerdicts()
+    {
+        var saved = new Dictionary<string, (bool Ok, string Text)>(_gameVerdicts, StringComparer.OrdinalIgnoreCase);
+        RefreshGamesList();
+        foreach (var pair in saved)
+        {
+            _gameVerdicts[pair.Key] = pair.Value;
+        }
+
+        for (var i = 0; i < _games.Items.Count; i++)
+        {
+            var row = _games.Items[i];
+            if (saved.TryGetValue(row.Text, out var verdict) && row.SubItems.Count > 3)
+            {
+                row.SubItems[3].Text = verdict.Text;
+                row.SubItems[3].ForeColor = verdict.Ok ? Success : Danger;
+            }
+        }
+    }
+
+    // Перечитать список игр выбранной платформы в таблицу.
     private void RefreshGamesList()
     {
         _games.Items.Clear();
         _gamesBound = new List<GameModule>();
-        if (_config is null)
+        var profileName = _builds.SelectedItem?.ToString();
+
+        if (_config is not null && !string.IsNullOrWhiteSpace(profileName))
         {
-            return;
+            try
+            {
+                _gamesBound = _config.FindProfile(profileName).Games;
+            }
+            catch
+            {
+                _gamesBound = new List<GameModule>();
+            }
         }
 
-        var name = _builds.SelectedItem?.ToString();
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return;
-        }
-
-        AppProfile profile;
-        try
-        {
-            profile = _config.FindProfile(name);
-        }
-        catch
-        {
-            return;
-        }
-
-        _gamesBound = profile.Games;
         foreach (var game in _gamesBound)
         {
-            var idx = _games.Items.Add(game.Name);
-            _games.SetItemChecked(idx, game.Enabled);
+            var folder = game.Links.FirstOrDefault()?.Source ?? "";
+            var reg = game.RegistryFiles.FirstOrDefault();
+            var item = new ListViewItem(game.Name) { Checked = game.Enabled };
+            item.SubItems.Add(folder);
+            item.SubItems.Add(string.IsNullOrWhiteSpace(reg) ? "нет reg" : Path.GetFileName(reg));
+
+            // Вердикт последнего скана платформы: увидит ли эту игру клубный ПК.
+            var hasVerdict = _gameVerdicts.TryGetValue(game.Name, out var verdict);
+            var cell = item.SubItems.Add(hasVerdict ? verdict.Text : "нажмите «Найти игры»");
+            item.UseItemStyleForSubItems = false;
+            cell.ForeColor = !hasVerdict ? TextFaint : verdict.Ok ? Success : Danger;
+            item.ForeColor = string.IsNullOrWhiteSpace(reg) ? Danger : TextPrimary;
+            _games.Items.Add(item);
+        }
+
+        UpdateGamesEmptyState();
+    }
+
+    private void UpdateGamesEmptyState()
+    {
+        if (_gamesEmpty is not null)
+        {
+            // BringToFront обязателен КАЖДЫЙ раз: ListView в том же контейнере перекрывает
+            // оверлей, и z-order, выставленный при сборке окна, до показа не доживает.
+            // Из-за этого пустое состояние не видел никто — экран просто оставался пустым.
+            _gamesEmpty.Visible = _games.Items.Count == 0;
+            if (_gamesEmpty.Visible) { _gamesEmpty.BringToFront(); }
         }
     }
 
@@ -1145,7 +2328,7 @@ public partial class Form1 : Form
 
             for (var i = 0; i < _gamesBound.Count && i < _games.Items.Count; i++)
             {
-                _gamesBound[i].Enabled = _games.GetItemChecked(i);
+                _gamesBound[i].Enabled = _games.Items[i].Checked;
             }
 
             var name = _builds.SelectedItem?.ToString();
@@ -1156,10 +2339,23 @@ public partial class Form1 : Form
                 () =>
                 {
                     ConfigStore.SavePackage(profile.ConfigDirectory, config);
-                    PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), Append);
-                    return profile.Games.Count(g => g.Enabled);
+                    // Раньше результат игнорировался: при провале пересборки Run.bat (диск с
+                    // пакетом отвалился, батник залочен запущенным лаунчером) в журнал летели
+                    // «ОШИБКА», а итог печатался зелёным «сохранено» — оператор увозил пакет
+                    // на клубные ПК со СТАРЫМ Run.bat, который не импортирует reg новой игры.
+                    var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), Append);
+                    return (Enabled: profile.Games.Count(g => g.Enabled), Ok: res.Success);
                 },
-                enabled => Append($"Состояние игр сохранено. Включено: {enabled} из {_gamesBound.Count}."));
+                done =>
+                {
+                    if (!done.Ok)
+                    {
+                        Append($"⚠ Состояние игр записано в манифест (включено: {done.Enabled} из {_gamesBound.Count}), но ПЕРЕСОБРАТЬ Run.bat не удалось — смотрите «ОШИБКА» выше. Пакет раздавать нельзя.");
+                        return;
+                    }
+
+                    Append($"Состояние игр сохранено. Включено: {done.Enabled} из {_gamesBound.Count}.");
+                });
         }
         catch (Exception ex)
         {
@@ -1167,96 +2363,85 @@ public partial class Form1 : Form
         }
     }
 
-    // «④ Библиотека» = каталог найденных пакетов (сверху) + шаблоны (снизу) в одной вкладке.
+    // ④ «Библиотека» = каталог найденных пакетов.
     private Control BuildLibraryPanel()
     {
+        // Макет 2.0: над таблицей четыре плитки-счётчика. Сводка «сколько битых» видна
+        // сразу, а клик по плитке оставляет в таблице только эти пакеты.
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 2,
-            BackColor = Bg
+            BackColor = Bg,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45F));
-        layout.Controls.Add(BuildPackageCatalogPanel(), 0, 0);
-        layout.Controls.Add(BuildRecipesPanel(), 0, 1);
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(BuildCatalogStats(), 0, 0);
+        layout.Controls.Add(BuildPackageCatalogPanel(), 0, 1);
         return layout;
     }
 
-    private GroupBox BuildPackageCatalogPanel()
+    // Каталог пакетов таблицей (макет v3): «Пакет · Путь · Размер · Проверен · Состояние».
+    // Был моноширинный список путей: ни размера, ни состояния, ни даты проверки — оператор
+    // видел только строку пути и не мог понять, какой пакет битый, а какой раздавать можно.
+    private Control BuildPackageCatalogPanel()
     {
-        var box = new GroupBox
-        {
-            Text = "Каталог пакетов",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(14),
-            Font = new Font("Segoe UI Semibold", 10F),
-            ForeColor = TextPrimary,
-            BackColor = Surface
-        };
-
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 3,
             BackColor = Surface
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));  // фильтр + главные действия
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // таблица
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));  // подсказка + действия над строкой
 
-        layout.Controls.Add(new Label
+        // --- строка действий: фильтр слева, кнопки справа (как в шапке карточки макета) ---
+        var top = new TableLayoutPanel
         {
-            Text = "Ищет пакеты (.portable\\manifest.json) в папках поиска: добавьте свою кнопкой «Добавить папку» (у каждого сервера своя). Папки собранных/открытых пакетов запоминаются сами. Двойной клик — открыть.",
             Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            TextAlign = ContentAlignment.MiddleLeft
-        }, 0, 0);
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Surface
+        };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        // Строка-фильтр: на сервере пакетов десятки — листать список дольше, чем набрать
-        // пару букв. Фильтр по подстроке пути, без учёта регистра.
         _catalogFilter.Dock = DockStyle.Fill;
-        _catalogFilter.BackColor = Bg;
+        _catalogFilter.BackColor = Surface2;
         _catalogFilter.ForeColor = TextPrimary;
-        _catalogFilter.BorderStyle = BorderStyle.FixedSingle;
-        _catalogFilter.PlaceholderText = "Фильтр: часть имени или пути пакета…";
-        _catalogFilter.Margin = new Padding(0, 4, 0, 4);
+        // Системная рамка FixedSingle — светло-серая, чужая в палитре: рамку рисуем сами.
+        _catalogFilter.BorderStyle = BorderStyle.None;
+        _catalogFilter.Font = new Font("Segoe UI", 9.5F);
+        _catalogFilter.HandleCreated += (_, _) => SetTextBoxMargins(_catalogFilter, 7, 7);
+        DecorateField(_catalogFilter);
+        _catalogFilter.PlaceholderText = "Фильтр по названию или пути";
+        _catalogFilter.Margin = new Padding(0, 4, 16, 4);
         _catalogFilter.TextChanged += (_, _) => ApplyCatalogFilter();
-        layout.Controls.Add(_catalogFilter, 0, 1);
+        top.Controls.Add(_catalogFilter, 0, 0);
 
-        _packageCatalog.Dock = DockStyle.Fill;
-        _packageCatalog.HorizontalScrollbar = true; // полные пути пакетов длиннее ширины списка
-        _packageCatalog.BackColor = Bg;
-        _packageCatalog.ForeColor = TextPrimary;
-        _packageCatalog.BorderStyle = BorderStyle.None;
-        _packageCatalog.Font = new Font("Consolas", 9.5F);
-        _packageCatalog.DoubleClick += (_, _) => OpenSelectedCatalogPackage();
-        layout.Controls.Add(_packageCatalog, 0, 2);
-
-        var actions = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            BackColor = Surface
-        };
-        var addFolder = MainButton("Добавить папку");
-        addFolder.Width = 160;
+        var addFolder = SecondaryButton("Добавить папку");
+        addFolder.Width = 150;
         addFolder.Click += (_, _) => AddCatalogFolder();
-        _tips.SetToolTip(addFolder, "Указать папку, где искать пакеты на ЭТОМ сервере (у каждого своя). Запоминается; линкер сканит внутри неё. Папки сборок запоминаются и сами.");
-        var scan = MainButton("Сканировать");
-        scan.Width = 130;
+        _tips.SetToolTip(addFolder, "Указать папку, где искать пакеты на ЭТОМ сервере. Запоминается; папки сборок запоминаются и сами.");
+        var scan = SecondaryButton("Сканировать");
+        scan.Width = 120;
+        scan.Height = 30;
         scan.Click += (_, _) => ScanPackageCatalog(true);
         _tips.SetToolTip(scan, "Пересканировать папки поиска и обновить список пакетов сейчас.");
-        var open = MainButton("Открыть");
-        open.Width = 110;
+        var open = SecondaryButton("Открыть");
+        open.Width = 100;
+        open.Height = 30;
         open.Click += (_, _) => OpenSelectedCatalogPackage();
         _tips.SetToolTip(open, "Открыть выбранный пакет на вкладке «Применить/Проверить» (или двойной клик по строке).");
-        var verify = MainButton("Проверить");
-        verify.Width = 120;
+        var verify = SecondaryButton("Проверить");
+        verify.Width = 110;
+        verify.Height = 30;
         verify.Click += (_, _) =>
         {
             if (OpenSelectedCatalogPackage())
@@ -1265,18 +2450,102 @@ public partial class Form1 : Form
             }
         };
         _tips.SetToolTip(verify, "Открыть выбранный пакет и сразу проверить его целостность.");
-        var verifyAll = SecondaryButton("Проверить все");
-        verifyAll.Width = 130;
-        verifyAll.Click += (_, _) => VerifyAllCatalogPackages();
-        _tips.SetToolTip(verifyAll, "Проверить целостность ВСЕХ пакетов из списка (junction/reg/манифест) и показать итог в журнале. Только чтение.");
-        actions.Controls.AddRange(new Control[] { addFolder, scan, open, verify, verifyAll });
-        layout.Controls.Add(actions, 0, 3);
 
-        box.Controls.Add(layout);
-        return box;
+        // Обе кнопки работают только с выбранной строкой. Приглушение говорит это ДО
+        // нажатия — раньше ответ «сначала выберите пакет» уходил в журнал после.
+        Gate(open, () => CatalogRowSelected);
+        Gate(verify, () => CatalogRowSelected);
+        _packageCatalog.SelectedIndexChanged += (_, _) => UpdateActionStates();
+        // Единственная залитая кнопка ряда: главное действие библиотеки — узнать, все ли
+        // пакеты целы. Раньше все пять были одинаково оранжевыми, а пятая на узком окне
+        // уезжала за край панели (замер этапа 1).
+        var verifyAll = MainButton("Проверить все");
+        verifyAll.Width = 140;
+        verifyAll.Click += (_, _) => VerifyAllCatalogPackages();
+        _tips.SetToolTip(verifyAll, "Проверить целостность ВСЕХ пакетов списка (junction/reg/манифест). Только чтение.");
+
+        var actions = ButtonRow(addFolder, verifyAll);
+        actions.WrapContents = false;
+        actions.AutoSize = true;
+        actions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        actions.Dock = DockStyle.Right;
+        top.Controls.Add(actions, 1, 0);
+        layout.Controls.Add(top, 0, 0);
+
+        // --- таблица ---
+        _packageCatalog.Dock = DockStyle.Fill;
+        _packageCatalog.View = View.Details;
+        _packageCatalog.FullRowSelect = true;
+        _packageCatalog.MultiSelect = false;
+        _packageCatalog.HideSelection = false;
+        _packageCatalog.BackColor = Bg;
+        _packageCatalog.ForeColor = TextPrimary;
+        _packageCatalog.BorderStyle = BorderStyle.None;
+        _packageCatalog.Font = new Font("Segoe UI", 9.5F);
+        _packageCatalog.Columns.Add("ПАКЕТ", 190);
+        _packageCatalog.Columns.Add("ПУТЬ", 520);
+        _packageCatalog.Columns.Add("РАЗМЕР", 100, HorizontalAlignment.Right);
+        _packageCatalog.Columns.Add("ПРОВЕРЕН", 120, HorizontalAlignment.Right);
+        _packageCatalog.Columns.Add("СОСТОЯНИЕ", 140, HorizontalAlignment.Right);
+        StretchColumn(_packageCatalog, 1, 160);
+        _packageCatalog.OwnerDraw = true;
+        _packageCatalog.DrawColumnHeader += DrawDarkHeader;
+        // Рисуем строки сами: при системной отрисовке выбранная строка подсвечивается
+        // системным синим, который на тёмной таблице почти не виден — оператор не понимал,
+        // какой пакет выбран, и жал «Открыть»/«Проверить» вслепую.
+        _packageCatalog.DrawItem += (_, _) => { };
+        _packageCatalog.DrawSubItem += DrawCatalogSubItem;
+        WireRowHover(_packageCatalog);
+        _packageCatalog.DoubleClick += (_, _) => OpenSelectedCatalogPackage();
+
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
+        _catalogEmpty = EmptyState(
+            "Пакетов не найдено",
+            "Добавьте папку с готовыми пакетами — например D:\\Programs. Папки собранных пакетов запоминаются сами.",
+            glyph: "package",
+            actionText: "Добавить папку поиска",
+            actionGlyph: "folder-plus",
+            // Кнопка обещает добавить папку — значит должна открывать выбор папки, а не
+            // повторять скан по тем же корням (на чистом ПК он снова давал ноль, и кнопка
+            // выглядела нерабочей). AddCatalogFolder в конце сам вызывает пересканирование.
+            action: AddCatalogFolder);
+        host.Controls.Add(_catalogEmpty);
+        host.Controls.Add(_packageCatalog);
+        _catalogEmpty.BringToFront();
+        layout.Controls.Add(host, 0, 1);
+
+        // --- нижняя строка: подсказка слева, действия над выбранным пакетом справа ---
+        var bottom = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Surface
+        };
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bottom.Controls.Add(new Label
+        {
+            Text = "двойной клик по строке — открыть пакет",
+            Dock = DockStyle.Fill,
+            ForeColor = TextFaint,
+            Font = new Font("Segoe UI", 8.5F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft
+        }, 0, 0);
+
+        var rowActions = ButtonRow(scan, open, verify);
+        rowActions.WrapContents = false;
+        rowActions.AutoSize = true;
+        rowActions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        rowActions.Dock = DockStyle.Right;
+        bottom.Controls.Add(rowActions, 1, 0);
+        layout.Controls.Add(bottom, 0, 2);
+
+        return Card("Каталог пакетов", layout);
     }
 
-    // Перезаполняет видимый список из полного (_catalogAll) с учётом строки-фильтра.
+    // Перезаполняет таблицу из полного списка (_catalogAll) с учётом строки-фильтра.
     private void ApplyCatalogFilter()
     {
         var filter = _catalogFilter.Text.Trim();
@@ -1284,18 +2553,211 @@ public partial class Form1 : Form
         try
         {
             _packageCatalog.Items.Clear();
-            foreach (var item in _catalogAll)
+            foreach (var path in _catalogAll)
             {
-                if (filter.Length == 0 || item.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                if (filter.Length > 0 && !path.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 {
-                    _packageCatalog.Items.Add(item);
+                    continue;
                 }
+
+                if (_catalogStateFilter != CatalogBucket.All && BucketOf(path) != _catalogStateFilter)
+                {
+                    continue;
+                }
+
+                _packageCatalog.Items.Add(BuildCatalogRow(path));
             }
         }
         finally
         {
             _packageCatalog.EndUpdate();
         }
+
+        UpdateCatalogStats();
+
+        if (_catalogEmpty is not null)
+        {
+            // См. UpdateGamesEmptyState: без BringToFront оверлей остаётся под таблицей.
+            _catalogEmpty.Visible = _packageCatalog.Items.Count == 0;
+            if (_catalogEmpty.Visible) { _catalogEmpty.BringToFront(); }
+        }
+    }
+
+    // Строка каталога: имя · путь · размер · дата проверки · состояние.
+    // Размер приходит позже (считается в фоне) — до этого стоит «…».
+    // Строка каталога пакетов. Цвет состояния берём из самого подэлемента — он уже выставлен
+    // при заполнении (красный «проблемы», оранжевый «не применён», зелёный «исправен»).
+    private void DrawCatalogSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        var selected = e.Item?.Selected == true;
+
+        using (var back = new SolidBrush(RowBackColor(_packageCatalog, selected, e.ItemIndex)))
+        {
+            e.Graphics.FillRectangle(back, e.Bounds);
+        }
+
+        if (selected && e.ColumnIndex == 0)
+        {
+            using var marker = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(marker, new Rectangle(e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height));
+        }
+
+        var color = e.SubItem?.ForeColor ?? TextPrimary;
+        if (color == Color.Empty || color == SystemColors.WindowText)
+        {
+            color = e.ColumnIndex == 0 ? TextPrimary : TextMuted;
+        }
+
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+            | (e.Header?.TextAlign == HorizontalAlignment.Right ? TextFormatFlags.Right : TextFormatFlags.Left);
+
+        TextRenderer.DrawText(e.Graphics, e.SubItem?.Text ?? "", _packageCatalog.Font,
+            Rectangle.Inflate(e.Bounds, -8, 0), color, flags);
+    }
+
+    private ListViewItem BuildCatalogRow(string path)
+    {
+        var item = new ListViewItem(Path.GetFileName(path.TrimEnd('\\'))) { Tag = path };
+        item.SubItems.Add(path);
+        item.SubItems.Add(_catalogSizes.TryGetValue(path, out var size) ? (size > 0 ? FormatSize(size) : "—") : "…");
+
+        if (_settings.CatalogMarks.TryGetValue(path, out var mark) &&
+            DateTime.TryParse(mark.CheckedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var when))
+        {
+            item.SubItems.Add(when.ToLocalTime().ToString("dd.MM.yyyy"));
+            var state = item.SubItems.Add(mark.State);
+            state.ForeColor = mark.State.StartsWith("проблем", StringComparison.OrdinalIgnoreCase) ? Danger
+                // «Не применён» — нормальное состояние на машине сборки: спокойный
+                // цвет, а не оранжевый, который на тёмном читался как ошибка.
+                : mark.State.StartsWith("не применён", StringComparison.OrdinalIgnoreCase) ? TextMuted
+                : Success;
+            item.UseItemStyleForSubItems = false;
+        }
+        else
+        {
+            item.SubItems.Add("—");
+            var state = item.SubItems.Add("не проверялся");
+            state.ForeColor = TextFaint;
+            item.UseItemStyleForSubItems = false;
+        }
+
+        return item;
+    }
+
+    // Итог проверки пакета — в настройки и в таблицу. Без этого «Проверить все» писала
+    // вердикт только в журнал: прокрутил — и уже не помнишь, какой из одиннадцати битый.
+    private void MarkCatalogPackage(string path, PackageState state, int errors)
+    {
+        _settings.CatalogMarks[Path.GetFullPath(path).TrimEnd('\\')] = new CatalogMark
+        {
+            CheckedUtc = DateTime.UtcNow.ToString("O"),
+            State = state switch
+            {
+                PackageState.Ok => "исправен",
+                PackageState.NotApplied => "не применён",
+                _ => $"проблем {errors}"
+            },
+            Errors = errors
+        };
+    }
+
+    // Размеры пакетов считаем в фоне и по одному: пакет на 400 ГБ — это сотни тысяч файлов,
+    // и синхронный подсчёт заморозил бы окно на минуты. Внутрь junction не заходим: в цели
+    // ссылки лежат те же данные, они посчитались бы дважды.
+    private void StartCatalogSizeScan(List<string> paths)
+    {
+        _catalogSizeScan?.Cancel();
+        var cts = new CancellationTokenSource();
+        _catalogSizeScan = cts;
+
+        Task.Run(() =>
+        {
+            foreach (var path in paths)
+            {
+                if (cts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var size = MeasureFolder(path, cts.Token);
+                if (cts.IsCancellationRequested || IsDisposed || !IsHandleCreated)
+                {
+                    return;
+                }
+
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        _catalogSizes[path] = size;
+                        foreach (ListViewItem row in _packageCatalog.Items)
+                        {
+                            if (row.Tag as string == path && row.SubItems.Count > 2)
+                            {
+                                row.SubItems[2].Text = size > 0 ? FormatSize(size) : "—";
+                            }
+                        }
+                    });
+                }
+                catch (ObjectDisposedException) { return; }
+                catch (InvalidOperationException) { return; }
+            }
+        }, cts.Token);
+    }
+
+    private static long MeasureFolder(string path, CancellationToken token)
+    {
+        long total = 0;
+        var stack = new Stack<string>();
+        stack.Push(path);
+
+        while (stack.Count > 0 && !token.IsCancellationRequested)
+        {
+            var dir = stack.Pop();
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    try { total += new FileInfo(file).Length; } catch { /* файл исчез/занят */ }
+                }
+
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    if (new DirectoryInfo(sub).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        continue;
+                    }
+
+                    stack.Push(sub);
+                }
+            }
+            catch
+            {
+                // нет доступа к папке — просто не считаем её
+            }
+        }
+
+        return total;
+    }
+
+
+    // Отличаются ли галочки в таблице игр от того, что уже записано в профиле.
+    private bool HasUnsavedGameChanges()
+    {
+        if (_games.Items.Count == 0 || _games.Items.Count != _gamesBound.Count)
+        {
+            return false; // таблица ещё строится — сравнивать нечего
+        }
+
+        for (var i = 0; i < _gamesBound.Count; i++)
+        {
+            if (_gamesBound[i].Enabled != _games.Items[i].Checked)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void AddCatalogFolder()
@@ -1309,248 +2771,50 @@ public partial class Form1 : Form
             return;
         }
 
-        AddCatalogRoot(dlg.SelectedPath);
-        Append("Папка поиска добавлена: " + dlg.SelectedPath);
+        var added = AddCatalogRoot(dlg.SelectedPath);
+        // Если файл настроек записать не удалось (read-only образ, запуск из Program Files) —
+        // говорим об этом: раньше UI писал «добавлена», а после перезапуска папка исчезала.
+        if (added && !string.IsNullOrEmpty(_settings.LastSaveError))
+        {
+            Append("⚠ Папка добавлена только на этот запуск — настройки не сохранились: " + _settings.LastSaveError);
+        }
+        else if (added)
+        {
+            Append("Папка поиска добавлена: " + dlg.SelectedPath);
+        }
+        else
+        {
+            // Раньше рапортовали «добавлена» и на повторный выбор той же папки — оператор
+            // думал, что расширил поиск, хотя список не менялся.
+            Append("Эта папка уже в списке поиска: " + dlg.SelectedPath + ". Обновляю каталог.");
+        }
+
         ScanPackageCatalog(true);
     }
 
     // Добавить папку в список поиска каталога (без шума). Вызывается кнопкой и
     // автоматически при сборке/открытии пакета — линкер «запоминает» расположения.
-    private void AddCatalogRoot(string? folder)
+    // true — папка действительно добавлена; false — она уже была в списке (или путь пуст).
+    private bool AddCatalogRoot(string? folder)
     {
         if (string.IsNullOrWhiteSpace(folder))
         {
-            return;
+            return false;
         }
 
         folder = folder.TrimEnd('\\');
-        if (!_settings.CatalogRoots.Any(r => string.Equals(r.TrimEnd('\\'), folder, StringComparison.OrdinalIgnoreCase)))
+        if (_settings.CatalogRoots.Any(r => string.Equals(r.TrimEnd('\\'), folder, StringComparison.OrdinalIgnoreCase)))
         {
-            _settings.CatalogRoots.Add(folder);
-            _settings.Save();
+            return false;
         }
-    }
 
-    private GroupBox BuildRecipesPanel()
-    {
-        var box = new GroupBox
-        {
-            Text = "Шаблоны сборок (рецепты) — переносимые заготовки",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(14),
-            Font = new Font("Segoe UI Semibold", 10F),
-            ForeColor = TextPrimary,
-            BackColor = Surface
-        };
-
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            BackColor = Surface
-        };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-
-        layout.Controls.Add(new Label
-        {
-            Text = "Рецепт = переносимый шаблон сборки приложения. Хранится в папке recipes\\ рядом с программой и едет вместе с линкером. «Создать из пакета» сохраняет открытый пакет как рецепт, «Применить рецепт» — создаёт из него пакет в выбранной папке.",
-            Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            TextAlign = ContentAlignment.MiddleLeft
-        }, 0, 0);
-
-        _recipeList.Dock = DockStyle.Fill;
-        _recipeList.HorizontalScrollbar = true; // длинные имена/пути рецептов
-        _recipeList.BackColor = Bg;
-        _recipeList.ForeColor = TextPrimary;
-        _recipeList.BorderStyle = BorderStyle.None;
-        _recipeList.Font = new Font("Consolas", 9.5F);
-        _recipeList.DoubleClick += (_, _) => ApplyRecipe();
-        layout.Controls.Add(_recipeList, 0, 1);
-
-        var actions = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true,
-            BackColor = Surface
-        };
-        var createBtn = MainButton("Создать из пакета");
-        createBtn.Width = 180;
-        createBtn.Click += (_, _) => CreateRecipeFromPackage();
-        _tips.SetToolTip(createBtn, "Сохранить открытый пакет (вкладка «Применить/Проверить») как рецепт-шаблон.");
-        var applyBtn = MainButton("Применить рецепт");
-        applyBtn.Width = 170;
-        applyBtn.Click += (_, _) => ApplyRecipe();
-        _tips.SetToolTip(applyBtn, "Создать из выбранного рецепта новый пакет в указанной папке. Потом — «Сделать всё».");
-        var folderBtn = SecondaryButton("Папка шаблонов");
-        folderBtn.Width = 150;
-        folderBtn.Click += (_, _) => OpenRecipesFolder();
-        _tips.SetToolTip(folderBtn, "Открыть локальную папку recipes рядом с программой.");
-        var pullBtn = SecondaryButton("Из общей папки");
-        pullBtn.Width = 150;
-        pullBtn.Click += (_, _) => UpdateRecipesFromShared();
-        _tips.SetToolTip(pullBtn, "Подтянуть шаблоны из общей сетевой папки (один источник на клуб). Старые версии уйдут в recipes\\_history. Путь запоминается.");
-        actions.Controls.AddRange(new Control[] { createBtn, applyBtn, folderBtn, pullBtn });
-        layout.Controls.Add(actions, 0, 2);
-
-        box.Controls.Add(layout);
-        return box;
-    }
-
-    private void RefreshRecipes()
-    {
-        // Только локальные рецепты (recipes\ рядом с программой). Чтение в фоне.
-        Task.Run(() => RecipeStore.List(null)).ContinueWith(task =>
-        {
-            if (IsDisposed || !IsHandleCreated)
-            {
-                return;
-            }
-
-            try
-            {
-                if (task.IsFaulted)
-                {
-                    Append("ОШИБКА чтения рецептов: " + task.Exception?.GetBaseException().Message);
-                    return;
-                }
-
-                BeginInvoke(() =>
-                {
-                    _recipeList.Items.Clear();
-                    foreach (var recipe in task.Result)
-                    {
-                        _recipeList.Items.Add(recipe);
-                    }
-                });
-            }
-            catch (ObjectDisposedException) { }
-            catch (InvalidOperationException) { }
-        });
-    }
-
-    private void CreateRecipeFromPackage()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(_packageFolder.Text))
-            {
-                Warn("Сначала откройте пакет на вкладке «Применить/Проверить».");
-                return;
-            }
-
-            var profile = RequireSelectedProfile();
-            var path = RecipeStore.SaveFromProfile(profile); // локально, рядом с программой
-            Append("✔ Рецепт сохранён: " + path);
-            RefreshRecipes();
-        }
-        catch (Exception ex)
-        {
-            Append("ОШИБКА: " + ex.Message);
-        }
-    }
-
-    private void ApplyRecipe()
-    {
-        try
-        {
-            if (_recipeList.SelectedItem is not RecipeInfo info)
-            {
-                Warn("Выберите рецепт в списке.");
-                return;
-            }
-
-            var profile = RecipeStore.Load(info.Path);
-            using var dlg = new FolderBrowserDialog
-            {
-                Description = $"Куда создать пакет «{profile.Name}» из рецепта"
-            };
-            if (dlg.ShowDialog(this) != DialogResult.OK)
-            {
-                return;
-            }
-
-            var destRoot = dlg.SelectedPath;
-            ConfigStore.SavePackage(destRoot, new PortableConfig { Profiles = [profile] });
-            _packageFolder.Text = destRoot;
-            LoadPackage();
-            SelectTab(1);
-            Append($"✔ Из рецепта «{profile.Name}» создан пакет: {destRoot}");
-            Append("  Теперь нажмите «Сделать всё» — линкер перенесёт данные приложения и поставит ссылки.");
-        }
-        catch (Exception ex)
-        {
-            Append("ОШИБКА: " + ex.Message);
-        }
-    }
-
-    private void OpenRecipesFolder()
-    {
-        try
-        {
-            Directory.CreateDirectory(RecipeStore.LocalDir);
-            Process.Start(new ProcessStartInfo { FileName = RecipeStore.LocalDir, UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Append("ОШИБКА: " + ex.Message);
-        }
-    }
-
-    // CLI --update-recipes --shared в UI: тянет шаблоны из общей сетевой папки
-    // (один источник на клуб) в локальную recipes; старые версии → recipes\_history.
-    private void UpdateRecipesFromShared()
-    {
-        try
-        {
-            var shared = _settings.SharedRecipesPath;
-            if (string.IsNullOrWhiteSpace(shared) || !Directory.Exists(shared))
-            {
-                using var dlg = new FolderBrowserDialog
-                {
-                    Description = "Общая папка с шаблонами (один источник на клуб), напр. \\\\SERVER\\recipes",
-                    SelectedPath = Directory.Exists(shared) ? shared : ""
-                };
-                if (dlg.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
-
-                shared = dlg.SelectedPath;
-            }
-
-            Append($"⏳ Тяну шаблоны из общей папки: {shared}…");
-            RunBusy(
-                () => RecipeStore.UpdateFromShared(shared),
-                count =>
-                {
-                    _settings.SharedRecipesPath = shared;
-                    _settings.Save();
-                    Append($"✔ Обновлено шаблонов из общей папки: {count} (прежние версии — в recipes\\_history).");
-                    RefreshRecipes();
-                });
-        }
-        catch (Exception ex)
-        {
-            Append("ОШИБКА: " + ex.Message);
-        }
+        _settings.CatalogRoots.Add(folder);
+        _settings.Save();
+        return true;
     }
 
     private Control BuildPlatformsPanel()
     {
-        var box = new GroupBox
-        {
-            Text = "Платформы-лаунчеры (изучены линкером)",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(14),
-            Font = new Font("Segoe UI Semibold", 10F),
-            ForeColor = TextPrimary,
-            BackColor = Surface
-        };
 
         var layout = new TableLayoutPanel
         {
@@ -1559,57 +2823,200 @@ public partial class Form1 : Form
             RowCount = 3,
             BackColor = Surface
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-
-        layout.Controls.Add(new Label
-        {
-            Text = "Лаунчеры, которые линкер собирает спец-правилами (ссылки + ветки реестра сами). ✓ — найден на этом ПК. «Найти и собрать» подставит источник на вкладку «① Создать пакет». «Сохранить как шаблон» — заготовка появится на вкладке «Шаблоны». Двойной клик — найти и собрать.",
-            Dock = DockStyle.Fill,
-            ForeColor = TextMuted,
-            TextAlign = ContentAlignment.MiddleLeft
-        }, 0, 0);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
 
         _platformList.Dock = DockStyle.Fill;
-        _platformList.HorizontalScrollbar = true; // пути найденных лаунчеров длиннее ширины списка
+        _platformList.View = View.Details;
+        _platformList.FullRowSelect = true;
+        _platformList.MultiSelect = false;
+        _platformList.HideSelection = false;
+        _platformList.GridLines = false;
         _platformList.BackColor = Bg;
         _platformList.ForeColor = TextPrimary;
         _platformList.BorderStyle = BorderStyle.None;
-        _platformList.Font = new Font("Consolas", 9.5F);
+        _platformList.Font = new Font("Segoe UI", 9.5F);
+        // Колонки как в макете. «Путь» моноширинным делаем через OwnerDraw ниже.
+        _platformList.Columns.Add("ЛАУНЧЕР", 170);
+        _platformList.Columns.Add("ПУТЬ НА ЭТОМ ПК", 520);
+        _platformList.Columns.Add("СОСТОЯНИЕ", 95, HorizontalAlignment.Right);
+        // Средняя колонка тянется на всю свободную ширину: при фиксированной третья колонка
+        // уезжала за правый край и «состояние» не было видно вовсе.
+        StretchColumn(_platformList, 1, 120);
+        // OwnerDraw: WinForms не умеет красить строки ListView штатно, а нам нужны тёмный фон,
+        // цветной маркер слева и приглушённый путь у ненайденных.
+        _platformList.OwnerDraw = true;
+        _platformList.DrawColumnHeader += DrawPlatformHeader;
+        _platformList.DrawSubItem += DrawPlatformSubItem;
+        WireRowHover(_platformList);
         _platformList.DoubleClick += (_, _) => PlatformFindAndBuild();
         layout.Controls.Add(_platformList, 0, 1);
 
+        // Строка действий по макету v3: она СВЕРХУ, справа от заголовка — поле фильтра,
+        // «Сканировать ПК» и «Найти и собрать». Раньше кнопки жили под таблицей и на первом
+        // экране уезжали под сгиб: главное действие требовало прокрутки.
         var actions = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Right,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true,
+            WrapContents = false,
+            AutoSize = false,
+            Width = 620,
             BackColor = Surface
         };
+        _platformFilter.Width = 260;
+        _platformFilter.Height = 30;
+        _platformFilter.PlaceholderText = "Фильтр: имя лаунчера…";
+        _platformFilter.BackColor = Surface2;
+        _platformFilter.ForeColor = TextPrimary;
+        // Системная рамка FixedSingle — светло-серая, чужая в палитре: рамку рисуем сами.
+        _platformFilter.BorderStyle = BorderStyle.None;
+        _platformFilter.Font = new Font("Segoe UI", 9.5F);
+        _platformFilter.HandleCreated += (_, _) => SetTextBoxMargins(_platformFilter, 7, 7);
+        DecorateField(_platformFilter);
+        _platformFilter.Margin = new Padding(0, 3, 10, 0);
+        _platformFilter.TextChanged += (_, _) => ApplyPlatformFilter();
         var scanBtn = MainButton("Сканировать ПК");
         scanBtn.Width = 160;
+        scanBtn.Height = 32;
         scanBtn.Click += (_, _) => ScanPlatforms();
         _tips.SetToolTip(scanBtn, "Проверить, какие из известных лаунчеров установлены на этом ПК (по типовым папкам).");
         var buildBtn = MainButton("Найти и собрать");
         buildBtn.Width = 160;
+        buildBtn.Height = 32;
         buildBtn.Click += (_, _) => PlatformFindAndBuild();
-        _tips.SetToolTip(buildBtn, "Подставить найденную папку выбранного лаунчера на вкладку «Сборка» — там укажи «Куда собрать» и нажми сборку.");
-        var recipeBtn = SecondaryButton("Сохранить как шаблон");
-        recipeBtn.Width = 190;
-        recipeBtn.Click += (_, _) => PlatformSaveAsRecipe();
-        _tips.SetToolTip(recipeBtn, "Сделать из выбранного (найденного) лаунчера переносимый шаблон — появится на вкладке «Шаблоны». Без переноса данных.");
-        actions.Controls.AddRange(new Control[] { scanBtn, buildBtn, recipeBtn });
-        layout.Controls.Add(actions, 0, 2);
+        // Вкладки «Сборка» в окне нет — есть «① Создать пакет» с карточками «Что и куда
+        // собираем» и «Б · Уже установлено». Оператор искал обещанную вкладку и не находил.
+        _tips.SetToolTip(buildBtn, "Подставить найденную папку выбранного лаунчера в карточку «Б · Уже установлено» — там укажи «Куда собрать» и нажми сборку.");
+        actions.Controls.AddRange(new Control[] { _platformFilter, scanBtn, buildBtn });
 
-        box.Controls.Add(layout);
-        return box;
+        // Действия и описание — в ОДНОЙ ячейке через контейнер. Класть два контрола прямо
+        // в одну ячейку TableLayoutPanel нельзя: он схлопывает строку и таблица платформ
+        // пропадает с экрана (поймано скриншотом сразу после правки).
+        // Подпись «папки и ветки реестра линкер знает сам» убрана: рядом с фильтром и двумя
+        // кнопками ей оставалось 32px ширины, и она расползалась на пять строк. То же самое
+        // говорит заголовок карточки, а детали — в подсказках кнопок.
+        var topRow = new Panel { Dock = DockStyle.Fill, BackColor = Surface };
+        topRow.Controls.Add(actions);
+        layout.Controls.Add(topRow, 0, 0);
+
+        return Card("Известные лаунчеры", layout);
     }
 
-    private static string FormatPlatform(LauncherStatus s) =>
-        s.Installed
-            ? $"✓  {s.Launcher.Name}  —  {s.Folder}"
-            : $"—  {s.Launcher.Name}   ({s.Launcher.Hint})  [не найден]";
+
+    // Перерисовать таблицу платформ по тексту фильтра. Список короткий (18), поэтому
+    // фильтруем в памяти по имени и пути — без задержек и фоновых потоков.
+    private void ApplyPlatformFilter()
+    {
+        var query = _platformFilter.Text.Trim();
+        _platformList.BeginUpdate();
+        _platformList.Items.Clear();
+        foreach (var status in _platformsBound)
+        {
+            if (query.Length > 0 &&
+                status.Launcher.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                (status.Folder ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                continue;
+            }
+
+            _platformList.Items.Add(BuildPlatformRow(status));
+        }
+
+        _platformList.EndUpdate();
+    }
+
+    // Строка таблицы платформ: имя · путь (или подсказка, где искать) · состояние.
+    // В Tag кладём сам статус, а не флаг «найден». По одному флагу выбранную строку нельзя
+    // сопоставить с элементом списка, и SelectedPlatform брал элемент по НОМЕРУ строки — при
+    // включённом фильтре таблица показывает подмножество, номера разъезжаются, и «Найти и
+    // собрать» молча подставляло чужой лаунчер (выбрал Ubisoft — собирается Steam).
+    private static ListViewItem BuildPlatformRow(LauncherStatus s)
+    {
+        var item = new ListViewItem(s.Launcher.Name) { Tag = s };
+        item.SubItems.Add(s.Installed ? s.Folder : "не найден на этом ПК");
+        item.SubItems.Add(s.Installed ? "найден" : "нет");
+        return item;
+    }
+
+    private void DrawPlatformHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        using var back = new SolidBrush(Bg);
+        e.Graphics.FillRectangle(back, e.Bounds);
+        using var fore = new SolidBrush(TextFaint);
+        using var font = new Font("Segoe UI", 8F, FontStyle.Bold);
+        var align = e.Header?.TextAlign == HorizontalAlignment.Right
+            ? new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center }
+            : new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var text = e.Header?.Text ?? "";
+        var box = Rectangle.Inflate(e.Bounds, -8, 0);
+        e.Graphics.DrawString(text, font, fore, box, align);
+        align.Dispose();
+    }
+
+    private void DrawPlatformSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        var installed = e.Item?.Tag is LauncherStatus status && status.Installed;
+        var selected = e.Item?.Selected == true;
+
+        // Выбранная строка должна быть ВИДНА. Прежняя подсветка (Surface2 на фоне Bg) на
+        // тёмной таблице почти не читалась: оператор не понимал, какой лаунчер выбран, и жал
+        // «Найти и собрать» вслепую. Теперь тёплая подложка + акцентная полоска слева.
+        using (var back = new SolidBrush(RowBackColor(_platformList, selected, e.ItemIndex)))
+        {
+            e.Graphics.FillRectangle(back, e.Bounds);
+        }
+
+        if (selected && e.ColumnIndex == 0)
+        {
+            using var marker = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(marker, new Rectangle(e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height));
+        }
+
+        var box = Rectangle.Inflate(e.Bounds, -8, 0);
+        using var format = new StringFormat
+        {
+            LineAlignment = StringAlignment.Center,
+            Alignment = e.ColumnIndex == 2 ? StringAlignment.Far : StringAlignment.Near,
+            Trimming = StringTrimming.EllipsisPath,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        switch (e.ColumnIndex)
+        {
+            case 0:
+            {
+                // Маркер-точка: зелёная — найден, серая — нет. Именно её ищут глазами.
+                var dot = new Rectangle(e.Bounds.Left + 10, e.Bounds.Top + (e.Bounds.Height / 2) - 3, 7, 7);
+                using (var marker = new SolidBrush(installed ? Success : TextFaint))
+                {
+                    e.Graphics.FillEllipse(marker, dot);
+                }
+
+                using var name = new SolidBrush(installed ? TextPrimary : TextMuted);
+                e.Graphics.DrawString(e.Item?.Text, _platformList.Font!, name,
+                    new RectangleF(dot.Right + 10, box.Top, box.Width - 28, box.Height), format);
+                break;
+            }
+
+            case 1:
+            {
+                using var path = new SolidBrush(installed ? TextMuted : TextFaint);
+                using var mono = new Font("Consolas", 9F);
+                e.Graphics.DrawString(e.SubItem?.Text, mono, path, box, format);
+                break;
+            }
+
+            default:
+            {
+                using var state = new SolidBrush(installed ? Success : TextFaint);
+                using var bold = new Font("Segoe UI Semibold", 8.5F);
+                e.Graphics.DrawString(e.SubItem?.Text, bold, state, box, format);
+                break;
+            }
+        }
+    }
 
     private void ScanPlatforms()
     {
@@ -1631,22 +3038,42 @@ public partial class Form1 : Form
                 BeginInvoke(() =>
                 {
                     _platformsBound = task.Result.ToList();
-                    var sel = _platformList.SelectedIndex;
-                    _platformList.BeginUpdate();
-                    _platformList.Items.Clear();
-                    foreach (var status in _platformsBound)
-                    {
-                        _platformList.Items.Add(FormatPlatform(status));
-                    }
 
-                    _platformList.EndUpdate();
-                    if (sel >= 0 && sel < _platformList.Items.Count)
+                    // Запоминаем ИМЯ выбранного лаунчера, а не номер строки: после
+                    // пересборки списка номер указывает на другой лаунчер. И перестраиваем
+                    // через ApplyPlatformFilter — иначе скан возвращал в таблицу все 18
+                    // лаунчеров при непустом поле фильтра, и окно противоречило само себе.
+                    var selectedName = SelectedPlatform()?.Launcher.Name;
+                    ApplyPlatformFilter();
+
+                    if (!string.IsNullOrEmpty(selectedName))
                     {
-                        _platformList.SelectedIndex = sel;
+                        foreach (ListViewItem row in _platformList.Items)
+                        {
+                            if (row.Tag is LauncherStatus s &&
+                                string.Equals(s.Launcher.Name, selectedName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                row.Selected = true;
+                                break;
+                            }
+                        }
                     }
 
                     var found = _platformsBound.Count(s => s.Installed);
-                    Append($"Платформы: всего {_platformsBound.Count}, найдено на этом ПК — {found}.");
+                    // Те же цифры показываем в карточке «Состояние» — раньше они жили только
+                    // одной строкой в журнале и через минуту уезжали вверх за экран.
+                    _platformsKnown = _platformsBound.Count;
+                    _platformsFoundHere = found;
+                    UpdateStatusCard();
+                    // Пишем в журнал только ПЕРЕМЕНУ. Скан идёт при каждом входе на вкладку
+                    // «Создать», и реальный журнал смены на треть состоял из одной и той же
+                    // строки «всего 18, найдено 6» — нужные строки тонули в повторах.
+                    var summary = $"Платформы: всего {_platformsBound.Count}, найдено на этом ПК — {found}.";
+                    if (summary != _lastPlatformSummary)
+                    {
+                        _lastPlatformSummary = summary;
+                        Append(summary);
+                    }
                 });
             }
             catch (ObjectDisposedException) { }
@@ -1656,8 +3083,11 @@ public partial class Form1 : Form
 
     private LauncherStatus? SelectedPlatform()
     {
-        var idx = _platformList.SelectedIndex;
-        return idx >= 0 && idx < _platformsBound.Count ? _platformsBound[idx] : null;
+        // Берём элемент из самой строки: при активном фильтре номер строки НЕ равен номеру
+        // в полном списке, и выбор «съезжал» на соседний лаунчер.
+        return _platformList.SelectedItems.Count > 0
+            ? _platformList.SelectedItems[0].Tag as LauncherStatus
+            : null;
     }
 
     private void PlatformFindAndBuild()
@@ -1669,112 +3099,23 @@ public partial class Form1 : Form
             return;
         }
 
-        _appName.Text = status.Launcher.Name;
         if (status.Installed)
         {
+            _appName.Text = status.Launcher.Name;
             _mainFolder.Text = status.Folder!;
             SelectTab(0);
             Append($"Подставлено: «{status.Launcher.Name}», источник {status.Folder}. Укажите «Куда собрать» и нажмите сборку из готовой папки.");
         }
         else
         {
+            // Имя раньше подставлялось ДО проверки, а путь оставался от прошлого лаунчера:
+            // получалась смесь «имя нового + папка старого», кнопка сборки оставалась активной
+            // (её гейт смотрит только на существование папки), и пакет собирался из чужой
+            // папки под чужим именем. Поэтому здесь поля не трогаем вовсе, а старый путь чистим.
+            _mainFolder.Clear();
             SelectTab(0);
-            Append($"«{status.Launcher.Name}» не найден в типовых папках. Укажите главную папку вручную на вкладке «Сборка».");
+            Append($"«{status.Launcher.Name}» не найден в типовых папках. Укажите папку программы вручную в карточке «Б · Уже установлено» и впишите название пакета.");
         }
-    }
-
-    private void PlatformSaveAsRecipe()
-    {
-        var status = SelectedPlatform();
-        if (status is null)
-        {
-            Warn("Выберите платформу в списке.");
-            return;
-        }
-
-        if (!status.Installed)
-        {
-            Warn($"«{status.Launcher.Name}» не найден на этом ПК — рецепт делается из установленного лаунчера.");
-            return;
-        }
-
-        var name = status.Launcher.Name;
-        var source = status.Folder!;
-        Append($"⏳ Готовлю рецепт «{name}» из {source}…");
-        RunBusy(() =>
-        {
-            // Собираем профиль БЕЗ применения (данные не переносим) во временную папку,
-            // затем токенизируем пути и сохраняем как рецепт.
-            var temp = Path.Combine(Path.GetTempPath(), "CPL_recipe_" + Guid.NewGuid().ToString("N"));
-            try
-            {
-                var result = AutoPortableBuilder.BuildFromInstalledFolder(new AutoBuildRequest
-                {
-                    AppName = name,
-                    PortableRoot = temp,
-                    MainFolder = source,
-                    ApplyAfterBuild = false
-                }, _ => { });
-
-                TokenizeProfilePaths(result.Profile);
-                return RecipeStore.SaveFromProfile(result.Profile);
-            }
-            finally
-            {
-                try { if (Directory.Exists(temp)) { Directory.Delete(temp, true); } } catch { }
-            }
-        },
-        path =>
-        {
-            Append($"✔ Рецепт сохранён: {path}");
-            RefreshRecipes();
-        });
-    }
-
-    // Заменяет абсолютные системные префиксы на env-токены — рецепт становится
-    // переносимым между машинами/пользователями (как готовые Epic.json и т.п.).
-    private static void TokenizeProfilePaths(AppProfile profile)
-    {
-        foreach (var link in profile.Links)
-        {
-            link.Source = TokenizePath(link.Source);
-        }
-
-        foreach (var batch in profile.Batches)
-        {
-            batch.TargetExe = TokenizePath(batch.TargetExe);
-            batch.WorkingDirectory = TokenizePath(batch.WorkingDirectory);
-        }
-    }
-
-    private static string TokenizePath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return path;
-        }
-
-        // Порядок важен: x86 раньше обычного Program Files.
-        (string Folder, string Token)[] map =
-        [
-            (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "%ProgramFiles(x86)%"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "%ProgramFiles%"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "%ProgramData%"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "%LOCALAPPDATA%"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "%APPDATA%"),
-            (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%"),
-        ];
-
-        foreach (var (folder, token) in map)
-        {
-            if (!string.IsNullOrEmpty(folder) &&
-                path.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-            {
-                return token + path[folder.Length..];
-            }
-        }
-
-        return path;
     }
 
     private static TableLayoutPanel NewGrid(int columns, int rows)
@@ -1831,6 +3172,242 @@ public partial class Form1 : Form
     }
 
 
+    // Подпись группы действий (макет v3): название + пояснение под ним, цветная точка слева.
+    // Оператор должен видеть «безопасно/необратимо» ДО того, как потянулся к кнопке.
+    private static Control SafetyLabel(string title, string subtitle, Color marker)
+    {
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0, 6, 0, 0) };
+        host.Controls.Add(new Label
+        {
+            Text = subtitle,
+            Dock = DockStyle.Top,
+            Height = 16,
+            ForeColor = TextFaint,
+            Font = new Font("Segoe UI", 7.5F),
+            TextAlign = ContentAlignment.TopLeft
+        });
+        host.Controls.Add(new Label
+        {
+            Text = "●  " + title,
+            Dock = DockStyle.Top,
+            Height = 20,
+            ForeColor = marker,
+            Font = new Font("Segoe UI Semibold", 9F),
+            TextAlign = ContentAlignment.TopLeft
+        });
+        return host;
+    }
+
+    // Поле с подписью НАД ним (макет v3). Раньше подписи стояли слева и съедали 120–150px
+    // ширины у самого поля — из-за этого placeholder'ы обрезались на всех вкладках сразу
+    // (замер этапа 1: «Главная папка программы…» просила 400px при 289 доступных).
+    private static Control FieldColumn(string caption, Control field, Control? trailing = null)
+    {
+        var host = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 12, 0)
+        };
+        host.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        host.Controls.Add(new Label
+        {
+            Text = caption,
+            Dock = DockStyle.Fill,
+            ForeColor = TextMuted,
+            Font = new Font("Segoe UI", 9F),
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft
+        }, 0, 0);
+
+        if (trailing is null)
+        {
+            field.Dock = DockStyle.Fill;
+            field.Margin = new Padding(0, 0, 0, 4);
+            host.Controls.Add(field, 0, 1);
+            return host;
+        }
+
+        // Поле + кнопка «Выбрать» в один ряд: кнопка фиксированная, поле резиновое.
+        var row = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, trailing.Width + 8));
+        field.Dock = DockStyle.Fill;
+        field.Margin = new Padding(0, 0, 8, 0);
+        trailing.Dock = DockStyle.Fill;
+        trailing.Margin = new Padding(0);
+        row.Controls.Add(field, 0, 1 - 1);
+        row.Controls.Add(trailing, 1, 0);
+        host.Controls.Add(row, 0, 1);
+        return host;
+    }
+
+    // Ряд кнопок слева направо с одинаковыми отступами. Кнопки сохраняют свою ширину:
+    // FlowLayoutPanel не растягивает их до одинаковых, а именно ширина по тексту и нужна.
+    private static FlowLayoutPanel ButtonRow(params Control[] buttons)
+    {
+        var row = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,   // на узком окне ряд переносится, а не уезжает за край
+            AutoSize = false,
+            BackColor = Color.Transparent
+        };
+        foreach (var b in buttons)
+        {
+            b.Margin = new Padding(0, 0, 8, 6);
+            row.Controls.Add(b);
+        }
+
+        return row;
+    }
+
+    // Кнопки равной ширины в одну строку. В отличие от ButtonRow (поток) сетка СЖИМАЕТ
+    // кнопки вместе с карточкой, поэтому на узком окне ряд не переносится и не вылезает.
+    private static Control ButtonGrid(params Control[] buttons)
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = buttons.Length,
+            RowCount = 1,
+            BackColor = Color.Transparent
+        };
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / buttons.Length));
+            buttons[i].Dock = DockStyle.Fill;
+            buttons[i].Margin = new Padding(i == 0 ? 0 : 4, 0, i == buttons.Length - 1 ? 0 : 4, 6);
+            grid.Controls.Add(buttons[i], i, 0);
+        }
+
+        return grid;
+    }
+
+    // Пустое состояние (макет v3): вместо пустой чёрной дыры — что это и что сделать.
+    // Пустое состояние по макету (ops\design-canvas\Empty.dc.html): иконка в плитке,
+    // заголовок, объяснение и — главное — кнопка следующего шага. Без неё пустой экран
+    // сообщает о проблеме, но не говорит, что нажать.
+    private Control EmptyState(string title, string hint, string glyph = "package",
+        string? actionText = null, string? actionGlyph = null, Action? action = null,
+        Func<bool>? canRun = null)
+    {
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(28) };
+        var box = new DashedPanel { Dock = DockStyle.Fill, BackColor = Bg };
+
+        var text = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+            BackColor = Color.Transparent
+        };
+        text.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        text.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));  // плитка с иконкой
+        text.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));  // заголовок
+        text.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // пояснение
+        text.RowStyles.Add(new RowStyle(SizeType.Percent, 50));   // кнопка + воздух
+
+        var tileHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+        var tile = new DesignKit.IconTile
+        {
+            Kind = glyph,
+            Tint = DisabledText,
+            TileColor = CardGradBottom,
+            Radius = 15,
+            Weight = 1.7f,
+            Size = new Size(56, 56)
+        };
+        tileHost.Resize += (_, _) => tile.Left = Math.Max(0, (tileHost.Width - tile.Width) / 2);
+        tileHost.Controls.Add(tile);
+        text.Controls.Add(tileHost, 0, 1);
+
+        text.Controls.Add(new Label
+        {
+            Text = title,
+            Dock = DockStyle.Fill,
+            ForeColor = TextPrimary,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI Semibold", 11F),
+            TextAlign = ContentAlignment.MiddleCenter
+        }, 0, 2);
+
+        text.Controls.Add(new Label
+        {
+            Text = hint,
+            Dock = DockStyle.Fill,
+            ForeColor = TextDim,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 9F),
+            TextAlign = ContentAlignment.TopCenter
+        }, 0, 3);
+
+        if (actionText is not null && action is not null)
+        {
+            var buttonHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+            var button = MainButton(actionGlyph is null ? actionText : "      " + actionText);
+            button.Height = 38;
+            button.Radius = 10;
+            button.Width = TextRenderer.MeasureText(button.Text, button.Font).Width + 30;
+            button.Top = 6;
+            if (actionGlyph is not null)
+            {
+                button.Glyph = actionGlyph;
+                button.GlyphColor = OnAccent;
+            }
+
+            button.Click += (_, _) => action();
+            // Кнопка пустого состояния подчиняется тому же предусловию, что и её двойник
+            // в шапке карточки: иначе единственная активная кнопка на пустом экране
+            // отвечала бы отказом.
+            if (canRun is not null) { Gate(button, canRun); }
+
+            buttonHost.Resize += (_, _) => button.Left = Math.Max(0, (buttonHost.Width - button.Width) / 2);
+            buttonHost.Controls.Add(button);
+            text.Controls.Add(buttonHost, 0, 4);
+        }
+
+        box.Controls.Add(text);
+        host.Controls.Add(box);
+        return host;
+    }
+
+    // Пунктирная рамка пустого состояния: сплошная читалась как «тут таблица, но пустая»,
+    // пунктир сразу говорит «сюда ещё ничего не добавили».
+    private sealed class DashedPanel : Panel
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(Border, 1.2f) { DashStyle = DashStyle.Dash };
+            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+    }
+
+    // Тёмная шапка таблицы: системная рисуется светлой и рвёт тёмную тему.
+    private void DrawDarkHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        using var back = new SolidBrush(Bg);
+        e.Graphics.FillRectangle(back, e.Bounds);
+        using var fore = new SolidBrush(TextFaint);
+        using var font = new Font("Segoe UI", 8F, FontStyle.Bold);
+        using var align = e.Header?.TextAlign == HorizontalAlignment.Right
+            ? new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center }
+            : new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        e.Graphics.DrawString(e.Header?.Text ?? "", font, fore, Rectangle.Inflate(e.Bounds, -8, 0), align);
+    }
+
     private static Label Label(string text)
     {
         return new Label
@@ -1865,8 +3442,8 @@ public partial class Form1 : Form
     // Спокойный терракот вместо неонового Accent: рядовые действия («Проверить
     // пакет», «Открыть папку» и т.п.) не должны кричать. Яркий Accent оставлен
     // главной CTA (MagicButton) и активной вкладке.
-    private static readonly Color MainBtn = Color.FromArgb(176, 86, 50);
-    private static readonly Color MainBtnHover = Color.FromArgb(206, 104, 62);
+    private static readonly Color MainBtn = Accent;                           // в 2.0 главная кнопка — чистый акцент
+    private static readonly Color MainBtnHover = Accent2;
 
     private static RoundedButton MainButton(string text)
     {
@@ -1875,11 +3452,12 @@ public partial class Form1 : Form
             Text = text,
             Width = 112,
             Height = 34,
-            Radius = 9,
+            Radius = 8,
             Margin = new Padding(4, 3, 4, 3),
             BackColor = MainBtn,
             HoverBackColor = MainBtnHover,
-            ForeColor = Color.FromArgb(248, 240, 234),
+            ForeColor = OnAccent,
+            Shine = true,
             Font = new Font("Segoe UI Semibold", 9.5F)
         };
     }
@@ -1891,14 +3469,17 @@ public partial class Form1 : Form
             Text = text,
             Width = 112,
             Height = 34,
-            Radius = 9,
+            Radius = 8,
             Margin = new Padding(4, 3, 4, 3),
+            // Макет 2.0: вторичная кнопка тёмная (card2) с рамкой; под курсором рамка и
+            // текст окрашиваются акцентом, а фон почти не меняется — так не спорит с главной.
             BackColor = Surface2,
-            HoverBackColor = Border,
+            HoverBackColor = DesignKit.Blend(Accent, Surface2, 0.07),
             ForeColor = TextPrimary,
+            HoverForeColor = Accent,
             BorderColor = Border,
             HoverBorderColor = Accent,
-            BorderThickness = 1.2f,
+            BorderThickness = 1f,
             Font = new Font("Segoe UI Semibold", 9.5F)
         };
     }
@@ -1912,94 +3493,159 @@ public partial class Form1 : Form
             // установщик») влезают в строку без обрезки в «…» на узком окне.
             Height = 60,
             Dock = DockStyle.Fill,
-            Radius = 12,
+            Radius = 10,
             Margin = new Padding(2, 6, 2, 4),
             BackColor = Accent,
             HoverBackColor = Accent2,
-            GradientEnd = Accent2,
-            ForeColor = Color.White,
+            ForeColor = OnAccent,
+            Shine = true,
             Multiline = true,
             Font = new Font("Segoe UI Semibold", 11F)
         };
     }
 
+    // Отрисовка строки списка сборок: и в закрытом поле, и в выпадающем списке.
+    private void DrawBuildsItem(object? sender, DrawItemEventArgs e)
+    {
+        if (sender is not ComboBox box)
+        {
+            return;
+        }
+
+        var selected = (e.State & DrawItemState.Selected) != 0;
+        using (var back = new SolidBrush(selected ? Surface : Surface2))
+        {
+            e.Graphics.FillRectangle(back, e.Bounds);
+        }
+
+        var text = e.Index >= 0 && e.Index < box.Items.Count ? box.Items[e.Index]?.ToString() ?? "" : "";
+        var textRect = Rectangle.Inflate(e.Bounds, -6, 0);
+        TextRenderer.DrawText(e.Graphics, text, box.Font, textRect, TextPrimary,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
     private static Control Fill(TextBox box)
     {
+        // Своя рамка вместо системной. BorderStyle.FixedSingle WinForms рисует серым #646464 —
+        // замер показал его на всех полях: на фоне карточки (#25252d) это выглядело светлой
+        // окантовкой, чужой в палитре (наш Border — #4a4952). Цвет системной рамки не
+        // настраивается, поэтому поле кладём в панель-рамку и красим её сами.
+        // Панель-рамку вокруг поля пробовал — она ломает раскладку (визуальный тест дал
+        // 51 расхождение), поэтому контрол остаётся тем же, просто без системной рамки:
+        // поле и так видно, оно светлее карточки (#2c2c35 против #25252d).
         box.Dock = DockStyle.Fill;
-        box.BorderStyle = BorderStyle.FixedSingle;
+        box.BorderStyle = BorderStyle.None;
         box.Font = new Font("Segoe UI", 10F);
         box.BackColor = Surface2;
         box.ForeColor = TextPrimary;
+
+        // Внутренние отступы текста: без системной рамки буквы прилипают к краю поля.
+        // Padding у TextBox не работает — это делается сообщением EM_SETMARGINS.
+        box.HandleCreated += (_, _) => SetTextBoxMargins(box, 7, 7);
+        // WM_SETFONT сбрасывает поля обратно в «по шрифту» (≈1 px): масштабирование формы
+        // под DPI и любая смена шрифта после создания ручки стирали отступ, и текст —
+        // включая подсказку «напр. Steam» — прилипал к левой кромке рамки (снимок 2026-12-12).
+        box.FontChanged += (_, _) => { if (box.IsHandleCreated) { SetTextBoxMargins(box, 7, 7); } };
+        box.SizeChanged += (_, _) => { if (box.IsHandleCreated) { SetTextBoxMargins(box, 7, 7); } };
+        if (box.IsHandleCreated)
+        {
+            SetTextBoxMargins(box, 7, 7);
+        }
+
+        DecorateField(box);
         return box;
     }
 
-    private Button NavButton(string text, int tabIndex)
+    private const int EmSetMargins = 0xD3;
+    private const int EcLeftMargin = 0x1;
+    private const int EcRightMargin = 0x2;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private static void SetTextBoxMargins(TextBox box, int left, int right)
     {
+        try
+        {
+            SendMessage(box.Handle, EmSetMargins, EcLeftMargin | EcRightMargin,
+                (IntPtr)((right << 16) | (left & 0xFFFF)));
+        }
+        catch
+        {
+            // не критично: без отступов текст просто прижмётся к краю поля
+        }
+    }
+
+    private Button NavButton(string text, int tabIndex, string glyph, string hotkey)
+    {
+        // Пункт меню макета 2.0: иконка + название, в покое без подложки. Номер режима
+        // убран из кнопки в подсказку вместе с горячей клавишей — в макете меню чистое.
         var button = new RoundedButton
         {
             Text = text,
-            Width = 180,
+            Glyph = glyph,
+            GlyphLeft = 14f,
+            GlyphSize = 18f,
+            GlyphWeight = 2f,
+            Width = 214,
             Height = 42,
             Tag = tabIndex,
-            Radius = 11,
+            Radius = 8,
             TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(16, 0, 6, 0),
-            Margin = new Padding(0, 0, 0, 8),
-            BackColor = Color.FromArgb(32, 34, 39),
-            HoverBackColor = Color.FromArgb(48, 50, 56),
-            EraseColor = Color.FromArgb(24, 25, 29),
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI Semibold", 10F)
+            Padding = new Padding(42, 0, 2, 0),
+            Margin = new Padding(0, 0, 0, 4),
+            BackColor = ControlBg,
+            HoverBackColor = ControlHover,
+            EraseColor = HeaderBg,
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI Semibold", 9.5F)
         };
-        button.Click += (_, _) =>
-        {
-            if (tabIndex >= 0)
-            {
-                SelectTab(tabIndex);
-                return;
-            }
-
-            _log.Focus();
-            Append("Журнал активен.");
-        };
+        _tips.SetToolTip(button, $"{text} — Ctrl+{hotkey}");
+        button.Click += (_, _) => SelectTab(tabIndex);
         _navButtons.Add(button);
         return button;
     }
 
-    private static Control StatusPill(string text, Color marker)
+    private static Control StatusPill(string title, string text, Color marker)
     {
         // Ширину считаем по РЕАЛЬНОМУ измерению текста текущим шрифтом, а не по
         // «len*8» — та формула не знала про DPI и резала текст на 125/150%.
         var pill = new PillChip(text, marker)
         {
-            AutoFit = true,
-            Height = 32,
-            Margin = new Padding(9, 6, 0, 0)
+            Title = title,
+            AutoFit = true
         };
         pill.FitWidth();
         return pill;
     }
 
+    // Пилюля состояния макета 2.0: одна строка — цветная точка и значение. Подпись
+    // («Игровой диск», «Права») ушла в подсказку: значения в шапке и так говорящие
+    // («admin», «D: 812 ГБ свободно»), а двухэтажные пилюли съедали высоту шапки.
     private sealed class PillChip : Control
     {
         private Color _marker;
+        private float _spin;
+        private System.Windows.Forms.Timer? _spinTimer;
 
-        // Маркер и текст меняются на лету (живые пилюли: игровой диск, busy-индикатор).
         public Color Marker
         {
             get => _marker;
             set { _marker = value; Invalidate(); }
         }
 
-        // Подгонять ширину под текст текущим шрифтом. Для живых пилюль (диск/busy)
-        // ширина пересчитывается при каждой смене текста — иначе длинный текст
-        // («1863 ГБ свободно») упирался в фикс-ширину и резался.
         public bool AutoFit { get; set; }
+
+        // Подпись состояния — для подсказок и доступности; на самой пилюле не рисуется.
+        public string Title { get; set; } = "";
+
+        // Акцентная пилюля («работаю…»): рамка и текст цвета маркера, вместо точки спиннер.
+        public bool Accented { get; set; }
 
         public void FitWidth()
         {
-            var w = TextRenderer.MeasureText(Text, Font).Width + 44;
-            Width = Math.Max(96, w);
+            var value = TextRenderer.MeasureText(Text, Font).Width;
+            Width = Math.Max(60, value + 36);
             Parent?.PerformLayout();
         }
 
@@ -2007,9 +3653,41 @@ public partial class Form1 : Form
         {
             _marker = marker;
             Text = text;
+            Height = 30;
+            Margin = new Padding(8, 0, 0, 0);
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
-            Font = new Font("Segoe UI Semibold", 9F);
+            Font = new Font("Segoe UI Semibold", 8.5F);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (!Accented) { return; }
+
+            if (Visible)
+            {
+                _spinTimer ??= new System.Windows.Forms.Timer { Interval = 40 };
+                _spinTimer.Tick -= SpinTick;
+                _spinTimer.Tick += SpinTick;
+                _spinTimer.Start();
+            }
+            else
+            {
+                _spinTimer?.Stop();
+            }
+        }
+
+        private void SpinTick(object? sender, EventArgs e)
+        {
+            _spin = (_spin + 18f) % 360f;
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { _spinTimer?.Dispose(); }
+            base.Dispose(disposing);
         }
 
         protected override void OnTextChanged(EventArgs e)
@@ -2026,37 +3704,46 @@ public partial class Form1 : Form
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // Фон под скруглением — цвет шапки (пилюли живут только в ней).
+            using (var erase = new SolidBrush(HeaderBg))
+            {
+                g.FillRectangle(erase, ClientRectangle);
+            }
+
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
             using var path = RoundedRect(rect, Height / 2);
-            using (var fill = new LinearGradientBrush(rect, Surface2, Surface, LinearGradientMode.Vertical))
+            var baseFill = Accented ? DesignKit.Blend(_marker, Surface2, 0.14) : Surface2;
+            using (var fill = SmoothGradient(rect, Lift(baseFill, 0.05f), Sink(baseFill, 0.06f)))
             {
                 g.FillPath(fill, path);
             }
-            using (var pen = new Pen(Color.FromArgb(120, _marker.R, _marker.G, _marker.B), 1.2f))
-            {
-                g.DrawPath(pen, path);
-            }
 
-            var dotR = 7;
-            var dotY = (Height - dotR) / 2;
-            using (var glowPath = new GraphicsPath())
+            BevelEdge(g, path, rect, Accented ? _marker : Border);
+
+            if (Accented)
             {
-                glowPath.AddEllipse(11 - 4, dotY - 4, dotR + 8, dotR + 8);
-                using var glow = new PathGradientBrush(glowPath)
+                using var arc = new Pen(_marker, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawArc(arc, 11, (Height - 12) / 2f, 12, 12, _spin, 270);
+            }
+            else
+            {
+                const int dot = 8;
+                var cy = (Height - dot) / 2f;
+                // Светодиод: ореол + шарик с бликом.
+                RadialGlow(g, new RectangleF(12 - 5, cy - 5, dot + 10, dot + 10), _marker, 90);
+                using (var brush = new SolidBrush(_marker))
                 {
-                    CenterColor = Color.FromArgb(160, _marker),
-                    SurroundColors = [Color.FromArgb(0, _marker)]
-                };
-                g.FillPath(glow, glowPath);
-            }
-            using (var dot = new SolidBrush(_marker))
-            {
-                g.FillEllipse(dot, 11, dotY, dotR, dotR);
+                    g.FillEllipse(brush, 12, cy, dot, dot);
+                }
+
+                using var spec = new SolidBrush(Color.FromArgb(150, 255, 255, 255));
+                g.FillEllipse(spec, 12 + 1.6f, cy + 1.2f, 3f, 2.4f);
             }
 
-            var textRect = new Rectangle(26, 0, Width - 30, Height);
-            TextRenderer.DrawText(g, Text, Font, textRect, TextPrimary,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            var textRect = new Rectangle(Accented ? 28 : 26, 0, Width - 30, Height);
+            TextRenderer.DrawText(g, Text, Font, textRect, Accented ? _marker : TextPrimary,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 
@@ -2065,10 +3752,11 @@ public partial class Form1 : Form
         var card = new CardPanel
         {
             Dock = DockStyle.Fill,
-            AccentTop = Success,
-            AccentBottom = Accent2,
-            Padding = new Padding(20, 14, 12, 14),
-            Margin = new Padding(0, 8, 0, 0)
+            Padding = new Padding(14, 10, 10, 8),
+            // Правый отступ 4px: без него карточка на пиксели шире колонки сайдбара и
+            // её правая кромка срезается рамкой панели.
+            Margin = new Padding(0, 8, 4, 0),
+            AutoSize = false
         };
         _statusLabel = new Label
         {
@@ -2076,8 +3764,8 @@ public partial class Form1 : Form
             BackColor = Color.Transparent,
             ForeColor = TextMuted,
             Font = new Font("Segoe UI", 9F),
-            // TopLeft + AutoEllipsis: длинный путь ClientResources при MiddleLeft
-            // переносился на 5-7 строк и центрирование резало текст сверху И снизу.
+            // TopLeft + AutoEllipsis: длинный текст при MiddleLeft переносился
+            // на несколько строк и центрирование резало его сверху И снизу.
             AutoEllipsis = true,
             TextAlign = ContentAlignment.TopLeft
         };
@@ -2093,24 +3781,16 @@ public partial class Form1 : Form
             return;
         }
 
-        // В карточку — только ИМЯ папки ресурсов (полный путь не влезает в сайдбар
-        // ~156px и раздувал лейбл на 5-7 строк); полный путь — в тултипе.
-        var resources = _clientResources.Text.Trim();
-        var resourcesShort = string.IsNullOrWhiteSpace(resources)
-            ? "автопоиск"
-            : Path.GetFileName(resources.TrimEnd('\\', '/'));
-        if (string.IsNullOrWhiteSpace(resourcesShort))
-        {
-            resourcesShort = resources; // корень диска типа "D:\" — показываем как есть
-        }
-
+        // Карточка «Состояние» как в макете: заголовок + счётчики. Раньше было две строки и
+        // огромная пустота под ними — сайдбар выглядел недоделанным. «Рецептов» из макета
+        // сознательно НЕ добавлен: подсистема рецептов вырезана, счётчик показывал бы ноль
+        // от несуществующей функции.
         _statusLabel.Text =
-            "Система: " + (IsCurrentProcessAdministrator() ? "готово" : "нужен admin") + Environment.NewLine +
-            "ClientResources: " + resourcesShort + Environment.NewLine +
-            "Пакетов в каталоге: " + _catalogAll.Count;
-        _tips.SetToolTip(_statusLabel, string.IsNullOrWhiteSpace(resources)
-            ? "ClientResources ищутся автоматически"
-            : "ClientResources: " + resources);
+            "Состояние: " + (IsCurrentProcessAdministrator() ? "готово" : "нужен admin") + Environment.NewLine +
+            Environment.NewLine +
+            "Пакетов в каталоге       " + _catalogAll.Count + Environment.NewLine +
+            "Платформ известно        " + _platformsKnown + Environment.NewLine +
+            "Найдено на этом ПК       " + _platformsFoundHere;
     }
 
     private void SelectTab(int index)
@@ -2124,52 +3804,6 @@ public partial class Form1 : Form
         UpdateNavigation();
     }
 
-    // Только для dev-рендера (--render-ui): переключить вкладку из Program.
-    public void SelectTabForRender(int index) => SelectTab(index);
-
-    // Только для dev-рендера (--render-ui ... hover): выставить hover на всех
-    // кнопках, чтобы проверить отрисовку их углов в наведённом состоянии.
-    public void DevForceHoverForRender()
-    {
-        void Walk(Control c)
-        {
-            foreach (Control k in c.Controls)
-            {
-                if (k is RoundedButton rb)
-                {
-                    rb.ForceHoverForRender();
-                }
-
-                Walk(k);
-            }
-        }
-
-        Walk(this);
-    }
-
-    // Только для dev-рендера (--render-icon): нарисовать иконку в реальных мелких
-    // размерах (16/24/32/48) на шахматном фоне, чтобы оценить чёткость.
-    public static void RenderIconStripForDev(string path)
-    {
-        int[] sizes = { 16, 24, 32, 48, 64 };
-        var pad = 8;
-        var width = sizes.Sum() + pad * (sizes.Length + 1);
-        var height = sizes.Max() + pad * 2;
-        using var strip = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(strip))
-        {
-            g.Clear(Color.FromArgb(60, 60, 70));
-            var x = pad;
-            foreach (var size in sizes)
-            {
-                var y = pad + (sizes.Max() - size) / 2;
-                DrawLogo(g, new Rectangle(x, y, size, size));
-                x += size + pad;
-            }
-        }
-        strip.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-    }
-
     private void UpdateNavigation()
     {
         if (_tabs is null)
@@ -2181,17 +3815,15 @@ public partial class Form1 : Form
         {
             var index = button.Tag is int value ? value : -1;
             var active = index == _tabs.SelectedIndex;
-            button.ForeColor = active ? Color.White : TextMuted;
+            // Активный пункт: мягкая оранжевая подложка (accsoft), акцентный текст и
+            // полоска слева. Прежняя сплошная оранжевая плитка с бликом была самым ярким
+            // пятном окна и спорила с главными кнопками действий.
+            button.ForeColor = active ? Accent : TextPrimary;
             if (button is RoundedButton rounded)
             {
-                rounded.BackColor = active ? Accent : Color.FromArgb(32, 34, 39);
-                rounded.HoverBackColor = active ? Accent : Color.FromArgb(48, 50, 56);
-                rounded.GradientEnd = active ? Accent2 : Color.Empty;
-                rounded.BorderColor = Color.Empty;
-                rounded.HoverBorderColor = active ? Color.Empty : Color.FromArgb(120, Accent);
-                rounded.BorderThickness = active ? 0f : 1f;
-                rounded.Glow = active;
-                rounded.GlowColor = Accent;
+                rounded.BackColor = active ? AccentSoft : ControlBg;
+                rounded.HoverBackColor = active ? AccentSoft : ControlHover;
+                rounded.Indicator = active ? Accent : Color.Empty;
                 rounded.Invalidate();
             }
         }
@@ -2227,8 +3859,9 @@ public partial class Form1 : Form
                 BeginInvoke(() =>
                 {
                     _catalogAll.Clear();
-                    _catalogAll.AddRange(task.Result);
+                    _catalogAll.AddRange(task.Result.Found);
                     ApplyCatalogFilter();
+                    StartCatalogSizeScan(new List<string>(_catalogAll));
 
                     UpdateStatusCard();
                     if (verbose)
@@ -2237,6 +3870,14 @@ public partial class Form1 : Form
                             (_packageCatalog.Items.Count != _catalogAll.Count
                                 ? $" Показано по фильтру: {_packageCatalog.Items.Count}."
                                 : ""));
+                    }
+
+                    // Об обрыве говорим всегда, даже в тихом режиме: молчаливо урезанный
+                    // список читается как «это всё, что есть».
+                    if (task.Result.Truncated)
+                    {
+                        Warn("Скан прерван по лимиту просмотренных папок — показаны НЕ все пакеты. " +
+                             "Уберите слишком большую папку поиска или добавляйте папки поточнее (например D:\\Programs, а не весь диск).");
                     }
                 });
             }
@@ -2281,11 +3922,19 @@ public partial class Form1 : Form
 
     // Ищет папки с .portable\manifest.json ВНУТРИ указанных корней (папки поиска).
     // Глубина побольше (корни уже целевые), пропуск системных папок и junction.
-    private static List<string> FindPackagesInRoots(List<string> roots)
+    // Возвращает найденные пакеты и признак «скан упёрся в потолок».
+    //
+    // Бюджет раньше был ОДИН на все корни, а при его исчерпании обход прерывался целиком
+    // (break). Пользовательские корни идут первыми, поэтому один жирный корень (D:\ с
+    // workshop-ами и кэшами) съедал бюджет — и дефолтные D:\Programs / D:\Portable не
+    // сканировались вовсе. Наружу это выглядело как успех: «Найдено пакетов: N», просто
+    // собранных пакетов в списке не было. Теперь потолок свой на каждый корень, соседние
+    // корни не страдают, а факт обрыва доезжает до оператора.
+    private static (List<string> Found, bool Truncated) FindPackagesInRoots(List<string> roots)
     {
         var found = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var budget = 80000; // потолок просмотренных папок, чтобы скан не «убегал»
+        var truncated = false;
 
         foreach (var root in roots)
         {
@@ -2294,14 +3943,15 @@ public partial class Form1 : Form
                 continue;
             }
 
+            var budget = 20000; // потолок просмотренных папок НА КОРЕНЬ, чтобы скан не «убегал»
             ScanForManifest(root, 0, found, seen, ref budget, maxDepth: 7);
             if (budget <= 0)
             {
-                break;
+                truncated = true;
             }
         }
 
-        return found;
+        return (found, truncated);
     }
 
     private static void ScanForManifest(string dir, int depth, List<string> found, HashSet<string> seen, ref int budget, int maxDepth)
@@ -2375,7 +4025,13 @@ public partial class Form1 : Form
     // (обход дисков) делаем в фоне, в UI — только сводка.
     private void VerifyAllCatalogPackages()
     {
-        var paths = _packageCatalog.Items.Cast<object>().Select(o => o?.ToString()).Where(s => !string.IsNullOrWhiteSpace(s)).Cast<string>().ToList();
+        // Берём ВЕСЬ каталог, а не видимые строки. Раньше при активном фильтре проверялись
+        // только совпавшие пакеты, а итог рапортовал «Все пакеты целы» — оператор считал
+        // библиотеку здоровой, хотя большинство пакетов никто не смотрел.
+        var paths = _catalogAll
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         if (paths.Count == 0)
         {
             Warn("Каталог пуст — сначала «Сканировать» или «Добавить папку».");
@@ -2383,47 +4039,68 @@ public partial class Form1 : Form
         }
 
         Append($"⏳ Проверяю все пакеты каталога: {paths.Count}…");
+        var marks = new Dictionary<string, (PackageState State, int Errors)>(StringComparer.OrdinalIgnoreCase);
         RunBusy<(int Ok, int Bad)>(
             () =>
             {
                 var ok = 0; var bad = 0;
                 foreach (var p in paths)
                 {
+                    var name = Path.GetFileName(p.TrimEnd('\\'));
                     try
                     {
                         var report = PackageVerifier.Verify(p);
-                        if (report.HasErrors)
+                        marks[p] = (report.State, report.ErrorCount);
+                        switch (report.State)
                         {
-                            bad++;
-                            Append($"  ✖ {Path.GetFileName(p.TrimEnd('\\'))}: ПРОБЛЕМЫ ({report.Issues.Count(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase))})");
-                            foreach (var i in report.Issues.Where(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase)).Take(4))
-                            {
-                                Append($"      {i.Code}: {i.Message}");
-                            }
-                        }
-                        else
-                        {
-                            ok++;
-                            Append($"  ✔ {Path.GetFileName(p.TrimEnd('\\'))}: OK");
+                            case PackageState.Broken:
+                                bad++;
+                                Append($"  ✖ {name}: ПРОБЛЕМЫ ({report.ErrorCount})");
+                                foreach (var i in report.Issues.Where(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase)).Take(4))
+                                {
+                                    Append($"      {i.Code}: {i.Message}");
+                                }
+
+                                break;
+                            case PackageState.NotApplied:
+                                ok++;
+                                Append($"  … {name}: цел, но на этом ПК не применён");
+                                break;
+                            default:
+                                ok++;
+                                Append($"  ✔ {name}: OK");
+                                break;
                         }
                     }
                     catch (Exception ex)
                     {
                         bad++;
-                        Append($"  ✖ {p}: {ex.Message}");
+                        marks[p] = (PackageState.Broken, 1);
+                        Append($"  ✖ {name}: {ex.Message}");
                     }
                 }
 
                 return (ok, bad);
             },
-            res => Append(res.Bad == 0
-                ? $"✅ Все пакеты целы: {res.Ok}/{paths.Count}."
-                : $"⚠️ Итог: OK {res.Ok}, с проблемами {res.Bad} из {paths.Count}."));
+            res =>
+            {
+                foreach (var (path, mark) in marks)
+                {
+                    MarkCatalogPackage(path, mark.State, mark.Errors);
+                }
+
+                _settings.Save();
+                ApplyCatalogFilter();   // перерисовать колонки «Проверен» и «Состояние»
+                Append(res.Bad == 0
+                    ? $"✅ Все пакеты целы: {res.Ok}/{paths.Count} (непримененные тоже считаются целыми)."
+                    : $"⚠️ Итог: целых {res.Ok}, с настоящими проблемами {res.Bad} из {paths.Count}.");
+            });
     }
 
     private bool OpenSelectedCatalogPackage()
     {
-        if (_packageCatalog.SelectedItem is not string packagePath)
+        if (_packageCatalog.SelectedItems.Count == 0 ||
+            _packageCatalog.SelectedItems[0].Tag is not string packagePath)
         {
             Append("Каталог: сначала выберите пакет.");
             return false;
@@ -2625,13 +4302,6 @@ public partial class Form1 : Form
         return ms.ToArray();
     }
 
-    // Только для dev-флага --make-ico: записать многоразмерный .ico на диск.
-    public static void WriteIcoFile(string path)
-    {
-        using var fs = File.Create(path);
-        WriteIco(fs, IconSizes);
-    }
-
     private static void DrawLogo(Graphics graphics, Rectangle bounds)
     {
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -2642,8 +4312,8 @@ public partial class Form1 : Form
         // Тёплая плитка: насыщенный оранжево-янтарный градиент сверху-вниз.
         using (var tile = new LinearGradientBrush(
                    new Rectangle(bounds.X, bounds.Y, bounds.Width, Math.Max(1, bounds.Height)),
-                   Color.FromArgb(255, 196, 99),
-                   Color.FromArgb(243, 96, 52),
+                   Accent2,
+                   Color.FromArgb(200, 95, 34),
                    LinearGradientMode.Vertical))
         {
             graphics.FillPath(tile, clip);
@@ -2722,47 +4392,52 @@ public partial class Form1 : Form
         return path;
     }
 
+    // Знак в шапке (макет 2.0): плитка 38 px — мягкая оранжевая подложка, рамка акцента и
+    // два звена цепи. Прежняя глянцевая плитка с ореолом осталась только иконкой окна.
     private sealed class LogoMark : Control
     {
         public LogoMark()
         {
-            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+            BackColor = HeaderBg;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            // Рисуем строго внутри контрола — свечение не «срезается» о край.
-            e.Graphics.SetClip(ClientRectangle);
-
-            // Плитка строго КВАДРАТНАЯ и по центру. Оставляем поля под свечение,
-            // чтобы ни плитка, ни ореол не упирались в границу (раньше нижний край
-            // глоу жёстко обрезался и плитка выглядела «обрезанной»).
-            var side = Math.Max(1, Math.Min(Width, Height));
-            var box = Math.Max(1, (int)(side * 0.66f));
-            var x = (Width - box) / 2;
-            var y = (Height - box) / 2;
-            var cx = x + box / 2f;
-            var cy = y + box / 2f;
-
-            // Тёплое свечение — радиус меньше половины контрола, чтобы оно
-            // полностью затухало ДО края (без жёсткой линии обреза).
-            var glowR = Math.Min(box * 0.62f, Math.Min(Width, Height) / 2f - 1f);
-            if (glowR > 1f)
+            var g = e.Graphics;
+            g.Clear(HeaderBg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // Глянцевая «фишка» (2026-12-12): тень, выпуклое тело с градиентом акцента,
+            // блик сверху и тиснёный знак — единственный по-настоящему объёмный элемент
+            // шапки, на нём держится узнаваемость.
+            var body = new Rectangle(1, 0, Width - 3, Height - 3);
+            SoftShadow(g, body, 9, 2, 90);
+            using var path = RoundedRect(body, 9);
+            using (var fill = new LinearGradientBrush(new Rectangle(body.X, body.Y - 1, body.Width, body.Height + 2),
+                       Lift(Accent, 0.18f), Sink(Accent, 0.30f), LinearGradientMode.ForwardDiagonal))
             {
-                using var glowPath = new GraphicsPath();
-                glowPath.AddEllipse(cx - glowR, cy - glowR, glowR * 2, glowR * 2);
-                using var glow = new PathGradientBrush(glowPath)
-                {
-                    CenterColor = Color.FromArgb(110, 255, 140, 70),
-                    SurroundColors = [Color.FromArgb(0, 255, 140, 70)]
-                };
-                e.Graphics.FillPath(glow, glowPath);
+                g.FillPath(fill, path);
             }
 
-            DrawLogo(e.Graphics, new Rectangle(x, y, box, box));
+            // Блик: светлая «линза» в верхней половине.
+            var oldClip = g.Clip;
+            g.SetClip(path);
+            using (var glossPath = new GraphicsPath())
+            {
+                glossPath.AddEllipse(body.X - body.Width * 0.25f, body.Y - body.Height * 0.62f, body.Width * 1.5f, body.Height * 1.05f);
+                using var gloss = new LinearGradientBrush(new RectangleF(body.X, body.Y - 1, body.Width, body.Height * 0.5f + 2),
+                    Color.FromArgb(95, 255, 255, 255), Color.FromArgb(8, 255, 255, 255), LinearGradientMode.Vertical);
+                g.FillPath(gloss, glossPath);
+            }
+
+            g.Clip = oldClip;
+            BevelEdge(g, path, body, Lift(Accent, 0.1f));
+
+            var size = Math.Min(body.Width, body.Height) * 0.56f;
+            var glyph = new RectangleF(body.X + (body.Width - size) / 2f, body.Y + (body.Height - size) / 2f, size, size);
+            // Тиснение: светлая тень на пиксель ниже, тёмный знак поверх.
+            DesignKit.Glyph(g, "link", new RectangleF(glyph.X, glyph.Y + 1, glyph.Width, glyph.Height), Color.FromArgb(90, 255, 220, 190), 2.3f);
+            DesignKit.Glyph(g, "link", glyph, OnAccent, 2.3f);
         }
     }
 
@@ -2785,6 +4460,23 @@ public partial class Form1 : Form
         }
     }
 
+    /// <summary>
+    /// Вертикальный градиент без светлой полосы на краю.
+    /// </summary>
+    /// <remarks>
+    /// GDI+ на границе прямоугольника кисти повторяет НАЧАЛЬНЫЙ цвет градиента — из-за этого
+    /// поперёк активной кнопки меню шла светлая палочка ровно в одну строку пикселей (замер:
+    /// яркость 168 против 155 вокруг), а по краям карточек появлялись лишние светлые линии.
+    /// Лечится тем, что кисть строится на прямоугольнике на пиксель больше заливаемого, а
+    /// повтор отражается (TileFlipXY), — артефактная строка уходит за пределы видимого.
+    /// </remarks>
+    private static LinearGradientBrush SmoothGradient(Rectangle area, Color from, Color to,
+        LinearGradientMode mode = LinearGradientMode.Vertical)
+    {
+        var safe = new Rectangle(area.X - 1, area.Y - 1, Math.Max(1, area.Width + 2), Math.Max(1, area.Height + 2));
+        return new LinearGradientBrush(safe, from, to, mode) { WrapMode = WrapMode.TileFlipXY };
+    }
+
     private sealed class GradientGrid : TableLayoutPanel
     {
         public Color GradTop { get; set; } = Color.Black;
@@ -2804,6 +4496,73 @@ public partial class Form1 : Form
     }
 
     // Карточка: мягкая тень, скруглённые углы, лёгкий градиент тела и акцентная полоса слева.
+    /// <summary>Список сборок в палитре окна.</summary>
+    /// <remarks>
+    /// Обычному ComboBox со стилем DropDownList WinForms не даёт покрасить поле: BackColor
+    /// игнорируется, FlatStyle.Flat не спасает, а owner-draw не вызывается вовсе, пока список
+    /// пуст — именно так поле и оставалось почти чёрным (#0B0B0E) рядом с полем ввода
+    /// (#2C2C35). Поэтому рисуем поле целиком сами, а системе оставляем только выпадание.
+    /// </remarks>
+    private sealed class DarkComboBox : ComboBox
+    {
+        public DarkComboBox()
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            FlatStyle = FlatStyle.Flat;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint
+                | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        }
+
+        // Пустой список открывать незачем: Windows рисует пустой выпадающий блок системными
+        // (светлыми) цветами — на скриншотах это выглядело как белый прямоугольник посреди
+        // тёмного окна. Пока пакет не открыт, выбирать всё равно нечего.
+        protected override void OnDropDown(EventArgs e)
+        {
+            if (Items.Count == 0)
+            {
+                BeginInvoke(() => DroppedDown = false);
+                return;
+            }
+
+            base.OnDropDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            using (var back = new SolidBrush(BackColor))
+            {
+                g.FillRectangle(back, ClientRectangle);
+            }
+
+            using (var pen = new Pen(Border))
+            {
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+
+            var text = SelectedItem?.ToString() ?? "";
+            var textRect = new Rectangle(7, 0, Math.Max(1, Width - 30), Height);
+            TextRenderer.DrawText(g, text, Font, textRect, ForeColor,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left
+                | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            // Стрелка — та же приглушённая, что у остальных подписей: системная белая
+            // «галка» была единственным светлым пятном в тёмной карточке.
+            var cx = Width - 15f;
+            var cy = Height / 2f - 1f;
+            using var arrow = new SolidBrush(Enabled ? TextMuted : TextFaint);
+            g.FillPolygon(arrow, new[]
+            {
+                new PointF(cx - 4f, cy - 2f),
+                new PointF(cx + 4f, cy - 2f),
+                new PointF(cx, cy + 3f)
+            });
+        }
+    }
+
     private sealed class CardPanel : Panel
     {
         public Color AccentTop { get; set; } = Accent;
@@ -2819,47 +4578,160 @@ public partial class Form1 : Form
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            var backdrop = Parent?.BackColor ?? Bg;
-            using (var fill = new SolidBrush(backdrop))
+            // Фон под скруглением просим нарисовать РОДИТЕЛЯ, а не заливаем его BackColor.
+            // У градиентных панелей (сайдбар) BackColor остаётся цветом окна и на экране не
+            // появляется никогда — карточка закрашивала им свои углы, и на градиенте
+            // #1F1F26 торчал чёрный уголок #111115. Это и есть «чёрные боксы» на скриншотах.
+            var backdropDrawn = false;
+            if (Parent is not null)
             {
+                var state = g.Save();
+                try
+                {
+                    g.TranslateTransform(-Left, -Top);
+                    using var parentArgs = new PaintEventArgs(g, new Rectangle(Left, Top, Width, Height));
+                    InvokePaintBackground(Parent, parentArgs);
+                    backdropDrawn = true;
+                }
+                catch
+                {
+                    // родитель не умеет рисовать себя — останется заливка ниже
+                }
+                finally
+                {
+                    g.Restore(state);
+                }
+            }
+
+            if (!backdropDrawn)
+            {
+                using var fill = new SolidBrush(Parent?.BackColor ?? Bg);
                 g.FillRectangle(fill, ClientRectangle);
             }
 
-            var body = new Rectangle(2, 1, Math.Max(1, Width - 5), Math.Max(1, Height - 5));
+            // «Клубный оранж 2.0»: карточка плоская — сплошная заливка, скругление 12 и
+            // тонкая рамка цвета линий. Градиент тела, тень и оранжевая полоска слева из
+            // прошлой темы убраны: на каждой карточке полоска перетягивала взгляд с
+            // содержимого, а в макете акцент живёт только там, где надо нажать.
+            var body = new Rectangle(1, 1, Math.Max(1, Width - 4), Math.Max(1, Height - 4));
 
-            // Тонкая КОМПАКТНАЯ тень под нижним краем (без широкого размытого ореола,
-            // который «расплывал» границу карточки на тёмном фоне).
-            using (var shadowPath = RoundedRect(new Rectangle(body.X + 1, body.Y + 2, body.Width - 2, body.Height), 16))
-            using (var shadowPen = new Pen(Color.FromArgb(45, 0, 0, 0), 1.5f))
-            {
-                g.DrawPath(shadowPen, shadowPath);
-            }
-
-            using var path = RoundedRect(body, 16);
-            using (var bodyBrush = new LinearGradientBrush(body, SurfaceTop, SurfaceBottom, LinearGradientMode.Vertical))
+            // Объём (2026-12-12): мягкая тень в 3-пиксельном поле справа-снизу, которое
+            // карточка и так оставляла пустым, + кромка «свет сверху» и блик по верху.
+            // Тело остаётся сплошным — на нём лежат непрозрачные панели цвета Surface.
+            SoftShadow(g, body, 12);
+            using var path = RoundedRect(body, 12);
+            using (var bodyBrush = new SolidBrush(Surface))
             {
                 g.FillPath(bodyBrush, path);
             }
 
-            // Акцентная вертикальная полоска слева.
-            var barRect = new Rectangle(body.X + 9, body.Y + 14, 4, Math.Min(46, body.Height - 28));
-            using (var barPath = RoundedRect(barRect, 2))
-            using (var barBrush = new LinearGradientBrush(barRect, AccentTop, AccentBottom, LinearGradientMode.Vertical))
-            {
-                g.FillPath(barBrush, barPath);
-            }
-
-            // Чёткая граница (чуть плотнее, чтобы край был ясным, а не размытым).
-            using var border = new Pen(Color.FromArgb(180, Border.R, Border.G, Border.B), 1.4f);
-            g.DrawPath(border, path);
+            // Особая карточка (необратимые действия, состояние) окрашивает рамку своим цветом.
+            var edge = AccentTop == Accent ? Border : DesignKit.Blend(AccentTop, Surface, 0.55);
+            BevelEdge(g, path, body, edge);
+            TopGleam(g, body, 12, AccentTop == Accent ? 34 : 52);
         }
     }
 
     private sealed class RoundedButton : Button
     {
         private bool _hover;
+        private bool _pressed;
+
+        // Плавный hover (макет 2.0: transition .2s). Раньше цвет менялся скачком, и на
+        // ряду кнопок курсор «мигал» по ним. Одна общая анимация на всё окно: тикает только
+        // пока есть кнопки в движении, остальное время таймер стоит.
+        private float _t;
+        private static readonly HashSet<RoundedButton> Animating = [];
+        private static System.Windows.Forms.Timer? _animTimer;
+
+        /// <summary>Цвет текста под курсором (вторичные кнопки краснеют акцентом).</summary>
+        public Color HoverForeColor { get; set; } = Color.Empty;
+
+        /// <summary>Блик-«пробег» по главной кнопке под курсором, как в макете.</summary>
+        public bool Shine { get; set; }
+
+        /// <summary>Полоска-индикатор слева (активный пункт меню).</summary>
+        public Color Indicator { get; set; } = Color.Empty;
+
+        private void Animate()
+        {
+            Animating.Add(this);
+            if (_animTimer is null)
+            {
+                _animTimer = new System.Windows.Forms.Timer { Interval = 15 };
+                _animTimer.Tick += (_, _) => TickAll();
+            }
+
+            _animTimer.Start();
+        }
+
+        private static void TickAll()
+        {
+            foreach (var button in Animating.ToArray())
+            {
+                if (button.IsDisposed || !button.IsHandleCreated)
+                {
+                    Animating.Remove(button);
+                    continue;
+                }
+
+                var target = button._hover ? 1f : 0f;
+                button._t = button._t < target ? Math.Min(target, button._t + 0.12f) : Math.Max(target, button._t - 0.12f);
+                button.Invalidate();
+
+                // Пока на главной кнопке висит курсор, блик бежит — кнопку не отпускаем.
+                var shining = button.Shine && button._hover && button.Enabled;
+                if (Math.Abs(button._t - target) < 0.001f && !shining)
+                {
+                    Animating.Remove(button);
+                }
+            }
+
+            if (Animating.Count == 0)
+            {
+                _animTimer?.Stop();
+            }
+        }
+
+        private static Color Lerp(Color a, Color b, float t)
+        {
+            if (a == Color.Empty) { return b; }
+            if (b == Color.Empty) { return a; }
+            return Color.FromArgb(
+                (int)(a.A + (b.A - a.A) * t),
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
+        protected override void OnMouseDown(MouseEventArgs mevent)
+        {
+            _pressed = mevent.Button == MouseButtons.Left;
+            Invalidate();
+            base.OnMouseDown(mevent);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs mevent)
+        {
+            _pressed = false;
+            Invalidate();
+            base.OnMouseUp(mevent);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 
         public int Radius { get; set; } = 8;
+
+        /// <summary>Имя глифа из <see cref="DesignKit"/> — иконка слева внутри кнопки.</summary>
+        public string? Glyph { get; set; }
+
+        public Color GlyphColor { get; set; } = Color.Empty;
+        public float GlyphLeft { get; set; } = 18f;
+        public float GlyphSize { get; set; } = 16f;
+        public float GlyphWeight { get; set; } = 2.2f;
+
         public Color HoverBackColor { get; set; } = Color.Empty;
         public Color BorderColor { get; set; } = Color.Empty;
         public Color HoverBorderColor { get; set; } = Color.Empty;
@@ -2871,6 +4743,10 @@ public partial class Form1 : Form
         // Перенос на 2 строки вместо обрезки в «…» (для крупных кнопок-действий
         // с длинным текстом на узком окне).
         public bool Multiline { get; set; }
+
+        // Номер режима справа в кнопке сайдбара (макет v3). Раньше номер стоял в тексте
+        // («① Создать пакет») и на узкой кнопке обрезался вместе с названием.
+        public string Badge { get; set; } = "";
 
         public RoundedButton()
         {
@@ -2890,22 +4766,16 @@ public partial class Form1 : Form
         protected override void OnMouseEnter(EventArgs e)
         {
             _hover = true;
-            Invalidate();
+            Animate();
             base.OnMouseEnter(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             _hover = false;
-            Invalidate();
+            _pressed = false;
+            Animate();
             base.OnMouseLeave(e);
-        }
-
-        // Только для dev-рендера: показать кнопку в наведённом состоянии.
-        public void ForceHoverForRender()
-        {
-            _hover = true;
-            Invalidate();
         }
 
         // Углы скруглённой кнопки больше НЕ вырезаем через Region — он давал
@@ -2938,8 +4808,25 @@ public partial class Form1 : Form
                 return;
             }
 
-            var flat = EraseColor != Color.Empty ? EraseColor : (Parent?.BackColor ?? BackColor);
-            if (flat.A == 0) { flat = Bg; }
+            // Ищем ближайшего родителя с непрозрачным фоном. Раньше брали фон прямого
+            // родителя: у контейнеров кнопочных рядов он Transparent, подстановка падала
+            // на цвет окна — и углы кнопок на карточке рисовались тёмными квадратами.
+            // Именно это выглядело как «чёрные боксы по краям кнопок».
+            var flat = EraseColor;
+            if (flat == Color.Empty || flat.A == 0)
+            {
+                flat = Color.Empty;
+                for (var c = Parent; c != null; c = c.Parent)
+                {
+                    if (c.BackColor.A != 0)
+                    {
+                        flat = c.BackColor;
+                        break;
+                    }
+                }
+            }
+
+            if (flat == Color.Empty || flat.A == 0) { flat = BackColor.A != 0 ? BackColor : Bg; }
             using var solid = new SolidBrush(flat);
             g.FillRectangle(solid, ClientRectangle);
         }
@@ -2952,13 +4839,82 @@ public partial class Form1 : Form
             PaintBackdrop(g);
 
             var rect = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+
+            // «Клавиша» (2026-12-12): у настоящих кнопок (с рамкой или главных) под телом
+            // лежит тёмный уступ в 2 px — кнопка выглядит приподнятой, а при нажатии тело
+            // опускается на уступ, как физическая клавиша. Пункты меню и «ссылки» без
+            // рамки остаются плоскими: им объём ни к чему.
+            var depth = Enabled && Indicator == Color.Empty && Height >= 24
+                && (BorderThickness > 0 || Shine || Glow || GradientEnd != Color.Empty);
+            var ledge = Rectangle.Empty;
+            if (depth)
+            {
+                ledge = new Rectangle(rect.X, rect.Y + 2, rect.Width, rect.Height - 2);
+                rect = new Rectangle(rect.X, rect.Y + (_pressed ? 2 : 0), rect.Width, rect.Height - 2);
+            }
+            else if (_pressed && Enabled)
+            {
+                // Нажатие — кнопка чуть «проседает» (scale .965 в макете): на пиксель-два внутрь.
+                rect.Inflate(-Math.Max(1, Width / 60), -Math.Max(1, Height / 30));
+            }
+
             var radius = Math.Min(Radius, Math.Max(1, Math.Min(rect.Width, rect.Height) / 2));
             using var path = RoundedRect(rect, radius);
 
-            var fillColor = _hover && HoverBackColor != Color.Empty ? HoverBackColor : BackColor;
-            if (GradientEnd != Color.Empty)
+            // Выключенная кнопка должна ВЫГЛЯДЕТЬ выключенной. Своя отрисовка не знала про
+            // Enabled: залитая оранжевым кнопка оставалась залитой и звала нажать, а нажатие
+            // молча игнорировалось — хуже, чем ошибка в журнале.
+            if (!Enabled)
             {
-                using var fill = new LinearGradientBrush(rect, fillColor, GradientEnd, LinearGradientMode.ForwardDiagonal);
+                // Выключенная кнопка должна быть ПЛОСКОЙ, а не тёмной дырой в карточке.
+                // Замер пикселей: заливка была #1B1B21 при фоне карточки #25252D — то есть
+                // темнее окружения, и ряд неактивных кнопок читался как чёрные провалы.
+                // Теперь она чуть светлее карточки: видно, что это кнопка, но не зовёт нажать.
+                using var offFill = new SolidBrush(DisabledFill);
+                g.FillPath(offFill, path);
+                using var offPen = new Pen(DisabledEdge, 1f);
+                g.DrawPath(offPen, path);
+                var offRect = new Rectangle(rect.X + Padding.Left, rect.Y,
+                    Math.Max(1, rect.Width - Padding.Left - Padding.Right), rect.Height);
+                // Те же правила переноса, что и у включённой кнопки: без WordBreak
+                // двухстрочные подписи обрезались в «Шаг 1 — снимок и уста…».
+                var offFlags = TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter
+                    | TextFormatFlags.NoPrefix;
+                offFlags |= Multiline
+                    ? TextFormatFlags.WordBreak
+                    : TextFormatFlags.EndEllipsis | TextFormatFlags.WordEllipsis;
+                TextRenderer.DrawText(g, Text, Font, offRect, DisabledText, offFlags);
+                if (!string.IsNullOrEmpty(Glyph))
+                {
+                    DesignKit.Glyph(g, Glyph,
+                        new RectangleF(GlyphLeft, (Height - GlyphSize) / 2f, GlyphSize, GlyphSize),
+                        DisabledText, GlyphWeight);
+                }
+
+                return;
+            }
+
+            var fillColor = HoverBackColor != Color.Empty ? Lerp(BackColor, HoverBackColor, _t) : BackColor;
+            var edgeColor = HoverBorderColor != Color.Empty ? Lerp(BorderColor, HoverBorderColor, _t) : BorderColor;
+            if (depth)
+            {
+                var ledgeColor = edgeColor != Color.Empty && BorderThickness > 0
+                    ? Sink(edgeColor, 0.30f)
+                    : Sink(fillColor, 0.45f);
+                using var ledgePath = RoundedRect(ledge, radius);
+                using var ledgeBrush = new SolidBrush(ledgeColor);
+                g.FillPath(ledgeBrush, ledgePath);
+            }
+
+            if (depth && GradientEnd == Color.Empty)
+            {
+                // Свет сверху: верх тела светлее, низ темнее — выпуклая поверхность.
+                using var fill = SmoothGradient(rect, Lift(fillColor, 0.10f), Sink(fillColor, 0.08f));
+                g.FillPath(fill, path);
+            }
+            else if (GradientEnd != Color.Empty)
+            {
+                using var fill = SmoothGradient(rect, fillColor, GradientEnd, LinearGradientMode.ForwardDiagonal);
                 g.FillPath(fill, path);
             }
             else
@@ -2974,20 +4930,81 @@ public partial class Form1 : Form
                 using var clip = RoundedRect(rect, radius);
                 var oldClip = g.Clip;
                 g.SetClip(clip);
-                using (var gloss = new LinearGradientBrush(glossRect,
-                           Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                using (var gloss = SmoothGradient(glossRect,
+                           Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)))
                 {
                     g.FillRectangle(gloss, glossRect);
                 }
                 g.Clip = oldClip;
             }
 
-            var borderColor = _hover && HoverBorderColor != Color.Empty ? HoverBorderColor : BorderColor;
+            // Блик: светлая диагональная полоса пробегает по главной кнопке под курсором.
+            if (Shine && _hover)
+            {
+                var phase = (Environment.TickCount64 % 1100) / 1100f;
+                var bandX = rect.Right + rect.Width * 0.3f - phase * rect.Width * 1.6f;
+                var band = new RectangleF(bandX - rect.Height, rect.Y, rect.Height * 2.2f, rect.Height);
+                var oldClip = g.Clip;
+                g.SetClip(path);
+                using (var shine = new LinearGradientBrush(new RectangleF(band.X - 1, band.Y, band.Width + 2, band.Height),
+                           Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 20f))
+                {
+                    shine.InterpolationColors = new ColorBlend
+                    {
+                        Colors = [Color.FromArgb(0, 255, 255, 255), Color.FromArgb((int)(80 * _t), 255, 255, 255), Color.FromArgb(0, 255, 255, 255)],
+                        Positions = [0f, 0.5f, 1f]
+                    };
+                    g.FillRectangle(shine, band);
+                }
+
+                g.Clip = oldClip;
+            }
+
+            var borderColor = edgeColor;
             if (borderColor != Color.Empty && BorderThickness > 0)
             {
-                using var pen = new Pen(borderColor, BorderThickness);
-                g.DrawPath(pen, path);
+                if (depth)
+                {
+                    BevelEdge(g, path, rect, borderColor, BorderThickness);
+                }
+                else
+                {
+                    using var pen = new Pen(borderColor, BorderThickness);
+                    g.DrawPath(pen, path);
+                }
             }
+
+            if (depth)
+            {
+                // Блик по верхней кромке: на оранжевой кнопке ярче, на тёмной — еле заметно.
+                TopGleam(g, rect, radius, BorderThickness > 0 ? 40 : 110);
+            }
+
+            // Индикатор активного пункта меню: полоска 3×18 у левого края (макет 2.0).
+            if (Indicator != Color.Empty)
+            {
+                // Свечение от полоски внутрь кнопки — «подсвеченный» активный режим.
+                var oldGlowClip = g.Clip;
+                g.SetClip(path);
+                RadialGlow(g, new RectangleF(rect.X - rect.Height, rect.Y - rect.Height * 0.6f,
+                    rect.Height * 2.6f, rect.Height * 2.2f), Indicator, 70);
+                g.Clip = oldGlowClip;
+
+                using var bar = new SolidBrush(Indicator);
+                using var barPath = RoundedRect(new Rectangle(rect.X, rect.Y + (rect.Height - 18) / 2, 3, 18), 1);
+                g.FillPath(bar, barPath);
+            }
+
+            // Фокус с клавиатуры — кольцо акцента. Раньше Tab по кнопкам был невидим совсем:
+            // своя отрисовка не показывала фокус, и оператор без мыши не знал, что нажмёт Enter.
+            if (Focused && ShowFocusCues)
+            {
+                using var ringPath = RoundedRect(Rectangle.Inflate(rect, -2, -2), Math.Max(1, radius - 2));
+                using var ring = new Pen(Accent, 1.6f);
+                g.DrawPath(ring, ringPath);
+            }
+
+            var textColor = HoverForeColor != Color.Empty ? Lerp(ForeColor, HoverForeColor, _t) : ForeColor;
 
             var flags = TextFormatFlags.VerticalCenter;
             if (Multiline)
@@ -3002,12 +5019,34 @@ public partial class Form1 : Form
                     : TextFormatFlags.HorizontalCenter;
             }
 
+            var badgeWidth = 0;
+            if (!string.IsNullOrEmpty(Badge))
+            {
+                badgeWidth = 22;
+                using var badgeFont = new Font("Consolas", 9F, FontStyle.Bold);
+                var badgeRect = new Rectangle(rect.Right - Padding.Right - badgeWidth, rect.Y, badgeWidth, rect.Height);
+                TextRenderer.DrawText(g, Badge, badgeFont, badgeRect,
+                    Color.FromArgb(150, ForeColor.R, ForeColor.G, ForeColor.B),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+            }
+
             var textRect = new Rectangle(
                 rect.X + Padding.Left,
                 rect.Y,
-                Math.Max(1, rect.Width - Padding.Left - Padding.Right),
+                Math.Max(1, rect.Width - Padding.Left - Padding.Right - badgeWidth),
                 rect.Height);
-            TextRenderer.DrawText(g, Text, Font, textRect, ForeColor, flags);
+            TextRenderer.DrawText(g, Text, Font, textRect, textColor, flags);
+
+            // Иконка внутри кнопки (как в макете состояний). Рисуем здесь, а не через
+            // событие Paint: OnPaint кнопки не вызывает base.OnPaint, поэтому подписка
+            // на Paint снаружи не срабатывала вовсе — иконки просто не появлялись.
+            if (!string.IsNullOrEmpty(Glyph))
+            {
+                DesignKit.Glyph(g, Glyph,
+                    new RectangleF(GlyphLeft, (Height - GlyphSize) / 2f, GlyphSize, GlyphSize),
+                    GlyphColor == Color.Empty ? textColor : GlyphColor,
+                    GlyphWeight);
+            }
         }
     }
 
@@ -3060,10 +5099,43 @@ public partial class Form1 : Form
 
         if (string.IsNullOrWhiteSpace(_portableRoot.Text))
         {
+            var disk = PreferredGameDisk();
+            var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+            var onSystemDisk = string.Equals(
+                Path.GetPathRoot(disk)?.TrimEnd('\\'),
+                systemRoot.TrimEnd('\\'),
+                StringComparison.OrdinalIgnoreCase);
+
             _updatingDestination = true;
-            _portableRoot.Text = Path.Combine(PreferredGameDisk(), "Programs", SafeFolderName(_appName.Text));
+            _portableRoot.Text = Path.Combine(disk, "Programs", SafeFolderName(_appName.Text));
             _updatingDestination = false;
-            Append("«Куда собрать» не было указано — подставил игровой диск: " + _portableRoot.Text);
+
+            // Отдельного игрового диска нет — PreferredGameDisk() отдаёт системный том. Молча
+            // собирать туда нельзя: на CCBOOT/diskless C: откатывается при перезагрузке, и вся
+            // миграция обнуляется, а данные лаунчера исчезают. Спрашиваем явно.
+            if (onSystemDisk)
+            {
+                Append("Внимание: отдельного игрового диска не найдено — предложен системный " + _portableRoot.Text);
+                var answer = MessageBox.Show(
+                    this,
+                    $"Игровой диск не найден, поэтому пакет будет собран на системном диске:\n{_portableRoot.Text}\n\n" +
+                    "На бездисковых клиентах (CCBOOT) системный диск откатывается при перезагрузке — " +
+                    "пакет и данные пропадут. Так можно собирать только для теста на этой машине.\n\n" +
+                    "Собрать на системном диске?",
+                    "Игрового диска нет",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (answer != DialogResult.Yes)
+                {
+                    Append("Сборка отменена: укажите папку на постоянном (игровом) диске в поле «Куда собрать».");
+                    _portableRoot.Focus();
+                    return false;
+                }
+            }
+            else
+            {
+                Append("«Куда собрать» не было указано — подставил игровой диск: " + _portableRoot.Text);
+            }
         }
 
         return true;
@@ -3201,10 +5273,62 @@ public partial class Form1 : Form
         // Раннее: проверяем назначение/имя ДО снимка и запуска установщика,
         // чтобы пользователь не установил программу впустую (раньше ошибка вылезала
         // только на Шаге 2).
-        if (string.IsNullOrWhiteSpace(_installerPath.Text))
+        // Пустое поле установщика — это НЕ ошибка, а второй законный сценарий, и он покрывает
+        // всё, чего не умеют спец-профили: инди из zip, портабл-сборки, игру, которую качают
+        // ВНУТРИ уже собранного лаунчера. Снимок «до» → оператор делает что угодно руками →
+        // «Шаг 2» забирает всё, что появилось. Имени папки при этом знать не надо, поэтому
+        // способ работает с программами, о которых линкер никогда не слышал.
+        var watchOnly = string.IsNullOrWhiteSpace(_installerPath.Text);
+        if (watchOnly)
         {
-            Warn("Укажите путь к установщику (кнопка «...») или URL.");
-            return;
+            var answer = MessageBox.Show(
+                this,
+                "Файл установщика не указан.\n\n" +
+                "Сделать снимок системы и дать вам поставить программу самому? Подойдёт для " +
+                "программ из архива, портабл-сборок и для игры, которую вы скачаете внутри " +
+                "уже собранного лаунчера.\n\n" +
+                "Порядок: снимок сейчас → вы ставите или качаете → «Шаг 2 — собрать портабл».\n\n" +
+                "Сделать снимок?",
+                "Снимок без установщика",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (answer != DialogResult.Yes)
+            {
+                // Кнопки «...» на экране нет — она называется «Выбрать» (поймано проверкой
+                // текстов визуального теста).
+                Warn("Укажите файл установщика — кнопка «Выбрать» рядом с полем — или вставьте ссылку.");
+                return;
+            }
+        }
+
+        // Снимок «до установки» живёт только в памяти и восстановлению не подлежит. Кнопка
+        // «Шаг 1» остаётся активной и после установки (это нужно для честного рестарта), но
+        // раньше повторное нажатие МОЛЧА затирало снимок уже установленной системой — и
+        // «Шаг 2» падал с «новых папок не найдено», уводя оператора в неверную диагностику.
+        // Тот же гард стоит в StartGameRegistryCapture, здесь его просто забыли.
+        if (_snapshot is not null)
+        {
+            var again = MessageBox.Show(
+                this,
+                "Снимок «до установки» уже сделан.\n\n" +
+                "Повторный «Шаг 1» сотрёт его и снова запустит установщик — поверх уже установленной " +
+                "программы. Собрать пакет по старому снимку после этого будет нельзя.\n\n" +
+                "Если программа уже установлена — нажмите «Шаг 2 — собрать портабл».\n\n" +
+                "Всё равно начать заново?",
+                "Снимок уже есть",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+
+            if (again != DialogResult.Yes)
+            {
+                Append("Шаг 1 отменён: прежний снимок сохранён, нажмите «Шаг 2 — собрать портабл».");
+                return;
+            }
+
+            // Без кавычек: закавыченный текст проверка сообщений считает ссылкой на элемент окна.
+            Append("Внимание: прежний снимок системы заменён новым — старый потерян.");
         }
 
         if (!EnsureBuildTargetReady())
@@ -3214,14 +5338,16 @@ public partial class Form1 : Form
 
         var input = _installerPath.Text.Trim();
         var appName = _appName.Text.Trim();
-        Append("⏳ Готовлю установщик и снимок папок…");
+        Append(watchOnly
+            ? "⏳ Снимаю состояние папок (установщик не нужен)…"
+            : "⏳ Готовлю установщик и снимок папок…");
 
         // Скачивание установщика и снимок ФС — в фоне, чтобы окно не зависало.
         RunBusy<(string Installer, InstallSnapshot Snapshot)>(
             () =>
             {
-                var installer = ResolveInstallerPath(input, appName);
-                if (!File.Exists(installer))
+                var installer = watchOnly ? "" : ResolveInstallerPath(input, appName);
+                if (!watchOnly && !File.Exists(installer))
                 {
                     throw new FileNotFoundException("Установщик не найден.", installer);
                 }
@@ -3231,14 +5357,26 @@ public partial class Form1 : Form
             },
             result =>
             {
-                _installerPath.Text = result.Installer;
                 _snapshot = result.Snapshot;
+                _snapshotWithoutInstaller = watchOnly;
+
+                if (watchOnly)
+                {
+                    // Кнопка называется «Шаг 2 — собрать портабл», а не «2. Собрать после
+                    // установки»: оператор искал бы на экране то, чего там нет.
+                    Append("Снимок сделан. Теперь поставьте программу, распакуйте архив или скачайте игру в лаунчере — потом нажмите «Шаг 2 — собрать портабл».");
+                    Append("Линкер заберёт всё, что появится: имя папки знать не нужно.");
+                    UpdateActionStates();
+                    return;
+                }
+
+                _installerPath.Text = result.Installer;
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = result.Installer,
                     UseShellExecute = true
                 });
-                Append("Установщик запущен. Установите программу как обычно, потом нажмите «2. Собрать после установки».");
+                Append("Установщик запущен. Установите программу как обычно, потом нажмите «Шаг 2 — собрать портабл».");
             });
     }
 
@@ -3293,7 +5431,7 @@ public partial class Form1 : Form
         {
             if (_snapshot is null)
             {
-                Append("ОШИБКА: Сначала нажмите «Шаг 1 — снимок и запустить установщик».");
+                Append("ОШИБКА: Сначала нажмите «Шаг 1 — снимок и установщик».");
                 return;
             }
 
@@ -3309,6 +5447,9 @@ public partial class Form1 : Form
 
             var snapshot = _snapshot;
             var request = BuildRequest();
+            // См. TakeAllNewFolders: в режиме «ставлю сам» отбор по имени пакета отменяется,
+            // иначе способ не работает там, ради чего сделан (инди, архивы, игра в лаунчере).
+            request.TakeAllNewFolders = _snapshotWithoutInstaller;
             Append("⏳ Собираю портабл из установленной программы…");
             RunBusy(
                 () => AutoPortableBuilder.BuildFromSnapshot(snapshot, request, Append),
@@ -3330,9 +5471,18 @@ public partial class Form1 : Form
     private void BuildFromInstalledFolder()
     {
         var main = _mainFolder.Text.Trim();
-        if (!Directory.Exists(main))
+        if (string.IsNullOrWhiteSpace(main))
         {
             Append("ОШИБКА: Укажите главную папку уже установленной программы.");
+            return;
+        }
+
+        // Поле заполнено, а папки нет — типично для отвалившегося игрового диска. Прежний
+        // текст «Укажите главную папку» в этом случае врал: путь-то указан, оператор смотрел
+        // на заполненное поле и не понимал, чего от него хотят.
+        if (!Directory.Exists(main))
+        {
+            Append($"ОШИБКА: папка не найдена — {main}. Проверьте, подключён ли диск, и укажите папку заново.");
             return;
         }
 
@@ -3389,6 +5539,23 @@ public partial class Form1 : Form
                 return;
             }
         }
+        else if (Directory.Exists(dest) && ConfigStore.HasHiddenManifest(dest))
+        {
+            // Пересборка поверх СВОЕГО пакета проверкой выше не ловится (там речь о чужих
+            // данных), а последствие серьёзное: манифест переписывается заново. Правила
+            // прошлой сборки теперь переносятся (CarryOverPreviousLinks), но оператор всё
+            // равно должен понимать, что пересобирает существующий пакет, а не создаёт новый.
+            var rebuild = MessageBox.Show(this,
+                $"В папке «{dest}» уже есть собранный пакет.\n\n" +
+                "Пересборка перезапишет его манифест: правила прошлой сборки, чьи данные лежат в пакете, " +
+                "сохранятся, но список сборок и запуск будут пересозданы.\n\nПересобрать?",
+                "Пакет уже собран", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (rebuild != DialogResult.Yes)
+            {
+                Append("Отменено: существующий пакет не тронут.");
+                return;
+            }
+        }
 
         if (!TryConfirmAutoApply())
         {
@@ -3415,6 +5582,7 @@ public partial class Form1 : Form
         _busy = true;
         Cursor = Cursors.WaitCursor;
         SetBusyIndicator(true);
+        Exception? failure = null;
         try
         {
             var result = await Task.Run(work);
@@ -3426,7 +5594,12 @@ public partial class Form1 : Form
         }
         catch (Exception ex)
         {
+            // В журнал оператора — только сообщение. Полный стек .NET занимал весь экран
+            // и прятал строки о том, что реально произошло (живой прогон 2026-08-29);
+            // для разбора он всё равно пишется в чёрный ящик.
             Append("ОШИБКА: " + ex.Message);
+            Program.AppendCrashLog("операция завершилась ошибкой: " + ex);
+            failure = ex;
         }
         finally
         {
@@ -3434,6 +5607,17 @@ public partial class Form1 : Form
             Cursor = Cursors.Default;
             SetBusyIndicator(false);
             onFinally?.Invoke();
+            // Операция могла изменить предусловия: снимок сделан, пакет собран, откат снял
+            // ссылки. Пересчитываем здесь, чтобы каждая новая кнопка не заводила свой вызов.
+            UpdateActionStates();
+        }
+
+        // Экран ошибки показываем ПОСЛЕ finally: он модальный, а до его закрытия должны
+        // сняться занятость и оверлей прогресса — иначе «Повторить» упрётся в «операция уже
+        // выполняется», а прогресс останется висеть поверх окна.
+        if (failure is not null)
+        {
+            ShowOperationError(failure, () => RunBusy(work, onSuccess, onFinally));
         }
     }
 
@@ -3456,6 +5640,16 @@ public partial class Form1 : Form
 
     private bool TryConfirmAutoApply()
     {
+        // Гард «уже идёт операция» ДО показа диалога. Раньше он стоял внутри RunBusy, то есть
+        // ПОСЛЕ подтверждения: оператор жал «Сделать всё» второй раз, видел вопрос про
+        // необратимость, отвечал «Да», получал в журнал «Подождите…», при этом оверлей ПЕРВОЙ
+        // операции гасился, а её финальное «Готово» читалось как результат своего клика.
+        if (_busy)
+        {
+            Warn("Операция уже выполняется. Дождитесь строки «Готово» в журнале и повторите.");
+            return false;
+        }
+
         var result = MessageBox.Show(
             this,
             "Данные будут ПЕРЕМЕЩЕНЫ (не скопированы) в portable-папку, а на прежних путях останутся junction-ссылки.\n\n" +
@@ -3474,8 +5668,6 @@ public partial class Form1 : Form
             AppName = _appName.Text.Trim(),
             PortableRoot = _portableRoot.Text.Trim(),
             MainFolder = _mainFolder.Text.Trim(),
-            ClientResourcesRoot = _clientResources.Text.Trim(),
-            SharedResourcesRoot = _sharedResources.Text.Trim(),
             ApplyAfterBuild = true
         };
     }
@@ -3484,7 +5676,13 @@ public partial class Form1 : Form
     {
         _packageFolder.Text = result.PackageFolder;
         LoadPackage();
+
+        // Сразу переводим на вкладку, где с пакетом работают дальше. Иначе оператор остаётся
+        // на «Создать пакет», видит, что на других вкладках «ничего не появилось», и не
+        // понимает, что пакет уже открыт: связи между вкладками на экране не видно.
+        SelectTab(1);
         Append($"Portable-папка готова: {result.PackageFolder}");
+        Append("Пакет открыт на вкладке «② Применить / Проверить» — там проверка, применение и откат.");
     }
 
     private void LoadPackage()
@@ -3494,6 +5692,10 @@ public partial class Form1 : Form
         {
             var packageInput = _packageFolder.Text.Trim();
             _config = null; // при неудачной загрузке не должен остаться СТАРЫЙ пакет
+            // Список сборок чистим здесь же, а не после успешной загрузки: иначе на битом
+            // пакете оставался список ПРЕДЫДУЩЕГО — путь в поле новый, сборки чужие, и
+            // оператор считал пакет открытым, не понимая, почему кнопки серые.
+            _builds.Items.Clear();
             _config = ConfigStore.Load(packageInput);
             var packageRoot = ConfigStore.ResolvePortableRoot(packageInput);
             _packageFolder.Text = packageRoot;
@@ -3507,7 +5709,6 @@ public partial class Form1 : Form
                 Append($"Legacy profiles.json перенесен в скрытый manifest: {manifestPath}");
             }
 
-            _builds.Items.Clear();
             foreach (var build in _config.Profiles)
             {
                 _builds.Items.Add(build.Name);
@@ -3522,11 +5723,16 @@ public partial class Form1 : Form
         }
         catch (Exception ex)
         {
-            Append("ОШИБКА: " + ex.Message);
+            // Пустое поле — не ошибка, а «вы ещё ничего не выбрали»: техническое
+            // «Путь к настройкам пустой» здесь ничего не объясняло.
+            Append(string.IsNullOrWhiteSpace(_packageFolder.Text)
+                ? "Пакет не открыт: укажите папку пакета и нажмите «Открыть пакет»."
+                : "ОШИБКА: " + ex.Message);
         }
         finally
         {
             _loadingPackage = false;
+            UpdateActionStates();
         }
     }
 
@@ -3534,9 +5740,20 @@ public partial class Form1 : Form
     {
         try
         {
+            // Занятость проверяем ДО показа оверлея. Раньше «План» и «Пересобрать Run.bat»
+            // гарда не имели: они успевали вызвать ShowZipProgress (он сбрасывает проценты,
+            // объём и время старта), а RunBusy, увидев _busy, звал onFinally = HideZipProgress
+            // и гасил карточку прогресса ЧУЖОЙ, ещё работающей операции. Оператор посреди
+            // переноса 60 ГБ видел, как прогресс и ETA исчезли, и решал, что всё зависло.
+            if (_busy)
+            {
+                Warn("Операция уже выполняется. Дождитесь «Готово» в журнале и повторите.");
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(_packageFolder.Text))
             {
-                Warn("Сначала укажите portable-папку пакета (поле «Portable-папка»).");
+                Warn("Сначала укажите папку пакета в поле «Папка пакета» — или выберите пакет в «Библиотеке».");
                 return;
             }
 
@@ -3550,7 +5767,18 @@ public partial class Form1 : Form
                     return;
                 }
 
+                // Раньше молча брали Profiles[0]: в пакете с несколькими сборками необратимое
+                // действие применялось к ПЕРВОЙ, и нигде не было видно к какой именно
+                // (read-only кнопки в том же состоянии требуют выбрать сборку, а CLI от этого
+                // защищается явно). Если сборка одна — берём её, иначе просим выбрать.
+                if (_config.Profiles.Count > 1)
+                {
+                    Warn("В пакете несколько сборок. Нажмите «Открыть папку» и выберите нужную в списке «Сборка» — иначе неясно, к какой применять.");
+                    return;
+                }
+
                 name = _config.Profiles[0].Name;
+                Append($"Сборка не выбрана — в пакете она одна: «{name}».");
             }
 
             var build = _config.FindProfile(name);
@@ -3564,12 +5792,136 @@ public partial class Form1 : Form
                     return;
                 }
             }
+            else if (apply && mode is OperationMode.Registry)
+            {
+                // Импорт reg меняет ЖИВОЙ реестр под админом и отката не имеет, а рядом есть
+                // кнопка «Открыть reg», которая предлагает оператору класть туда свои файлы.
+                // Раньше это делалось одним кликом без вопроса.
+                // (Проверка занятости не дублируется — она стоит в начале Run.)
+                var answer = MessageBox.Show(
+                    this,
+                    "Все .reg из пакета будут импортированы в реестр ЭТОЙ машины (под администратором).\n\n" +
+                    "Отката нет. Импортируйте только reg из пакетов, которые собрали сами.\n\n" +
+                    "Продолжить?",
+                    "Подтверждение — импорт реестра",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (answer != DialogResult.Yes)
+                {
+                    Append("Отменено пользователем.");
+                    return;
+                }
+            }
 
             var options = new ExecutionOptions(apply, mode);
-            ShowZipProgress(apply ? "Применяю изменения…" : "Считаю план…");
+            ShowZipProgress(apply ? "Выполняется — применение пакета" : "Считаю план…");
+            // Подписка на байтовый прогресс только на время операции (см. ByteProgress).
+            PortableEngine.ByteProgress = UpdateByteProgress;
             RunBusy(
-                () => PortableEngine.Execute(build, options, Append),
-                result => Append(result.Success ? "✔ Готово." : "✖ Завершено с ошибками — смотрите журнал (строки «ОШИБКА»)."),
+                () =>
+                {
+                    try { return PortableEngine.Execute(build, options, Append); }
+                    finally { PortableEngine.ByteProgress = null; }
+                },
+                // Итог не должен врать. При занятых исходных папках движок возвращает
+                // Success=false и список держателей, но НЕ пишет ни одной строки со словом
+                // «ОШИБКА» — оператор искал их в журнале, не находил и не понимал, что надо
+                // просто закрыть Steam и повторить. Теперь держатели названы прямо в итоге.
+                result =>
+                {
+                    Append(
+                        result.Success ? "✔ Готово."
+                        : result.BusyHolders is { Count: > 0 }
+                            ? $"✖ Не применено: файлы заняты ({string.Join(", ", result.BusyHolders)}). Закройте программы (или Stop.bat пакета) и повторите."
+                            : "✖ Завершено с ошибками — смотрите журнал (строки «ОШИБКА»).");
+
+                    // Применение меняет ссылки и реестр — прежний вердикт проверки больше
+                    // не описывает реальность (в том числе при частичном успехе).
+                    if (apply)
+                    {
+                        MarkVerifyCardStale();
+                    }
+                },
+                HideZipProgress);
+        }
+        catch (Exception ex)
+        {
+            Append("ОШИБКА: " + ex.Message);
+        }
+    }
+
+    // Откат пакета: снять junction и вернуть данные на исходные пути. Показываем сначала
+    // ПЛАН (ничего не меняя), и только после подтверждения — реальный возврат.
+    private void RestorePackage()
+    {
+        try
+        {
+            if (_busy)
+            {
+                Warn("Операция уже выполняется. Дождитесь «Готово» и повторите.");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(_packageFolder.Text))
+            {
+                Warn("Сначала укажите папку пакета в поле «Папка пакета» — или выберите пакет в «Библиотеке».");
+                return;
+            }
+
+            _config ??= ConfigStore.Load(_packageFolder.Text.Trim());
+            var name = _builds.SelectedItem?.ToString();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                if (_config.Profiles.Count == 0)
+                {
+                    Warn("В этой папке нет собранных пакетов.");
+                    return;
+                }
+
+                if (_config.Profiles.Count > 1)
+                {
+                    Warn("В пакете несколько сборок — нажмите «Открыть папку» и выберите нужную в списке «Сборка».");
+                    return;
+                }
+
+                name = _config.Profiles[0].Name;
+            }
+
+            var build = _config.FindProfile(name);
+
+            // Сначала план в журнал — оператор видит, что именно вернётся.
+            PortableEngine.Restore(build, apply: false, Append);
+
+            var answer = MessageBox.Show(
+                this,
+                $"Вернуть сборку «{name}» как было?\n\n" +
+                "• junction на путях Windows будут сняты\n" +
+                "• данные из пакета переедут обратно на исходные пути\n" +
+                "• реестр НЕ меняется (прежние значения ключей пакету неизвестны)\n\n" +
+                "План уже выведен в журнал. Продолжить?",
+                "Подтверждение — вернуть как было",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes)
+            {
+                Append("Откат отменён пользователем.");
+                return;
+            }
+
+            Append("⏳ Возвращаю данные на исходные пути…");
+            ShowZipProgress("Откат пакета…");
+            RunBusy(
+                () => PortableEngine.Restore(build, apply: true, Append),
+                result =>
+                {
+                    Append(result.Success
+                        ? "✔ Готово: данные возвращены. Папку пакета можно удалить, если всё на месте."
+                        : "✖ Откат завершён с ошибками — смотрите журнал (строки «ОШИБКА»).");
+
+                    // Откат снял junction и увёз данные — прежний вердикт устарел так же,
+                    // как после применения.
+                    MarkVerifyCardStale();
+                },
                 HideZipProgress);
         }
         catch (Exception ex)
@@ -3591,7 +5943,10 @@ public partial class Form1 : Form
 
         if (_config is null || string.IsNullOrWhiteSpace(_packageFolder.Text))
         {
-            Warn("Сначала откройте портабл-платформу на вкладке «Пакет» (кнопка «Открыть пакет»).");
+            // Вкладки «Пакет» на экране нет — так называется КАРТОЧКА внутри вкладки ②.
+            // Тот же рассинхрон, что был с несуществующим полем «Portable-папка».
+            Warn("Сначала откройте пакет платформы на вкладке «② Применить / Проверить» "
+                 + "(кнопка «Открыть пакет») — или выберите его в «Библиотеке».");
             return;
         }
 
@@ -3607,7 +5962,7 @@ public partial class Form1 : Form
             $"Мастер добавления игры «{_gameName.Text.Trim()}» в платформу.\n\n" +
             "1. Сейчас сделаю СНИМОК реестра (до установки).\n" +
             "2. Затем установите игру внутри платформы (Epic/Steam/EA…).\n" +
-            "3. После установки нажмите «2. Сохранить reg игры» — линкер найдёт новые ветки реестра, " +
+            "3. После установки нажмите «Шаг 2 — сохранить reg игры» — линкер найдёт новые ветки реестра, " +
             "сохранит их и пропишет в Run.bat (импорт при каждом старте).\n\n" +
             "Файлы игры: если ставите В папку лаунчера — едут сами; на отдельный диск — добавьте ссылку кнопкой «Ссылки».\n\n" +
             "Сделать снимок сейчас?",
@@ -3625,7 +5980,7 @@ public partial class Form1 : Form
             snapshot =>
             {
                 _regSnapshot = snapshot;
-                Append("✔ Снимок сделан. Установите игру внутри платформы, затем нажмите «2. Сохранить reg игры».");
+                Append("✔ Снимок сделан. Установите игру внутри платформы, затем нажмите «Шаг 2 — сохранить reg игры».");
             });
     }
 
@@ -3636,6 +5991,37 @@ public partial class Form1 : Form
         var gameName = _gameName.Text.Trim();
         var gameFolder = _gameFolder.Text.Trim();
         var snapshot = _regSnapshot;
+
+        // Валидация ДО тяжёлой фоновой работы — как в Шаге 1. Раньше Шаг 2 не проверял
+        // ничего: при пустом «Название игры» оператор видел «⏳ Сохраняю reg игры…», а затем
+        // сырую ошибку из коллектора; при пустом манифесте — англоязычный
+        // ArgumentOutOfRangeException (гард ниже был недостижим, т.к. config.Profiles[0]
+        // обращался раньше).
+        if (_busy)
+        {
+            Warn("Операция уже выполняется. Дождитесь «Готово» и повторите.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(packageInput))
+        {
+            Warn("Сначала укажите папку пакета платформы в поле «Папка пакета».");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(gameName))
+        {
+            Warn("Впишите «Название игры» — по нему называется папка reg-файлов в пакете.");
+            _gameName.Focus();
+            return;
+        }
+
+        if (_config is not null && _config.Profiles.Count == 0)
+        {
+            Warn("В пакете нет собранных сборок — откройте корректную portable-папку.");
+            return;
+        }
+
         if (snapshot is null)
         {
             // Без снимка захват идёт только по токенам имени/папки — это рабочий режим
@@ -3663,7 +6049,15 @@ public partial class Form1 : Form
                 var profile = string.IsNullOrWhiteSpace(profileName)
                     ? config.Profiles[0]
                     : config.FindProfile(profileName);
-                PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), Append);
+                // Результат больше не игнорируем: провал пересборки Run.bat означает, что на
+                // клиенте reg новой игры не импортируется (см. тот же фикс в SaveGamesState).
+                var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), Append);
+                if (!res.Success)
+                {
+                    throw new InvalidOperationException(
+                        $"Reg игры захвачен (файлов: {count}), но пересобрать Run.bat не удалось — пакет раздавать нельзя. Смотрите «ОШИБКА» выше.");
+                }
+
                 return count;
             },
             count =>
@@ -3709,6 +6103,13 @@ public partial class Form1 : Form
     {
         try
         {
+            // См. Run: гард обязан стоять до ShowZipProgress, иначе гасит прогресс чужой операции.
+            if (_busy)
+            {
+                Warn("Операция уже выполняется. Дождитесь «Готово» в журнале и повторите.");
+                return;
+            }
+
             var packageInput = _packageFolder.Text.Trim();
             var selected = _builds.SelectedItem?.ToString();
             var profile = RequireSelectedProfile();
@@ -3718,14 +6119,29 @@ public partial class Form1 : Form
             // Проверка делает рекурсивный обход дисков — выполняем в фоне.
             // profile/selected/packageInput захвачены заранее; в фоне только
             // Append (маршалится) и файловые операции, без доступа к контролам.
-            RunBusy<int>(
+            var details = new List<string>();
+            RunBusy<VerifySummary>(
                 () =>
                 {
-                    var problems = 0;
+                    var linksOk = 0;
                     var report = PackageVerifier.Verify(packageInput, selected);
-                    if (report.HasErrors)
+                    // Вердикт — от верификатора: он один знает разницу между «сломано» и
+                    // «ещё не применено». Раньше UI считал проблемы сам и записывал в них
+                    // каждую непоставленную ссылку — здоровый непримененный пакет получал
+                    // «проблем: 2».
+                    var problems = report.ErrorCount;
+                    var state = report.State;
+
+                    // Замечания в карточке — это РЕАЛЬНЫЕ ошибки верификатора, а не только
+                    // непоставленные ссылки. Раньше список набирался исключительно из обхода
+                    // ссылок: если ссылки в порядке (3/3), а ошибки были в другом месте, карточка
+                    // показывала «Проблем: 2 · раздавать нельзя» и тут же «замечаний нет».
+                    // Оператор видел приговор без причины и не знал, что чинить.
+                    foreach (var issue in report.Issues
+                                 .Where(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase))
+                                 .Take(6))
                     {
-                        problems++;
+                        details.Add($"ERR  {issue.Message}");
                     }
 
                     using (var writer = new StringWriter())
@@ -3740,7 +6156,7 @@ public partial class Form1 : Form
 
                     var portableRoot = PathTokens.Expand(profile.PortableRoot, profile);
                     Append($"Проверка пакета: {portableRoot}");
-                    Append($"  ссылок: {profile.AllLinks().Count()}, reg в manifest: {profile.AllRegistryFiles().Count()}, батников: {profile.AllBatches().Count()}, задач: {profile.Tasks.Count}, служб: {profile.Services.Count}");
+                    Append($"  ссылок: {profile.AllLinks().Count()}, reg в manifest: {profile.AllRegistryFiles().Count()}, батников: {profile.AllBatches().Count()}");
 
                     foreach (var link in profile.AllLinks())
                     {
@@ -3748,9 +6164,15 @@ public partial class Form1 : Form
                         var target = PathTokens.Expand(link.Target, profile);
                         var exists = Directory.Exists(source) || File.Exists(source);
                         var isLink = exists && File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint);
-                        if (!isLink)
+                        if (isLink)
                         {
-                            problems++;
+                            linksOk++;
+                        }
+                        else if (details.Count < 3)
+                        {
+                            details.Add(exists
+                                ? $"…  {source} — ещё не ссылка, данные на месте"
+                                : $"ERR  {source} — нет на диске");
                         }
 
                         Append($"  link {(isLink ? "OK" : exists ? "НЕ ссылка" : "нет")}: {source} -> {target}");
@@ -3762,12 +6184,13 @@ public partial class Form1 : Form
                         .Sum(folder => Directory.GetFiles(folder, "*.reg", SearchOption.AllDirectories).Length);
                     Append($"  reg-файлов на диске: {regCount}");
 
+                    var batchesOk = true;
                     foreach (var batch in profile.AllBatches())
                     {
                         var path = PathTokens.Expand(batch.Path, profile);
                         if (!File.Exists(path))
                         {
-                            problems++;
+                            batchesOk = false;
                             Append($"  batch нет: {path}");
                             continue;
                         }
@@ -3778,15 +6201,55 @@ public partial class Form1 : Form
                         var hasLinks = text.Contains("mklink", StringComparison.OrdinalIgnoreCase)
                             || text.Contains(":relink", StringComparison.OrdinalIgnoreCase);
                         var links = hasLinks ? "links OK" : "links НЕТ";
-                        var resources = text.Contains("ClientResources", StringComparison.OrdinalIgnoreCase) ? "ClientResources OK" : "ClientResources НЕТ";
-                        Append($"  batch OK: {path} ({regImport}, {links}, {resources})");
+                        Append($"  batch OK: {path} ({regImport}, {links})");
                     }
 
-                    return problems;
+                    // Игры без reg-файла — самая частая причина «в клубе игра не видна».
+                    var games = profile.Games;
+                    var gamesNoReg = games.Count(g => g.RegistryFiles.Count == 0);
+
+                    // Переносимость печатаем здесь же, а не отдельной кнопкой: оператор
+                    // спрашивает «пакет цел?» и «его можно увозить в клуб?» одновременно, а
+                    // ответы разные — целый пакет вполне может не завестись на чужом ПК.
+                    // Отдельная кнопка не влезла в карточку (визуальный тест показал обрезку),
+                    // да и лишний клик тут ни к чему.
+                    try
+                    {
+                        var readiness = ReadinessAudit.Inspect(packageInput, _ => { });
+                        ReadinessAudit.Print(readiness, Append);
+                    }
+                    catch (Exception ex)
+                    {
+                        Append("Проверка переносимости пропущена: " + ex.Message);
+                    }
+
+                    return new VerifySummary(
+                        linksOk,
+                        profile.AllLinks().Count(),
+                        regCount,
+                        batchesOk,
+                        gamesNoReg,
+                        games.Count,
+                        problems,
+                        state,
+                        MeasureFolder(portableRoot, CancellationToken.None),
+                        details.Count > 0 ? string.Join(Environment.NewLine, details) : "замечаний нет",
+                        DateTime.Now,
+                        profile.Name);
                 },
-                problems => Append(problems == 0
-                    ? "✔ Итог: пакет исправен, проблем не найдено."
-                    : $"⚠ Итог: возможных проблем — {problems}. Это нормально, если ссылки ещё не применялись (нажмите «Сделать всё»). Смотрите строки выше."),
+                summary =>
+                {
+                    UpdateVerifyCard(summary);
+                    MarkCatalogPackage(packageInput, summary.State, summary.Problems);
+                    _settings.Save();
+                    ApplyCatalogFilter();
+                    Append(summary.State switch
+                    {
+                        PackageState.Ok => "✔ Итог: пакет исправен, проблем не найдено.",
+                        PackageState.NotApplied => "✔ Итог: пакет цел, но на этом ПК ещё НЕ применён — нажмите «Сделать всё» (или запустите Run.bat в клубе).",
+                        _ => $"✖ Итог: настоящих проблем — {summary.Problems}. Пакет раздавать нельзя, смотрите строки выше."
+                    });
+                },
                 HideZipProgress);
         }
         catch (Exception ex)
@@ -3868,15 +6331,24 @@ public partial class Form1 : Form
             var outZip = dlg.FileName;
             Append("⏳ Пакую в ZIP… (большой пакет займёт время, окно не виснет)");
             ShowZipProgress("Упаковка в ZIP…");
-            RunBusy<string>(
+            RunBusy<(string Zip, ZipResult Result)>(
                 () =>
                 {
-                    PackageArchiver.CreateZip(root, outZip, Append, UpdateZipProgress);
-                    return outZip;
+                    var result = PackageArchiver.CreateZip(root, outZip, Append, UpdateZipProgress);
+                    return (outZip, result);
                 },
-                zip =>
+                done =>
                 {
-                    Append("✔ ZIP готов: " + zip);
+                    var zip = done.Zip;
+                    // Неполный архив НЕ выдаём за готовый: раздача такого пакета ломает клиентов.
+                    if (!done.Result.Complete)
+                    {
+                        Append("⚠ ZIP создан, но НЕПОЛНЫЙ — раздавать нельзя. Смотрите строки «НЕ ПРОЧИТАНО»/«пропущен файл» выше.");
+                    }
+                    else
+                    {
+                        Append("✔ ZIP готов: " + zip);
+                    }
                     try
                     {
                         Process.Start(new ProcessStartInfo { FileName = Path.GetDirectoryName(zip)!, UseShellExecute = true });
@@ -3919,7 +6391,11 @@ public partial class Form1 : Form
             var shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType is null)
             {
-                Warn("Не удалось создать ярлык: WScript.Shell недоступен.");
+                // «WScript.Shell» — внутреннее имя COM-объекта, оператору оно ничего не
+                // говорит. Называем то, что реально выключено, и что с этим делать.
+                Warn("Не удалось создать ярлык: в системе отключён Windows Script Host.\n\n"
+                     + "Запустите Run.bat из папки пакета напрямую или создайте ярлык вручную "
+                     + "(правый клик по Run.bat → «Отправить» → «Рабочий стол»).");
                 return;
             }
 
@@ -3978,30 +6454,6 @@ public partial class Form1 : Form
         return _config.FindProfile(name);
     }
 
-    private static string? _clientResourcesRootCache;
-
-    private static string DetectClientResourcesRoot()
-    {
-        // Кэш: обход всех готовых дисков (вкл. сетевые/съёмные — IsReady у «подвисшего»
-        // сетевого тома блокирует на секунды) выполнялся ДВАЖДЫ в UI-потоке на старте.
-        if (_clientResourcesRootCache is not null)
-        {
-            return _clientResourcesRootCache;
-        }
-
-        foreach (var drive in DriveInfo.GetDrives().Where(drive => drive.IsReady))
-        {
-            var candidate = Path.Combine(drive.RootDirectory.FullName, "ClientResources");
-            if (File.Exists(Path.Combine(candidate, "Autorun", "cmdow.exe")) ||
-                Directory.Exists(Path.Combine(candidate, "Autorun")))
-            {
-                return _clientResourcesRootCache = candidate.TrimEnd('\\');
-            }
-        }
-
-        return _clientResourcesRootCache = "";
-    }
-
     private void Warn(string message)
     {
         Append(message);
@@ -4034,6 +6486,41 @@ public partial class Form1 : Form
         }
 
         var line = $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}";
+
+        // Копим ВСЕ строки отдельно от RichTextBox: фильтр «Ошибки/Успех» перерисовывает
+        // журнал из этого списка. Брать текст обратно из RichTextBox нельзя — там уже
+        // обрезанный хвост и потеряна классификация.
+        _logLines.Add(line);
+        if (_logLines.Count > 4000)
+        {
+            _logLines.RemoveRange(0, 1500);
+        }
+
+        // Открытое окно полного журнала держим живым: раньше оно было снимком на момент
+        // открытия и не менялось до закрытия — оператор смотрел на утренний журнал весь день.
+        AppendToFullLog(line, message);
+
+        var kind = ClassifyLogKind(message);
+        if (kind == LogKind.Error) { _logErrors++; }
+        else if (kind == LogKind.Success) { _logSuccess++; }
+
+        // Подвал и тосты (макет 2.0): последняя строка видна всегда, итоги всплывают.
+        UpdateFooter(message, ClassifyLogColor(message));
+        ToastFromLog(message);
+
+        UpdateLogFilterCounters();
+
+        // Строка не проходит текущий фильтр — в файл пишем, на экран нет.
+        if (_logFilter != LogKind.Any && kind != _logFilter)
+        {
+            if (!string.IsNullOrEmpty(_logFile))
+            {
+                try { File.AppendAllText(_logFile, line); } catch { /* не критично */ }
+            }
+
+            return;
+        }
+
         // Мягкий лимит экранного журнала: за длинную смену (планы пакетов, «Проверить
         // все») RichTextBox накапливал мегабайты RTF и каждый Append подлагивал.
         // Режем чанком до 2500, а не по строке за раз — чтобы не платить за трим на
@@ -4067,16 +6554,98 @@ public partial class Form1 : Form
         }
     }
 
+    // Тип строки журнала. На нём держатся и подсветка, и фильтр «Всё / Ошибки / Успех»:
+    // раньше в журнал сыпались десятки строк подряд и найти ошибку глазами было тяжело.
+    private enum LogKind { Any, Error, Success, Other }
+
+    private LogKind ClassifyLogKind(string message)
+    {
+        var color = ClassifyLogColor(message);
+        if (color == Danger) { return LogKind.Error; }
+        return color == Success ? LogKind.Success : LogKind.Other;
+    }
+
+    // Перерисовать журнал под текущий фильтр из накопленных строк.
+    private void RebuildLogView()
+    {
+        _log.SuspendLayout();
+        _log.Clear();
+        foreach (var line in _logLines)
+        {
+            // В накопленном виде строка уже с меткой времени — тип берём из тела сообщения.
+            var body = line.Length > 11 ? line[11..] : line;
+            var kind = ClassifyLogKind(body);
+            if (_logFilter != LogKind.Any && kind != _logFilter)
+            {
+                continue;
+            }
+
+            _log.SelectionStart = _log.TextLength;
+            _log.SelectionLength = 0;
+            _log.SelectionColor = ClassifyLogColor(body);
+            _log.AppendText(line);
+        }
+
+        _log.SelectionColor = _log.ForeColor;
+        _log.SelectionStart = _log.TextLength;
+        _log.ScrollToCaret();
+        _log.ResumeLayout();
+    }
+
+    private void SetLogFilter(LogKind kind)
+    {
+        _logFilter = kind;
+        UpdateLogFilterCounters();
+        RebuildLogView();
+    }
+
+    // Счётчики на кнопках фильтра + подсветка активной.
+    private void UpdateLogFilterCounters()
+    {
+        if (_filterAll is null || _filterErrors is null || _filterSuccess is null)
+        {
+            return;
+        }
+
+        _filterErrors.Text = _logErrors > 0 ? $"Ошибки {_logErrors}" : "Ошибки";
+        _filterSuccess.Text = _logSuccess > 0 ? $"Успех {_logSuccess}" : "Успех";
+
+        if (_stripBadge is not null)
+        {
+            _stripBadge.Text = _logErrors > 0 ? _logErrors.ToString() : "";
+        }
+
+        foreach (var (button, kind, active) in new[]
+                 {
+                     (_filterAll, LogKind.Any, Accent),
+                     (_filterErrors, LogKind.Error, Danger),
+                     (_filterSuccess, LogKind.Success, Success)
+                 })
+        {
+            var on = _logFilter == kind;
+            button.BackColor = on ? active : ControlBg;
+            button.HoverBackColor = on ? active : ControlHover;
+            button.ForeColor = on ? OnAccent : TextMuted;
+            button.BorderColor = on ? active : Border;
+        }
+    }
+
     private Color ClassifyLogColor(string message)
     {
-        if (message.Contains("ОШИБКА", StringComparison.OrdinalIgnoreCase) ||
+        // «✖ …» — итог с настоящими проблемами («✖ Итог: настоящих проблем — 2», «✖ Игровой
+        // диск не подключён», «  ✖ Steam: ПРОБЛЕМЫ (3)»). До 2026-12-12 такие строки шли
+        // обычным цветом и мимо фильтра «Ошибки»: в журнале сессии 25.09 три таких итога
+        // подряд выглядели как рядовые строки.
+        if (message.TrimStart().StartsWith('✖') ||
+            message.Contains("ОШИБКА", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("FAIL", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("Отказ", StringComparison.OrdinalIgnoreCase))
         {
-            return Color.FromArgb(255, 128, 140); // мягкий красный — читаем на тёмном
+            return Danger; // мягкий красный — читаем на тёмном
         }
 
         if (message.StartsWith("✔", StringComparison.Ordinal) ||
+            message.StartsWith("☑", StringComparison.Ordinal) ||
             message.Contains("VERIFY OK", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("успеш", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("Готово", StringComparison.OrdinalIgnoreCase) ||
@@ -4120,46 +6689,162 @@ public partial class Form1 : Form
     {
         if (_zipOverlay == null)
         {
+            // Карточка выполнения по макету v3: заголовок операции, крупный процент,
+            // объём «сделано из всего», справа — скорость и остаток времени, снизу полоса.
+            // Раньше был безликий marquee «выполняется…»: на переносе 60 ГБ оператор не знал,
+            // идёт ли дело вообще и сколько ждать — и закрывал окно посреди robocopy.
             var overlay = new Panel
             {
-                Size = new Size(480, 80),
-                BackColor = Color.FromArgb(44, 46, 51),
-                Padding = new Padding(16, 12, 16, 14),
+                Size = new Size(560, 126),
+                BackColor = Surface2,
+                Padding = new Padding(18, 14, 18, 16),
                 Visible = false
             };
             var label = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 28,
+                Height = 26,
                 ForeColor = TextPrimary,
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI Semibold", 10.5F),
-                TextAlign = ContentAlignment.MiddleCenter,
+                TextAlign = ContentAlignment.MiddleLeft,
                 Text = text
             };
+            // Строка цифр: слева «43 %  26,1 ГБ из 60,4 ГБ», справа «~7 мин · 74 МБ/с».
+            var stats = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 34,
+                ForeColor = TextMuted,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 9F),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Text = ""
+            };
+            var eta = new Label
+            {
+                Dock = DockStyle.Right,
+                Width = 210,
+                ForeColor = TextDim,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.5F),
+                TextAlign = ContentAlignment.MiddleRight,
+                Text = ""
+            };
+            stats.Controls.Add(eta);
             var bar = new ProgressBar
             {
                 Dock = DockStyle.Bottom,
-                Height = 22,
+                Height = 10,
                 Style = ProgressBarStyle.Marquee,
                 MarqueeAnimationSpeed = 22
             };
+            var note = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 22,
+                ForeColor = TextFaint,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8F),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Text = "Окно можно свернуть — операция продолжится. Повторный запуск заблокирован до конца."
+            };
             var spacer = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-            // Fill добавляем первым (докуется последним), затем bottom и top.
+            // Fill добавляем первым (докуется последним), затем bottom-ы и top-ы.
             overlay.Controls.Add(spacer);
+            overlay.Controls.Add(note);
             overlay.Controls.Add(bar);
+            overlay.Controls.Add(stats);
             overlay.Controls.Add(label);
 
             _zipOverlay = overlay;
             _zipBarLabel = label;
+            _zipStatsLabel = stats;
+            _zipEtaLabel = eta;
+            _zipBar = bar;
             Controls.Add(overlay);
             Resize += (_, _) => { if (_zipOverlay is { Visible: true }) PositionZipOverlay(); };
         }
 
         _zipBarLabel!.Text = text;
+        // Новая операция — сбрасываем цифры и возвращаем «бегущую» полосу до первых данных.
+        _progressStartedUtc = DateTime.UtcNow;
+        if (_zipStatsLabel is not null) { _zipStatsLabel.Text = "подготовка…"; }
+        if (_zipEtaLabel is not null) { _zipEtaLabel.Text = ""; }
+        if (_zipBar is not null)
+        {
+            _zipBar.Style = ProgressBarStyle.Marquee;
+            _zipBar.MarqueeAnimationSpeed = 22;
+        }
+
         PositionZipOverlay();
         _zipOverlay!.Visible = true;
         _zipOverlay.BringToFront();
+    }
+
+    // Прогресс переноса по ОБЪЁМУ (макет v3): проценты, «сделано из всего», скорость и
+    // остаток времени. Движок уже считает эти байты для robocopy — раньше они уходили
+    // только строкой в журнал и уезжали вверх через пару секунд.
+    private void UpdateByteProgress(long done, long total)
+    {
+        if (IsDisposed || Disposing || !IsHandleCreated)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                Invoke(new Action<long, long>(UpdateByteProgress), done, total);
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+            }
+
+            return;
+        }
+
+        if (_zipStatsLabel is null || _zipBar is null || total <= 0)
+        {
+            return;
+        }
+
+        var percent = (int)Math.Clamp(done * 100 / total, 0, 100);
+        if (_zipBar.Style != ProgressBarStyle.Continuous)
+        {
+            _zipBar.Style = ProgressBarStyle.Continuous;
+            _zipBar.Maximum = 100;
+        }
+
+        _zipBar.Value = percent;
+        _zipStatsLabel.Text = $"{percent} %     {FormatSize(done)} из {FormatSize(total)}";
+
+        // Скорость и остаток считаем от начала операции: мгновенная скорость на копировании
+        // прыгает так, что «осталось» скачет от секунд до часов и доверия не вызывает.
+        var elapsed = DateTime.UtcNow - _progressStartedUtc;
+        if (_zipEtaLabel is not null && elapsed.TotalSeconds > 3 && done > 0)
+        {
+            var speed = done / elapsed.TotalSeconds;
+            var left = total - done;
+            var etaText = speed > 1 ? FormatDuration(TimeSpan.FromSeconds(left / speed)) : "—";
+            _zipEtaLabel.Text = $"осталось ~ {etaText} · {FormatSize((long)speed)}/с";
+        }
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes >= 1L << 30) { return $"{bytes / (double)(1L << 30):0.#} ГБ"; }
+        if (bytes >= 1L << 20) { return $"{bytes / (double)(1L << 20):0.#} МБ"; }
+        if (bytes >= 1L << 10) { return $"{bytes / (double)(1L << 10):0.#} КБ"; }
+        return $"{bytes} Б";
+    }
+
+    private static string FormatDuration(TimeSpan span)
+    {
+        if (span.TotalHours >= 1) { return $"{(int)span.TotalHours} ч {span.Minutes} мин"; }
+        if (span.TotalMinutes >= 1) { return $"{(int)span.TotalMinutes} мин"; }
+        return $"{Math.Max(1, (int)span.TotalSeconds)} с";
     }
 
     private void PositionZipOverlay()
@@ -4210,8 +6895,73 @@ public partial class Form1 : Form
         }
     }
 
+    /// <summary>
+    /// Заполнить окно полного журнала ВСЕЙ накопленной историей, без учёта экранного фильтра.
+    /// </summary>
+    /// <remarks>
+    /// Раньше окно копировало экранный RichTextBox (`box.Rtf = _log.Rtf`), а в нём нет строк,
+    /// отсечённых фильтром, и хвост подрезан до 2500 строк. Худший случай: оператор с фильтром
+    /// «Успех» жмёт в карточке ошибки «Открыть журнал» — и не видит ни одной строки об ошибке,
+    /// за которой пришёл. Кнопка «Копировать всё» копировала то же урезанное.
+    /// </remarks>
+    private void FillFullLogBox()
+    {
+        if (_fullLogBox is not { IsDisposed: false } box)
+        {
+            return;
+        }
+
+        box.SuspendLayout();
+        box.Clear();
+        foreach (var line in _logLines)
+        {
+            var body = line.Length > 11 ? line[11..] : line;
+            box.SelectionStart = box.TextLength;
+            box.SelectionLength = 0;
+            box.SelectionColor = ClassifyLogColor(body);
+            box.AppendText(line);
+        }
+
+        box.SelectionColor = box.ForeColor;
+        box.SelectionStart = box.TextLength;
+        box.ScrollToCaret();
+        box.ResumeLayout();
+    }
+
+    // Дописать свежую строку в открытое окно полного журнала (если оно открыто).
+    private void AppendToFullLog(string line, string message)
+    {
+        if (_fullLogBox is not { IsDisposed: false } box)
+        {
+            return;
+        }
+
+        try
+        {
+            box.SelectionStart = box.TextLength;
+            box.SelectionLength = 0;
+            box.SelectionColor = ClassifyLogColor(message);
+            box.AppendText(line);
+            box.SelectionColor = box.ForeColor;
+        }
+        catch (ObjectDisposedException)
+        {
+            _fullLogBox = null;
+        }
+    }
+
     private void OpenFullLog()
     {
+        // Одно окно на всё приложение: каждый клик «⤢» создавал новую немодальную форму с
+        // полной RTF-копией журнала, и они не диспозились — за смену накапливались окна.
+        if (_fullLogWindow is { IsDisposed: false })
+        {
+            FillFullLogBox(); // окно могло быть открыто давно — перечитываем историю
+            _fullLogWindow.BringToFront();
+            _fullLogWindow.Activate();
+            return;
+        }
+
         var win = new Form
         {
             Text = "Журнал — полный",
@@ -4219,6 +6969,13 @@ public partial class Form1 : Form
             Size = new Size(960, 640),
             MinimumSize = new Size(480, 320),
             BackColor = Bg
+        };
+        _fullLogWindow = win;
+        win.FormClosed += (_, _) =>
+        {
+            _fullLogWindow = null;
+            _fullLogBox = null;
+            win.Dispose();
         };
 
         // RichTextBox (не TextBox): сохраняем цветовую подсветку строк через Rtf —
@@ -4230,18 +6987,12 @@ public partial class Form1 : Form
             ScrollBars = RichTextBoxScrollBars.Both,
             WordWrap = true,
             Font = new Font("Consolas", 9.6F),
-            BackColor = Color.FromArgb(16, 17, 20),
-            ForeColor = Color.FromArgb(220, 222, 228),
+            BackColor = LogBg,
+            ForeColor = LogFg,
             BorderStyle = BorderStyle.None
         };
-        try
-        {
-            box.Rtf = _log.Rtf; // цвета строк как в основном журнале
-        }
-        catch
-        {
-            box.Text = _log.Text; // на всякий случай — хотя бы текст
-        }
+        _fullLogBox = box;
+        FillFullLogBox();
 
         var bar = new FlowLayoutPanel
         {

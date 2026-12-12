@@ -4,6 +4,14 @@ namespace ClubPortableLinker;
 
 public sealed class PortableConfig
 {
+    // Версия формата манифеста. Формат уже переживал миграции (Run.cmd→Run.bat, вырезанные
+    // Kind/MoveExisting), и определять «какой версией собран пакет» приходилось по косвенным
+    // признакам. Теперь: 0 (поля нет) — пакет старой версии, читаем как есть; больше текущей —
+    // честная ошибка вместо непредсказуемого поведения.
+    public const int CurrentSchemaVersion = 2;
+
+    public int SchemaVersion { get; set; }
+
     public List<AppProfile> Profiles { get; set; } = [];
 
     public AppProfile FindProfile(string name)
@@ -24,15 +32,11 @@ public sealed class AppProfile
 {
     public string Name { get; set; } = "";
     public string PortableRoot { get; set; } = "";
-    public string ClientResourcesRoot { get; set; } = "";
-    public string SharedResourcesRoot { get; set; } = "";
     [JsonIgnore]
     public string ConfigDirectory { get; set; } = "";
     public List<LinkRule> Links { get; set; } = [];
     public List<string> RegistryFiles { get; set; } = [];
     public List<BatchRule> Batches { get; set; } = [];
-    public List<TaskRule> Tasks { get; set; } = [];
-    public List<ServiceRule> Services { get; set; } = [];
 
     /// <summary>
     /// Игры, установленные внутри платформы-лаунчера (RSI Launcher → Star Citizen,
@@ -76,8 +80,10 @@ public sealed class LinkRule
     public string Name { get; set; } = "";
     public string Source { get; set; } = "";
     public string Target { get; set; } = "";
-    public LinkKind Kind { get; set; } = LinkKind.Junction;
-    public bool MoveExisting { get; set; } = true;
+    // Убраны как мёртвые (хвост от вырезанных symlink/hardlink): `Kind` нигде не читался
+    // (CreateLink всегда делает junction), `MoveExisting` только присваивался, а решение
+    // принимает ExistingSourceAction. Старые манифесты с этими полями читаются как раньше —
+    // System.Text.Json молча игнорирует неизвестные свойства.
     public bool OverwriteEmptySource { get; set; } = true;
     public ExistingSourceAction ExistingSourceAction { get; set; } = ExistingSourceAction.MoveToTargetOrBackup;
 }
@@ -91,39 +97,13 @@ public sealed class BatchRule
     public string WorkingDirectory { get; set; } = "";
 }
 
-public sealed class TaskRule
-{
-    public string Name { get; set; } = "";
-    public string XmlPath { get; set; } = "";
-}
-
-public sealed class ServiceRule
-{
-    public string Name { get; set; } = "";
-    public string BinaryPath { get; set; } = "";
-    public string Type { get; set; } = "own";
-    public string StartMode { get; set; } = "demand";
-    public bool StartAfterApply { get; set; }
-}
-
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum LinkKind
-{
-    Junction,
-    SymlinkDir,
-    SymlinkFile,
-    HardlinkFile
-}
-
 public enum OperationMode
 {
     All,
     Links,
     Registry,
     Batches,
-    SafeMode,
-    Tasks,
-    Services
+    SafeMode
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -136,13 +116,26 @@ public enum ExistingSourceAction
 
 public sealed record ExecutionOptions(bool Apply, OperationMode Mode);
 
-public sealed record ExecutionResult(bool Success, int Errors);
-
-public sealed class PackageBuildRequest
+/// <summary>
+/// Операция остановлена: исходные папки держат работающие программы. Несёт их имена,
+/// чтобы экран ошибки сказал «закройте Everything», а не «проверьте лог».
+/// </summary>
+public sealed class PackageBusyException(IReadOnlyList<string> holders)
+    : InvalidOperationException(
+        "Папки заняты работающими программами: " + string.Join(", ", holders))
 {
-    public string SourceFolder { get; set; } = "";
-    public string DestinationFolder { get; set; } = "";
-    public string ProfileName { get; set; } = "";
+    public IReadOnlyList<string> Holders { get; } = holders;
+}
+
+/// <param name="BusyHolders">
+/// Программы, державшие исходные папки, если применение остановлено из-за занятости.
+/// Движок ЗНАЛ их имена и печатал в журнал, но наверх отдавал только «неуспех» — и экран
+/// ошибки показывал оператору «Проверьте лог» вместо «закройте Everything». Поймано на
+/// живом прогоне 2026-08-29.
+/// </param>
+public sealed record ExecutionResult(bool Success, int Errors, IReadOnlyList<string>? BusyHolders = null)
+{
+    public IReadOnlyList<string> Holders => BusyHolders ?? [];
 }
 
 public sealed record PackageBuildResult(string PackageFolder, string ConfigPath, AppProfile Profile);

@@ -12,12 +12,26 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Тесты видят internal-методы: чистые функции, где сидели баги безопасности
+         (токен-матчинг, IsDangerousRoot, скоринг лаунчера), тестируются напрямую. -->
+    <InternalsVisibleTo Include="ClubPortableLinker.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Папка тестов лежит внутри проекта, а SDK по умолчанию включает **/*.cs — без этого
+         основной проект пытался компилировать сами тесты (и падал на отсутствии xunit). -->
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- GUIDE.md едет с программой: кнопка «?» в шапке открывает его. -->
     <None Update="GUIDE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- Готовые рецепты едут рядом с exe (папка recipes) — иначе publish уходил
-         на другой сервер без них или со старыми копиями. -->
-    <None Include="recipes\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Обёртка для скриптов: cmd.exe дожидается GUI-процесса и возвращает его код выхода
+         (PowerShell при прямом вызове exe не ждёт и не отдаёт $LASTEXITCODE). -->
+    <None Include="cpl.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

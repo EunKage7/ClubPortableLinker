@@ -32,3 +32,9 @@ ui.png
 icon.png
 05_Test_Downloads/
 
+
+# Снимки и отчёты самотестов — пересоздаются каждым прогоном
+ops/test-reports/
+# Выгрузки дизайн-инструмента (минифицированный бандл, 2+ МБ каждая)
+ops/design-canvas/
+ops/design-canvas-buttons/

@@ -1,0 +1,1050 @@
+﻿using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace ClubPortableLinker;
+
+// Репетиция отката образа C: — единственный способ проверить самолечение Run.bat, НЕ имея
+// под рукой бездискового клиента с CCBOOT. До сих пор Run.bat был проверен только тем, что
+// «строки в нём правильные»: живого отката C: не видел никто (риск №2 из ROADMAP).
+//
+// Что делает репетиция: воспроизводит на этой машине ровно то, что делает откат образа —
+// junction-ссылки на путях Windows исчезают, ветки реестра пакета исчезают, — а данные в
+// пакете на игровом диске остаются нетронутыми. Дальше запускается Run.bat пакета и
+// проверяется, вернул ли он всё на место.
+//
+// Разница с настоящим откатом одна и она названа честно: системные ветки (SOFTWARE\Microsoft
+// и подобные) репетиция НЕ удаляет — на рабочей машине это снос куска Windows. На клиенте их
+// вернёт образ, а не пакет, так что для проверки пакета они и не нужны.
+public static class RollbackDrill
+{
+    private static readonly string RegExePath = Path.Combine(Environment.SystemDirectory, "reg.exe");
+
+    // Служебная папка репетиции внутри пакета: бэкапы веток и список ссылок. Лежит в пакете,
+    // а не во временных файлах, чтобы после падения процесса (или выдернутого питания)
+    // оператор мог восстановить машину руками — всё нужное рядом с пакетом.
+    private const string DrillFolder = "Drill";
+
+    public static DrillResult Run(string packagePath, bool apply, bool stopAfter, Action<string> log)
+    {
+        var checks = new List<DrillCheck>();
+        var portableRoot = ConfigStore.ResolvePortableRoot(packagePath);
+        var config = ConfigStore.Load(portableRoot);
+        var profile = config.Profiles[0];
+
+        log($"Репетиция отката образа: {profile.Name}");
+        log($"Пакет: {portableRoot}");
+        log("");
+
+        // 1. Предполётная проверка. Репетиция имеет смысл только на ПРИМЕНЁННОМ пакете:
+        // если ссылок нет изначально, сносить нечего и Run.bat нечего чинить.
+        var before = PackageVerifier.Verify(portableRoot);
+        log($"Состояние до репетиции: {before.StateText}");
+        if (before.State != PackageState.Ok)
+        {
+            var why = before.State == PackageState.NotApplied
+                ? "пакет не применён на этом ПК — сначала «--apply-package», иначе сносить нечего"
+                : "в пакете есть проблемы — сначала почините их, иначе репетиция покажет их же";
+            log($"ОТКАЗ: {why}.");
+            foreach (var issue in before.Issues.Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)).Take(10))
+            {
+                log($"  [{issue.Severity}] {issue.Code}: {issue.Message}");
+            }
+
+            return new DrillResult(false, [new DrillCheck("Предполётная проверка", false, why)], 0, 0);
+        }
+
+        // Чужие ветки в пакете (Telegram/Docker/меню Рабочего стола — реальный случай из
+        // пакета EA) репетиция удалять не станет ни при каких условиях: это уже не откат
+        // образа, а порча чужой программы. Verify их ловит — если поймал, пакет чистят.
+        if (before.Issues.Any(i => i.Code is "registry_foreign_key" or "link_foreign_program"))
+        {
+            log("ОТКАЗ: в пакете есть чужие ветки/ссылки. Сначала «--clean-package --apply».");
+            return new DrillResult(false, [new DrillCheck("Чистота пакета", false, "чужие ветки/ссылки в пакете")], 0, 0);
+        }
+
+        // 2. Что именно снесём. Ссылки берём не из манифеста «как есть», а только те, что
+        // реально стоят и ведут В ЭТОТ пакет: чужую ссылку трогать нельзя.
+        var links = CollectAppliedLinks(profile);
+        var registryKeys = CollectRegistryKeys(profile, out var skippedSystemKeys);
+
+        log($"Ссылок будет снято: {links.Count}");
+        foreach (var link in links)
+        {
+            log($"  {link.Source}  ->  {link.Target}");
+        }
+
+        log($"Веток реестра будет удалено: {registryKeys.Count}");
+        foreach (var key in registryKeys)
+        {
+            log($"  {key}");
+        }
+
+        if (skippedSystemKeys.Count > 0)
+        {
+            log($"Системных веток пропущено: {skippedSystemKeys.Count} (на клиенте их вернёт образ, а не пакет)");
+            foreach (var key in skippedSystemKeys)
+            {
+                log($"  пропуск: {key}");
+            }
+        }
+
+        var runBat = Path.Combine(portableRoot, "Run.bat");
+        if (!File.Exists(runBat))
+        {
+            log($"ОТКАЗ: нет Run.bat — чинить откат нечем: {runBat}");
+            return new DrillResult(false, [new DrillCheck("Run.bat на месте", false, runBat)], 0, 0);
+        }
+
+        if (links.Count == 0 && registryKeys.Count == 0)
+        {
+            log("ОТКАЗ: сносить нечего — ни применённых ссылок, ни несистемных веток реестра.");
+            return new DrillResult(false, [new DrillCheck("Есть что откатывать", false, "пусто")], 0, 0);
+        }
+
+        // 3. Занятые папки. Если лаунчер запущен, Run.bat не сможет пересоздать junction
+        // (папка занята) — и репетиция покажет отказ пакета там, где виноват живой процесс.
+        var busy = PortableEngine.FindProcessesHoldingSources(profile);
+        if (busy.Count > 0)
+        {
+            log("ОТКАЗ: папки пакета держат живые процессы — сначала Stop.bat:");
+            foreach (var process in busy)
+            {
+                log($"  {process}");
+            }
+
+            return new DrillResult(false, [new DrillCheck("Папки свободны", false, string.Join("; ", busy))], 0, 0);
+        }
+
+        if (!apply)
+        {
+            log("");
+            log("Это только план. Реальная репетиция: добавьте --apply.");
+            log("Что произойдёт: ссылки снимаются, ветки удаляются (с бэкапом), запускается Run.bat,");
+            log("затем проверяется, вернулось ли всё на место. При провале — восстановление из бэкапа.");
+            return new DrillResult(true, [new DrillCheck("План построен", true, $"ссылок {links.Count}, веток {registryKeys.Count}")], links.Count, registryKeys.Count);
+        }
+
+        var drillDir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, DrillFolder);
+        Directory.CreateDirectory(drillDir);
+
+        // 4. Бэкап ДО сноса. Единственная страховка: если Run.bat не справится, машину надо
+        // вернуть в рабочее состояние, а прежние значения веток иначе взять неоткуда.
+        var backups = BackupRegistryKeys(registryKeys, drillDir, log);
+        File.WriteAllText(
+            Path.Combine(drillDir, "links.json"),
+            JsonSerializer.Serialize(links, new JsonSerializerOptions { WriteIndented = true }),
+            new UTF8Encoding(false));
+
+        PackageHistory.Append(profile, HistoryOperations.DrillStarted, portableRoot,
+            note: $"репетиция отката: ссылок {links.Count}, веток {registryKeys.Count}");
+
+        // 5. Собственно имитация отката образа.
+        log("");
+        log("=== Имитация отката C: ===");
+        var removedLinks = 0;
+        foreach (var link in links)
+        {
+            try
+            {
+                DeleteLinkOnly(link.Source);
+                removedLinks++;
+                log($"  ссылка снята: {link.Source}");
+            }
+            catch (Exception ex)
+            {
+                log($"  НЕ СНЯТА: {link.Source} — {ex.Message}");
+            }
+        }
+
+        var removedKeys = 0;
+        foreach (var key in registryKeys)
+        {
+            if (RunReg($"delete \"{key}\" /f") == 0)
+            {
+                removedKeys++;
+                log($"  ветка удалена: {key}");
+            }
+            else
+            {
+                log($"  ветка не удалена (возможно, её и не было): {key}");
+            }
+        }
+
+        log($"Снято ссылок: {removedLinks} из {links.Count}, удалено веток: {removedKeys} из {registryKeys.Count}");
+
+        // 6. Самолечение. Запускаем ровно тот файл, который запустится на клубной машине.
+        //
+        // relink-errors.log Run.bat ведёт сам: туда идут и несозданные ссылки, и ветки,
+        // которые не импортировались. Файл живёт между запусками, поэтому запоминаем его
+        // ДЛИНУ до старта — по времени модификации судить нельзя (лог мог обновиться
+        // предыдущей репетицией в ту же минуту, и сегодняшний прогон провалился бы зря).
+        var relinkLog = Path.Combine(portableRoot, "relink-errors.log");
+        var logSizeBefore = File.Exists(relinkLog) ? new FileInfo(relinkLog).Length : 0L;
+
+        log("");
+        log("=== Самолечение: Run.bat ===");
+        var runOk = RunBatch(runBat, portableRoot, log);
+        checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat));
+
+        var logSizeAfter = File.Exists(relinkLog) ? new FileInfo(relinkLog).Length : 0L;
+        var complaints = ReadNewComplaints(relinkLog, logSizeBefore);
+        checks.Add(new DrillCheck("Run.bat не сообщал об отказах", logSizeAfter == logSizeBefore,
+            complaints.Count == 0 ? "relink-errors.log не пополнялся" : string.Join(" | ", complaints.Take(5))));
+        foreach (var complaint in complaints)
+        {
+            log($"  жалоба Run.bat: {complaint}");
+        }
+
+        // 7. Проверка результата.
+        log("");
+        log("=== Проверка после самолечения ===");
+        var after = PackageVerifier.Verify(portableRoot);
+        log($"Состояние пакета: {after.StateText}");
+        foreach (var issue in after.Issues.Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)).Take(10))
+        {
+            log($"  [{issue.Severity}] {issue.Code}: {issue.Message}");
+        }
+
+        checks.Add(new DrillCheck("Пакет исправен после отката", after.State == PackageState.Ok, after.StateText));
+
+        foreach (var link in links)
+        {
+            var restored = IsLinkTo(link.Source, link.Target);
+            checks.Add(new DrillCheck($"Ссылка восстановлена: {Path.GetFileName(link.Source.TrimEnd('\\'))}", restored, link.Source));
+        }
+
+        // Ветки сверяем не «существует / нет», а по содержимому: Run.bat импортирует .reg,
+        // и если файл в пакете неполный, ветка появится — но без значения, по которому
+        // лаунчер находит игру. Живой случай ровно такой: игра «установлена», но невидима.
+        foreach (var key in registryKeys)
+        {
+            var (ok, detail) = VerifyKeyMatchesPackage(key, profile, drillDir);
+            checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail));
+        }
+
+        // Главный смысл всей программы: после отката клиент должен ВИДЕТЬ игры платформы.
+        var invisible = CountInvisibleGames(profile, log);
+        if (invisible >= 0)
+        {
+            checks.Add(new DrillCheck("Игры платформы видны", invisible == 0,
+                invisible == 0 ? "невидимых нет" : $"не увидит клиент: {invisible}"));
+        }
+
+        var success = checks.All(c => c.Ok);
+
+        // 8. Провал — машину не оставляем сломанной. Оператору клуба тут чинить нечем,
+        // а на сборочной машине это те самые платформы, которыми пользуются.
+        if (!success)
+        {
+            log("");
+            log("=== РЕПЕТИЦИЯ ПРОВАЛЕНА — восстанавливаю из бэкапа ===");
+            RestoreFromBackup(links, backups, log);
+        }
+
+        if (stopAfter)
+        {
+            var stopBat = Path.Combine(portableRoot, "Stop.bat");
+            if (File.Exists(stopBat))
+            {
+                log("");
+                log("Закрываю пакет (Stop.bat), чтобы папки не остались занятыми.");
+                RunBatch(stopBat, portableRoot, _ => { });
+            }
+        }
+
+        PackageHistory.Append(profile, HistoryOperations.DrillFinished, portableRoot,
+            note: success ? "репетиция пройдена" : "репетиция ПРОВАЛЕНА, восстановлено из бэкапа");
+
+        log("");
+        log("=== ИТОГ РЕПЕТИЦИИ ===");
+        foreach (var check in checks)
+        {
+            log($"  [{(check.Ok ? "OK" : "ПРОВАЛ")}] {check.Name} — {check.Detail}");
+        }
+
+        log(success
+            ? "Пакет переживает откат образа C:. Самолечение Run.bat работает."
+            : "Пакет НЕ переживает откат образа. Смотрите провалы выше — на клубной машине это будет утром в смену.");
+
+        return new DrillResult(success, checks, removedLinks, removedKeys);
+    }
+
+    // Ссылки, которые реально применены и ведут в этот пакет. Манифест может описывать
+    // больше (игра не установлена, папка не создавалась) — такие сносить нечего.
+    private static List<DrillLink> CollectAppliedLinks(AppProfile profile)
+    {
+        var result = new List<DrillLink>();
+        foreach (var link in profile.AllLinks())
+        {
+            string source, target;
+            try
+            {
+                source = Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\');
+                target = Path.GetFullPath(PathTokens.Expand(link.Target, profile)).TrimEnd('\\');
+            }
+            catch
+            {
+                continue;
+            }
+
+            // Самовосстанавливающиеся папки в репетицию не берём: лаунчер сносит junction
+            // на них сам, так что проверка «ссылка вернулась» проваливалась бы всегда —
+            // и провал говорил бы о поведении Battle.net, а не о самолечении пакета.
+            if (AutoPortableBuilder.IsSelfHealingFolder(source))
+            {
+                continue;
+            }
+
+            if (IsLinkTo(source, target))
+            {
+                result.Add(new DrillLink(link.Name, source, target));
+            }
+        }
+
+        return result;
+    }
+
+    // Корневые ветки всех .reg пакета — ровно то, что Run.bat импортирует при каждом запуске.
+    // Системные отсеиваем: на рабочей машине их снос — это порча Windows, а не репетиция.
+    private static List<string> CollectRegistryKeys(AppProfile profile, out List<string> skippedSystem)
+    {
+        var keys = new List<string>();
+        var all = new List<string>();
+        skippedSystem = [];
+
+        foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
+        {
+            string path;
+            try
+            {
+                path = Path.GetFullPath(PathTokens.Expand(file, profile));
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            all.AddRange(ParseReg(path).Keys);
+        }
+
+        // Корни ищем по ВСЕМ файлам сразу, а не внутри каждого. Пакет держит ветки в
+        // отдельных .reg (платформа и каждая игра — своим файлом), и родитель с потомком
+        // регулярно лежат в разных: у Ubisoft это «…\Ubisoft» и «…\Ubisoft\Launcher\
+        // Installs\1875». Пофайловое схлопывание оставляло оба, и после сноса родителя
+        // удаление потомка возвращало ошибку — в отчёте появлялся шум про ветки,
+        // которых «не было», хотя они только что уехали вместе с корнем.
+        foreach (var key in RootKeysOf(all))
+        {
+            if (IsSystemKey(key))
+            {
+                skippedSystem.Add(key);
+            }
+            else
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys;
+    }
+
+    // Из набора веток одного файла оставляем только верхние: экспорт ветки рекурсивный,
+    // так что удаление корня уносит и подключи, а отдельное удаление подключа лишь шумит.
+    internal static List<string> RootKeysOf(IEnumerable<string> keys)
+    {
+        var all = keys.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return all
+            .Where(key => !all.Any(other =>
+                !string.Equals(other, key, StringComparison.OrdinalIgnoreCase)
+                && key.StartsWith(other.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    // Ветки, которые репетиция не удаляет никогда. Две причины: (1) снести их на рабочей
+    // машине = сломать Windows или чужую программу; (2) на клубном клиенте их восстановит
+    // образ, а не пакет, поэтому к проверке пакета они отношения не имеют.
+    internal static bool IsSystemKey(string key)
+    {
+        var normalized = key.Replace("HKEY_LOCAL_MACHINE", "HKLM", StringComparison.OrdinalIgnoreCase)
+            .Replace("HKEY_CURRENT_USER", "HKCU", StringComparison.OrdinalIgnoreCase)
+            .Replace("HKEY_CLASSES_ROOT", "HKCR", StringComparison.OrdinalIgnoreCase)
+            .Replace("HKEY_USERS", "HKU", StringComparison.OrdinalIgnoreCase)
+            // 32-битное зеркало — тот же реестр, и стоп-список обязан ловить его так же.
+            // Живой прогон на Ubisoft: «SOFTWARE\WOW6432Node\Microsoft\Windows\
+            // CurrentVersion\…» проезжал мимо префикса «SOFTWARE\Microsoft» и попадал
+            // в список на снос. Для 64-битного пути та же ветка отсеивалась — то есть
+            // защита зависела от разрядности лаунчера, а клубные лаунчеры почти все 32-битные.
+            .Replace("\\WOW6432Node\\", "\\", StringComparison.OrdinalIgnoreCase)
+            .TrimEnd('\\');
+
+        var segments = normalized.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+
+        // Запись «программа установлена» лежит внутри системной ветки Microsoft, но
+        // принадлежит программе, и пакет захватывает её законно (без неё лаунчер считает
+        // себя неустановленным). Отсекать её вместе с остальным Microsoft нельзя: тогда
+        // репетиция не проверила бы ровно ту ветку, ради которой пакет и собирают.
+        if (segments.Length >= 2
+            && normalized.Contains("\\CurrentVersion\\Uninstall\\", StringComparison.OrdinalIgnoreCase)
+            && !normalized.EndsWith("\\Uninstall", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Корень или один сегмент под корнем (HKLM\SOFTWARE) — снос целого куста.
+        if (segments.Length < 3 && !normalized.StartsWith("HKCR\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string[] systemPrefixes =
+        [
+            "HKLM\\SYSTEM", "HKLM\\SAM", "HKLM\\SECURITY", "HKLM\\HARDWARE", "HKLM\\BCD",
+            "HKLM\\SOFTWARE\\Microsoft", "HKCU\\Software\\Microsoft",
+            "HKLM\\SOFTWARE\\Policies", "HKCU\\Software\\Policies",
+            "HKLM\\SOFTWARE\\Classes\\Directory", "HKLM\\SOFTWARE\\Classes\\DesktopBackground",
+            "HKCR\\Directory", "HKCR\\DesktopBackground", "HKCR\\*", "HKCR\\Folder",
+            "HKU\\.DEFAULT"
+        ];
+
+        return systemPrefixes.Any(prefix =>
+            normalized.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static Dictionary<string, string> BackupRegistryKeys(IReadOnlyList<string> keys, string drillDir, Action<string> log)
+    {
+        var backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var backupDir = Path.Combine(drillDir, "before");
+        Directory.CreateDirectory(backupDir);
+
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var file = Path.Combine(backupDir, $"{i:00}-{SafeFileName(keys[i])}.reg");
+            if (RunReg($"export \"{keys[i]}\" \"{file}\" /y") == 0 && File.Exists(file))
+            {
+                backups[keys[i]] = file;
+            }
+            else
+            {
+                log($"  бэкап не сделан (ветки нет в реестре): {keys[i]}");
+            }
+        }
+
+        log($"Бэкап веток: {backups.Count} из {keys.Count} → {backupDir}");
+        return backups;
+    }
+
+    // Сверяем ветку в реестре с тем, что лежит в .reg пакета: каждое значение из пакета
+    // должно присутствовать в системе с тем же содержимым. Лишнее в системе не мешает —
+    // лаунчер дописывает своё, и требовать побайтного равенства значило бы ложные провалы.
+    private static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir)
+    {
+        var expected = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
+        {
+            string path;
+            try
+            {
+                path = Path.GetFullPath(PathTokens.Expand(file, profile));
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            foreach (var (parsedKey, values) in ParseReg(path))
+            {
+                if (!parsedKey.Equals(key, StringComparison.OrdinalIgnoreCase)
+                    && !parsedKey.StartsWith(key.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!expected.TryGetValue(parsedKey, out var bucket))
+                {
+                    bucket = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    expected[parsedKey] = bucket;
+                }
+
+                foreach (var (name, value) in values)
+                {
+                    bucket[name] = value;
+                }
+            }
+        }
+
+        var actualFile = Path.Combine(drillDir, "after.reg");
+        if (RunReg($"export \"{key}\" \"{actualFile}\" /y") != 0 || !File.Exists(actualFile))
+        {
+            return (false, "ветки нет в реестре — Run.bat её не импортировал");
+        }
+
+        var actual = ParseReg(actualFile);
+
+        foreach (var (expectedKey, expectedValues) in expected)
+        {
+            if (!actual.TryGetValue(expectedKey, out var actualValues))
+            {
+                return (false, $"нет подключа {expectedKey}");
+            }
+
+            foreach (var (name, value) in expectedValues)
+            {
+                if (!actualValues.TryGetValue(name, out var current))
+                {
+                    return (false, $"нет значения «{name}» в {expectedKey}");
+                }
+
+                if (!string.Equals(CanonicalValue(current), CanonicalValue(value), StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, $"значение «{name}» разошлось: в пакете {Shorten(value)}, в реестре {Shorten(current)}");
+                }
+            }
+        }
+
+        var count = expected.Sum(pair => pair.Value.Count);
+        return (true, $"значений сверено: {count}");
+    }
+
+    // Разбор .reg (экспорт reg.exe — UTF-16 LE с BOM). Возвращает ветка → (имя → значение).
+    // Своего декодера типов нет и не нужно: сравниваем сырые строки одного и того же
+    // формата — файл из пакета против свежего экспорта той же ветки.
+    internal static Dictionary<string, Dictionary<string, string>> ParseReg(string path)
+    {
+        var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(path, DetectEncoding(path));
+        }
+        catch
+        {
+            return result;
+        }
+
+        Dictionary<string, string>? current = null;
+        var buffer = new StringBuilder();
+        var insideString = false;
+
+        foreach (var raw in lines)
+        {
+            var line = raw.TrimEnd();
+
+            // Продолжение уже начатого значения. Два разных случая, и путать их нельзя:
+            // hex переносится обратным слешем и склеивается без разделителя, а СТРОКОВОЕ
+            // значение переносится буквальным CRLF внутри кавычек — там перевод строки
+            // является частью данных.
+            if (buffer.Length > 0)
+            {
+                if (insideString)
+                {
+                    buffer.Append('\n').Append(line);
+                    if (!IsIncompleteString(buffer.ToString()))
+                    {
+                        AddValue(current, buffer.ToString());
+                        buffer.Clear();
+                        insideString = false;
+                    }
+
+                    continue;
+                }
+
+                if (line.EndsWith('\\'))
+                {
+                    buffer.Append(line.TrimEnd('\\').Trim());
+                    continue;
+                }
+
+                buffer.Append(line.Trim());
+                AddValue(current, buffer.ToString());
+                buffer.Clear();
+                continue;
+            }
+
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith(';'))
+            {
+                continue;
+            }
+
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                var key = trimmed.Trim('[', ']').TrimStart('-');
+                current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                result[key] = current;
+                continue;
+            }
+
+            if (current is null || !trimmed.Contains('='))
+            {
+                continue;
+            }
+
+            if (trimmed.EndsWith('\\'))
+            {
+                buffer.Append(trimmed.TrimEnd('\\').Trim());
+                continue;
+            }
+
+            // REG_SZ с переводами строк внутри: «reg export» пишет их буквально, и значение
+            // занимает несколько строк файла. Живой случай — описание Battle.net на три
+            // абзаца в ветке Capabilities. Построчный разбор обрывал такое значение на
+            // первой строке, и сверка после самолечения объявляла провал на здоровой ветке.
+            if (IsIncompleteString(trimmed))
+            {
+                buffer.Append(trimmed);
+                insideString = true;
+                continue;
+            }
+
+            AddValue(current, trimmed);
+        }
+
+        if (buffer.Length > 0)
+        {
+            AddValue(current, buffer.ToString());
+        }
+
+        return result;
+    }
+
+    // Одно и то же значение реестра записывается в .reg по-разному, и сравнивать сырые
+    // строки нельзя. Строку с переводами строк пакет хранит как hex(1) (иначе «reg import»
+    // вернул бы пустоту — см. RegistryExportFix), а свежий экспорт той же ветки пишет её
+    // текстом. Без приведения к общему виду репетиция объявляла провал на ветке, которую
+    // Run.bat восстановил ПРАВИЛЬНО, — и это хуже пропущенной ошибки: оператор перестаёт
+    // верить проверке.
+    internal static string CanonicalValue(string raw)
+    {
+        var value = raw.Trim();
+
+        // REG_SZ / REG_EXPAND_SZ, записанные байтами UTF-16LE.
+        foreach (var prefix in new[] { "hex(1):", "hex(2):" })
+        {
+            if (!value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                var bytes = value[prefix.Length..]
+                    .Replace("\\", "").Replace("\n", "").Replace("\r", "").Replace(" ", "")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(part => Convert.ToByte(part, 16))
+                    .ToArray();
+                return NormalizeNewlines(Encoding.Unicode.GetString(bytes).TrimEnd('\0'));
+            }
+            catch
+            {
+                return value;
+            }
+        }
+
+        if (value.StartsWith('"') && value.EndsWith('"') && value.Length >= 2)
+        {
+            var inner = value[1..^1];
+            var text = new StringBuilder(inner.Length);
+            for (var i = 0; i < inner.Length; i++)
+            {
+                if (inner[i] == '\\' && i + 1 < inner.Length && (inner[i + 1] == '\\' || inner[i + 1] == '"'))
+                {
+                    text.Append(inner[i + 1]);
+                    i++;
+                    continue;
+                }
+
+                text.Append(inner[i]);
+            }
+
+            return NormalizeNewlines(text.ToString());
+        }
+
+        return value;
+    }
+
+    // Реестр хранит CRLF, разбор файла даёт LF — на сравнение это влиять не должно.
+    private static string NormalizeNewlines(string value)
+    {
+        return value.Replace("\r\n", "\n").Replace('\r', '\n');
+    }
+
+    // Значение открыло кавычку и не закрыло её: число НЕэкранированных кавычек нечётно.
+    private static bool IsIncompleteString(string line)
+    {
+        var separator = line.IndexOf('=');
+        if (separator < 0)
+        {
+            return false;
+        }
+
+        var value = line[(separator + 1)..];
+        var quotes = 0;
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] != '"')
+            {
+                continue;
+            }
+
+            // Кавычка экранирована, если ей предшествует НЕЧЁТНОЕ число слешей подряд.
+            var slashes = 0;
+            for (var j = i - 1; j >= 0 && value[j] == '\\'; j--)
+            {
+                slashes++;
+            }
+
+            if (slashes % 2 == 0)
+            {
+                quotes++;
+            }
+        }
+
+        return quotes % 2 == 1;
+    }
+
+    private static void AddValue(Dictionary<string, string>? bucket, string line)
+    {
+        if (bucket is null)
+        {
+            return;
+        }
+
+        var separator = line.IndexOf('=');
+        if (separator <= 0)
+        {
+            return;
+        }
+
+        var name = line[..separator].Trim().Trim('"');
+        var value = line[(separator + 1)..].Trim();
+        bucket[name] = value;
+    }
+
+    private static Encoding DetectEncoding(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var bom = new byte[2];
+            if (stream.Read(bom, 0, 2) == 2 && bom[0] == 0xFF && bom[1] == 0xFE)
+            {
+                return Encoding.Unicode;
+            }
+        }
+        catch
+        {
+            // не прочитали BOM — пусть будет UTF-8, хуже не станет
+        }
+
+        return Encoding.UTF8;
+    }
+
+    // Сколько игр платформы клиент не увидит после отката. -1 = платформа без игр
+    // (обычная программа), проверка неприменима.
+    private static int CountInvisibleGames(AppProfile profile, Action<string> log)
+    {
+        try
+        {
+            var coverage = GameSync.Analyze(profile, _ => { });
+            if (coverage.Count == 0)
+            {
+                return -1;
+            }
+
+            foreach (var item in coverage)
+            {
+                log($"  игра: {item.Game.Name} — {(item.VisibleOnClient ? "видна на клиенте" : "НЕ УВИДИТ КЛИЕНТ")}");
+            }
+
+            return coverage.Count(item => !item.VisibleOnClient);
+        }
+        catch (Exception ex)
+        {
+            log($"  проверка игр не выполнена: {ex.Message}");
+            return -1;
+        }
+    }
+
+    private static void RestoreFromBackup(IReadOnlyList<DrillLink> links, IReadOnlyDictionary<string, string> backups, Action<string> log)
+    {
+        foreach (var link in links)
+        {
+            if (IsLinkTo(link.Source, link.Target))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (Directory.Exists(link.Source) || File.Exists(link.Source))
+                {
+                    DeleteLinkOnly(link.Source);
+                }
+
+                var parent = Path.GetDirectoryName(link.Source);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    Directory.CreateDirectory(parent);
+                }
+
+                RunProcess("cmd.exe", $"/c mklink /J \"{link.Source}\" \"{link.Target}\"");
+                log($"  ссылка восстановлена вручную: {link.Source}");
+            }
+            catch (Exception ex)
+            {
+                log($"  НЕ ВОССТАНОВЛЕНА: {link.Source} — {ex.Message}");
+            }
+        }
+
+        foreach (var (key, file) in backups)
+        {
+            if (RunReg($"import \"{file}\"") == 0)
+            {
+                log($"  ветка восстановлена из бэкапа: {key}");
+            }
+            else
+            {
+                log($"  ВЕТКА НЕ ВОССТАНОВЛЕНА: {key} (бэкап: {file})");
+            }
+        }
+    }
+
+    private static bool RunBatch(string batchPath, string workingDirectory, Action<string> log)
+    {
+        // Вывод забираем ЧЕРЕЗ ФАЙЛ, а не через пайп. Run.bat заканчивается `start`, и
+        // запущенный лаунчер наследует хэндлы вывода: ReadToEnd() на пайпе не возвращался,
+        // пока жив Battle.net, — репетиция висела до внешнего таймаута, оставляя машину
+        // с половиной снятых ссылок. Файл лаунчер тоже наследует, но чтению это не мешает.
+        var outputFile = Path.Combine(Path.GetDirectoryName(batchPath) ?? workingDirectory,
+            ConfigStore.PortableDirectoryName, DrillFolder, "run-output.log");
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(outputFile)!);
+
+            var info = new ProcessStartInfo("cmd.exe", $"/c \"\"{batchPath}\" > \"{outputFile}\" 2>&1\"")
+            {
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            // Батник при ошибке ждёт человека (pause/timeout). Здесь человека нет — без
+            // этой переменной репетиция висела бы до своего пятиминутного таймаута.
+            info.Environment["CPL_NOPAUSE"] = "1";
+
+            using var process = Process.Start(info);
+            if (process is null)
+            {
+                log("  не удалось запустить cmd.exe");
+                return false;
+            }
+
+            // Run.bat заканчивается `start`, то есть сам возвращается быстро; пять минут —
+            // запас на robocopy-free случай, когда junction создаются по одной.
+            if (!process.WaitForExit(TimeSpan.FromMinutes(5)))
+            {
+                log("  Run.bat не завершился за 5 минут");
+                return false;
+            }
+
+            var stdout = ReadBatchOutput(outputFile);
+
+            foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var text = line.TrimEnd('\r');
+                if (text.Trim().Length > 0)
+                {
+                    log($"  | {text}");
+                }
+            }
+
+            // Батник может честно отработать и вернуть 0, напечатав [ОШИБКА] в тело —
+            // именно так :relink сообщает, что ссылку создать не вышло.
+            if (stdout.Contains("[ОШИБКА]", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return process.ExitCode == 0;
+        }
+        catch (Exception ex)
+        {
+            log($"  запуск не удался: {ex.Message}");
+            return false;
+        }
+    }
+
+    // Только то, что Run.bat дописал В ЭТОТ раз: читаем хвост с прежней длины файла.
+    private static List<string> ReadNewComplaints(string logPath, long offset)
+    {
+        var result = new List<string>();
+        try
+        {
+            if (!File.Exists(logPath))
+            {
+                return result;
+            }
+
+            using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+            // Ничего не дописано — и читать нечего. Без этой проверки файл читался
+            // С НАЧАЛА, и в отчёт успешной репетиции попадали прошлогодние жалобы.
+            if (offset >= stream.Length)
+            {
+                return result;
+            }
+
+            if (offset > 0)
+            {
+                stream.Seek(offset, SeekOrigin.Begin);
+            }
+
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Trim().Length > 0)
+                {
+                    result.Add(line.Trim());
+                }
+            }
+        }
+        catch
+        {
+            // лог недоступен — жалоб не покажем, но провал всё равно виден по размеру
+        }
+
+        return result;
+    }
+
+    // Батник пишет в консольной кодировке (chcp 65001 в шапке, но сообщения cmd об ошибках
+    // приходят в OEM). Файл может быть ещё открыт наследником — читаем разделяемо.
+    private static string ReadBatchOutput(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static bool IsLinkTo(string source, string target)
+    {
+        try
+        {
+            if (!Directory.Exists(source) && !File.Exists(source))
+            {
+                return false;
+            }
+
+            if (!File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+            {
+                return false;
+            }
+
+            var resolved = Directory.ResolveLinkTarget(source, returnFinalTarget: false)?.FullName;
+            return !string.IsNullOrEmpty(resolved)
+                && string.Equals(resolved.TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void DeleteLinkOnly(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path);
+            return;
+        }
+
+        try
+        {
+            if (File.GetAttributes(path).HasFlag(FileAttributes.Directory))
+            {
+                Directory.Delete(path);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+
+        File.Delete(path);
+    }
+
+    private static int RunReg(string arguments)
+    {
+        return RunProcess(RegExePath, arguments);
+    }
+
+    private static int RunProcess(string fileName, string arguments)
+    {
+        try
+        {
+            var info = new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            using var process = Process.Start(info);
+            if (process is null)
+            {
+                return -1;
+            }
+
+            process.StandardOutput.ReadToEnd();
+            process.StandardError.ReadToEnd();
+            process.WaitForExit(TimeSpan.FromMinutes(2));
+            return process.ExitCode;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static string SafeFileName(string value)
+    {
+        var name = value.Replace('\\', '-').Replace(':', '-');
+        foreach (var bad in Path.GetInvalidFileNameChars())
+        {
+            name = name.Replace(bad, '_');
+        }
+
+        return name.Length > 80 ? name[^80..] : name;
+    }
+
+    private static string Shorten(string value)
+    {
+        return value.Length <= 60 ? value : value[..57] + "...";
+    }
+}
+
+public sealed record DrillLink(string Name, string Source, string Target);
+
+public sealed record DrillCheck(string Name, bool Ok, string Detail);
+
+public sealed record DrillResult(bool Success, IReadOnlyList<DrillCheck> Checks, int RemovedLinks, int RemovedKeys);

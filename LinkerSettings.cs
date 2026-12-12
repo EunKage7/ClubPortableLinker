@@ -1,0 +1,76 @@
+﻿using System.Text.Json;
+
+namespace ClubPortableLinker;
+
+public sealed class LinkerSettings
+{
+    // Папки, в которых каталог ищет пакеты (.portable\manifest.json). Задаются админом
+    // («Добавить папку») и пополняются сами при сборке/открытии пакета. У каждого
+    // сервера своя раскладка — поэтому список настраиваемый, а не зашит в код.
+    public List<string> CatalogRoots { get; set; } = [];
+
+    // Отметки каталога: когда пакет последний раз проверяли и с каким итогом. В самом
+    // пакете этого нет (PackageVerifier читает, но не пишет), а без даты и состояния
+    // колонки таблицы каталога после перезапуска были бы всегда пустыми.
+    public Dictionary<string, CatalogMark> CatalogMarks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Геометрия окна между запусками (0 = не сохранена, открыть по центру).
+    public int WindowX { get; set; }
+    public int WindowY { get; set; }
+    public int WindowWidth { get; set; }
+    public int WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+
+    // Журнал-шторка справа: открыт или свёрнут (макет 2.0 — по умолчанию свёрнут, последняя
+    // строка видна в подвале). Запоминаем выбор оператора между запусками.
+    public bool JournalOpen { get; set; }
+
+    private static string SettingsPath =>
+        System.IO.Path.Combine(
+            System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
+            "linker.settings.json");
+
+    public static LinkerSettings Load()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                return JsonSerializer.Deserialize<LinkerSettings>(File.ReadAllText(SettingsPath)) ?? new LinkerSettings();
+            }
+        }
+        catch
+        {
+            // битый файл настроек не должен мешать запуску
+        }
+
+        return new LinkerSettings();
+    }
+
+    // Причина последнего неудачного сохранения (или null). UI показывает её оператору:
+    // раньше ошибка глоталась молча, а интерфейс всё равно писал «Папка поиска добавлена» —
+    // при запуске с read-only/откатываемого образа или из Program Files настройки и геометрия
+    // окна терялись после перезапуска, и понять почему было невозможно.
+    public string? LastSaveError { get; private set; }
+
+    public void Save()
+    {
+        try
+        {
+            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            LastSaveError = null;
+        }
+        catch (Exception ex)
+        {
+            LastSaveError = $"{ex.Message} (файл: {SettingsPath})";
+        }
+    }
+}
+
+// Итог последней проверки пакета: дата + короткое состояние для колонки таблицы.
+public sealed class CatalogMark
+{
+    public string CheckedUtc { get; set; } = "";
+    public string State { get; set; } = "";
+    public int Errors { get; set; }
+}

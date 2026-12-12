@@ -1,0 +1,245 @@
+using System.Text;
+
+namespace ClubPortableLinker;
+
+// «reg.exe export» пишет файл, который «reg.exe import» читает НЕПРАВИЛЬНО — если значение
+// содержит перевод строки. Экспорт вставляет переводы буквально, внутри кавычек:
+//
+//   "Desc"="Первая строка.
+//
+//   Вторая строка."
+//
+// Импорт такого файла завершается с кодом 0 и рапортует «операция успешно завершена»,
+// а значение в реестре становится ПУСТЫМ. Проверено round-trip'ом на изолированной ветке:
+// многострочное значение уехало в пустоту, соседнее однострочное восстановилось нормально.
+//
+// Для пакета это означает тихую потерю данных: ветка на клубной машине восстанавливается,
+// но одно из значений в ней пустое, и никто об этом не узнает. Нашла это репетиция отката
+// (--rollback-drill) на пакете Battle.net: сверка после самолечения показала, что
+// «ApplicationDescription» из ветки Capabilities не вернулся.
+//
+// Лечение: переписать такие значения в формат hex(1) — REG_SZ, записанный байтами UTF-16LE.
+// Его импорт читает точно, переводы строк внутри данных сохраняются.
+public static class RegistryExportFix
+{
+    // Возвращает число переписанных значений. Файл трогаем только если есть что чинить.
+    public static int NormalizeMultilineValues(string regFilePath)
+    {
+        List<string> lines;
+        Encoding encoding;
+        try
+        {
+            encoding = DetectEncoding(regFilePath);
+            lines = [.. File.ReadAllLines(regFilePath, encoding)];
+        }
+        catch
+        {
+            return 0;
+        }
+
+        var output = new List<string>(lines.Count);
+        var fixedCount = 0;
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var trimmed = line.TrimEnd('\r');
+
+            // Интересуют только строковые значения: «"имя"="…» и «@="…».
+            if (!LooksLikeStringValue(trimmed) || !IsIncompleteString(trimmed))
+            {
+                output.Add(line);
+                continue;
+            }
+
+            // Собираем значение до строки, закрывающей кавычку.
+            var collected = new StringBuilder(trimmed);
+            var closed = false;
+            var j = i + 1;
+            for (; j < lines.Count; j++)
+            {
+                collected.Append('\n').Append(lines[j].TrimEnd('\r'));
+                if (!IsIncompleteString(collected.ToString()))
+                {
+                    closed = true;
+                    break;
+                }
+            }
+
+            if (!closed)
+            {
+                // Кавычка так и не закрылась — файл битый, чинить наугад нельзя.
+                output.Add(line);
+                continue;
+            }
+
+            var whole = collected.ToString();
+            var separator = whole.IndexOf('=');
+            var name = whole[..separator];
+            var rawValue = whole[(separator + 1)..].Trim();
+
+            // Снимаем обрамляющие кавычки и разэкранируем — получаем то, что реально
+            // лежит в реестре.
+            var content = Unescape(rawValue[1..^1]);
+            output.Add($"{name}=hex(1):{ToHexBytes(content)}");
+            fixedCount++;
+            i = j;
+        }
+
+        if (fixedCount == 0)
+        {
+            return 0;
+        }
+
+        try
+        {
+            File.WriteAllLines(regFilePath, output, encoding);
+        }
+        catch
+        {
+            return 0;
+        }
+
+        return fixedCount;
+    }
+
+    // Есть ли в файле строковое значение с переводом строки внутри. Проверка для verify:
+    // такие .reg лежат в уже собранных пакетах, и оператору нужно знать, что значение
+    // не восстановится.
+    public static bool HasMultilineStringValue(string regFilePath)
+    {
+        try
+        {
+            var lines = File.ReadAllLines(regFilePath, DetectEncoding(regFilePath));
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var trimmed = lines[i].TrimEnd('\r');
+                if (LooksLikeStringValue(trimmed) && IsIncompleteString(trimmed))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // нечитаемый файл поймает проверка целостности
+        }
+
+        return false;
+    }
+
+    private static bool LooksLikeStringValue(string line)
+    {
+        var separator = line.IndexOf('=');
+        if (separator <= 0 || separator + 1 >= line.Length)
+        {
+            return false;
+        }
+
+        var name = line[..separator].Trim();
+        if (!name.StartsWith('"') && name != "@")
+        {
+            return false;
+        }
+
+        // Только строковые: dword:, hex:, hex(2): и прочее уже в безопасном формате.
+        return line[(separator + 1)..].TrimStart().StartsWith('"');
+    }
+
+    // Значение открыло кавычку и не закрыло: число НЕэкранированных кавычек после «=» нечётно.
+    internal static bool IsIncompleteString(string line)
+    {
+        var separator = line.IndexOf('=');
+        if (separator < 0)
+        {
+            return false;
+        }
+
+        var value = line[(separator + 1)..];
+        var quotes = 0;
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] != '"')
+            {
+                continue;
+            }
+
+            var slashes = 0;
+            for (var j = i - 1; j >= 0 && value[j] == '\\'; j--)
+            {
+                slashes++;
+            }
+
+            if (slashes % 2 == 0)
+            {
+                quotes++;
+            }
+        }
+
+        return quotes % 2 == 1;
+    }
+
+    private static string Unescape(string value)
+    {
+        var result = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] == '\\' && i + 1 < value.Length && (value[i + 1] == '\\' || value[i + 1] == '"'))
+            {
+                result.Append(value[i + 1]);
+                i++;
+                continue;
+            }
+
+            result.Append(value[i]);
+        }
+
+        return result.ToString();
+    }
+
+    // REG_SZ в hex(1) — байты UTF-16LE плюс завершающий нуль-символ, как их хранит реестр.
+    // Длинные значения переносим по строкам с «\» на конце: так же делает сам reg.exe,
+    // и импорт это читает.
+    internal static string ToHexBytes(string content)
+    {
+        var bytes = Encoding.Unicode.GetBytes(content + "\0");
+        var parts = bytes.Select(b => b.ToString("x2")).ToList();
+
+        var builder = new StringBuilder();
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (i > 0)
+            {
+                builder.Append(',');
+                // 25 байт в строке — формат самого reg.exe.
+                if (i % 25 == 0)
+                {
+                    builder.Append("\\\n  ");
+                }
+            }
+
+            builder.Append(parts[i]);
+        }
+
+        return builder.ToString();
+    }
+
+    private static Encoding DetectEncoding(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var bom = new byte[2];
+            if (stream.Read(bom, 0, 2) == 2 && bom[0] == 0xFF && bom[1] == 0xFE)
+            {
+                return new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
+            }
+        }
+        catch
+        {
+            // не прочитали BOM — считаем UTF-8
+        }
+
+        return new UTF8Encoding(false);
+    }
+}

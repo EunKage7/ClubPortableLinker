@@ -15,6 +15,9 @@ public static partial class RegistryGameCollector
 {
     private const int ExternalProcessTimeoutMs = 15000;
 
+    // Полный путь к reg.exe — защита от подмены бинаря рядом с нашим exe (мы под админом).
+    private static readonly string RegExePath = Path.Combine(Environment.SystemDirectory, "reg.exe");
+
     private static readonly string[] RegistryRoots =
     [
         @"HKEY_CURRENT_USER\SOFTWARE",
@@ -145,6 +148,15 @@ public static partial class RegistryGameCollector
             keys.Add(key);
         }
 
+        // Ветки, названные по студии, а не по игре (Respawn\Apex): ищем по пути установки.
+        if (!string.IsNullOrWhiteSpace(gameFolder))
+        {
+            foreach (var key in FindKeysByInstallPath(gameFolder, log))
+            {
+                keys.Add(key);
+            }
+        }
+
         RefreshExistingRegistryFiles(profile, log);
 
         var exported = 0;
@@ -155,17 +167,29 @@ public static partial class RegistryGameCollector
                 continue;
             }
 
-            if (!ProcessReturnsZero("reg.exe", $"query \"{key}\""))
+            if (!ProcessReturnsZero(RegExePath, $"query \"{key}\""))
             {
                 continue;
             }
 
             var fileName = SafeFileName(gameName + "__" + FriendlyRegistryName(key)) + ".reg";
             var filePath = Path.Combine(targetFolder, fileName);
-            if (!ProcessReturnsZero("reg.exe", $"export \"{key}\" \"{filePath}\" /y"))
+            if (!ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
             {
                 continue;
             }
+
+            // «reg import» не читает многострочные строковые значения, записанные
+            // «reg export»: значение уехало бы в пакет и вернулось пустым (код 0).
+            RegistryExportFix.NormalizeMultilineValues(filePath);
+
+            // reg export ВСЕГДА рекурсивен, а в захват попадают и общие ветки лаунчера
+            // (Ubisoft\Launcher\Installs, EA\Games и т.п.). Живой случай: пакет одной игры
+            // (Rayman Origins, id 80) утаскивал с собой Installs\1875 → «D:/Games/Assassin's
+            // Creed Syndicate/» и Installs\920 с InstallState=1 — игры, которых на машине нет.
+            // На клубном ПК после импорта лаунчер показал бы их установленными, а Play вёл бы
+            // в никуда. Поэтому выкидываем подключи, не относящиеся к ЭТОЙ игре.
+            PruneForeignSubkeys(filePath, key, changedKeys, tokens, log);
 
             game.RegistryFiles.Add(@"{portableRoot}\" + Path.GetRelativePath(portableRoot, filePath));
             exported++;
@@ -173,6 +197,19 @@ public static partial class RegistryGameCollector
         }
 
         game.RegistryFiles = game.RegistryFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        // Записи о reg-файлах, которых на диске уже нет, из манифеста убираем. Захват
+        // ДОПИСЫВАЛ пути в GameModule, но никогда их не чистил: стоит файлу пропасть
+        // (удалили вручную, ключ ушёл в стоп-лист при обновлении линкера) — verify навсегда
+        // валится с «Reg-файл из manifest не найден», хотя пакет рабочий.
+        var missing = game.RegistryFiles
+            .Where(file => !File.Exists(PathTokens.Expand(file, profile)))
+            .ToList();
+        if (missing.Count > 0)
+        {
+            game.RegistryFiles = game.RegistryFiles.Except(missing, StringComparer.OrdinalIgnoreCase).ToList();
+            log($"Из манифеста убраны записи о пропавших reg-файлах: {missing.Count}");
+        }
         // Неудачный захват не должен мутировать пакет: пустой свежесозданный модуль убираем.
         if (gameIsNew && exported == 0 && game.RegistryFiles.Count == 0)
         {
@@ -180,6 +217,21 @@ public static partial class RegistryGameCollector
         }
 
         ConfigStore.SavePackage(portableRoot, config);
+
+        // Захват меняет манифест (добавляется GameModule со своими reg-файлами) и сами .reg —
+        // ровно то, что закрывает integrity.json. Без пересчёта СВОЙ ЖЕ захват ломал проверку:
+        // сразу после успешного --reg-capture verify давал «VERIFY FAIL: integrity_mismatch,
+        // файл изменился: .portable\manifest.json». Оператор в клубе либо привыкает
+        // игнорировать красную проверку, либо зря пересобирает рабочий пакет.
+        try
+        {
+            PackageIntegrity.Write(portableRoot, log);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"Контрольные суммы не обновлены: {ex.Message}. Проверьте пакет через --verify-package.");
+        }
+
         if (exported == 0 && changedKeys.Count > 0)
         {
             log("Reg-файлы по названию не экспортированы, но список измененных ключей сохранен. Укажите более точное имя игры/лаунчера или пришлите список, и ключи можно добавить вручную.");
@@ -187,6 +239,135 @@ public static partial class RegistryGameCollector
 
         log($"Reg-файлов игры добавлено: {exported}");
         return exported;
+    }
+
+    // Чистит рекурсивный экспорт от подключей ЧУЖИХ игр. Оставляем блок самого ключа,
+    // подключи, которые появились/изменились после снимка (значит, их завела ЭТА установка),
+    // и подключи, чей путь матчится токенам игры. Всё остальное поддерево вырезаем.
+    //
+    // Без снимка (--reg-capture без --snapshot) чистить нечем: тогда единственный признак —
+    // токены, и по ним резать опасно (у ключа игры имя может быть числовым id вроде «80»),
+    // поэтому файл остаётся как есть.
+    internal static void PruneForeignSubkeys(
+        string filePath, string exportedKey, IReadOnlyCollection<string> changedKeys,
+        IReadOnlyCollection<string> tokens, Action<string> log)
+    {
+        if (changedKeys.Count == 0)
+        {
+            return;
+        }
+
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(filePath, Encoding.Unicode);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Чистка — не повод ронять захват: файл уже экспортирован и рабочий.
+            log($"  подключи не отфильтрованы ({Path.GetFileName(filePath)}): {ex.Message}");
+            return;
+        }
+
+        var changed = new HashSet<string>(changedKeys.Select(NormalizeRegistryKey), StringComparer.OrdinalIgnoreCase);
+        var root = NormalizeRegistryKey(exportedKey);
+
+        // Предки изменённых ключей — промежуточные узлы на пути к нашим данным: сам
+        // «…\Launcher\Installs» держать надо, иначе импорт не создаст родителя для «…\80».
+        // ВНИЗ, а не вверх: по изменившемуся ПРЕДКУ фильтровать нельзя — установка игры
+        // меняет общий «…\Installs» (в нём появляется подключ), и проверка вверх оставляла
+        // бы всех его братьев, то есть ровно чужие игры (1875, 920), ради которых всё это.
+        var ancestorsOfChanged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in changed)
+        {
+            var current = key;
+            while (true)
+            {
+                var cut = current.LastIndexOf('\\');
+                if (cut <= 0)
+                {
+                    break;
+                }
+
+                current = current[..cut];
+                if (!ancestorsOfChanged.Add(current))
+                {
+                    break; // выше уже пройдено другим ключом
+                }
+            }
+        }
+
+        var kept = new List<string>();
+        var dropped = new List<string>();
+        var keepCurrent = true;
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                // «[-HKEY…]» (удаление ключа) reg export не пишет, но ведущий '-' всё равно снимаем.
+                var block = NormalizeRegistryKey(trimmed[1..^1].TrimStart('-'));
+                keepCurrent = KeepBlock(block, root, changed, ancestorsOfChanged, tokens);
+                if (!keepCurrent)
+                {
+                    dropped.Add(block);
+                    continue;
+                }
+            }
+
+            if (keepCurrent)
+            {
+                kept.Add(line);
+            }
+        }
+
+        if (dropped.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // Кодировка как у reg export: UTF-16 LE с BOM, иначе reg import файл не примет.
+            File.WriteAllLines(filePath, kept, new UnicodeEncoding(false, true));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"  подключи не отфильтрованы ({Path.GetFileName(filePath)}): {ex.Message}");
+            return;
+        }
+
+        log($"  выброшено чужих подключей: {dropped.Count} ({string.Join(", ", dropped.Select(d => d[(d.LastIndexOf('\\') + 1)..]).Take(6))})");
+    }
+
+    private static bool KeepBlock(
+        string block, string root, ISet<string> changed, ISet<string> ancestorsOfChanged,
+        IReadOnlyCollection<string> tokens)
+    {
+        if (string.Equals(block, root, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!block.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            // Не потомок экспортированного ключа — не наше дело, не трогаем.
+            return true;
+        }
+
+        // Сам подключ появился/изменился при установке — это её следы.
+        if (changed.Contains(block))
+        {
+            return true;
+        }
+
+        // Внутри подключа что-то изменилось — он нужен как узел на пути к изменившемуся.
+        if (ancestorsOfChanged.Contains(block))
+        {
+            return true;
+        }
+
+        return MatchesAnyToken(block, tokens);
     }
 
     public static int RefreshExistingRegistryFiles(AppProfile profile, Action<string> log)
@@ -205,14 +386,17 @@ public static partial class RegistryGameCollector
                 continue;
             }
 
-            var key = ReadFirstRegistryKey(path);
-            if (string.IsNullOrWhiteSpace(key))
+            // Берём ВСЕ корневые ветви файла, а не только первую. Раньше экспорт первой
+            // ветви с /y перезаписывал файл целиком, и остальные ветви исчезали безвозвратно
+            // (реальный случай: Data\Regs\game.reg с тремя ветвями — на клиенте пропадал
+            // 32-битный InstallDir, игра требовала переустановки).
+            var branches = ReadRegistryBranches(path);
+            if (branches.Count == 0)
             {
                 continue;
             }
 
-            if (ProcessReturnsZero("reg.exe", $"query \"{key}\"") &&
-                ProcessReturnsZero("reg.exe", $"export \"{key}\" \"{path}\" /y"))
+            if (RefreshRegistryFileBranches(path, branches, log))
             {
                 refreshed++;
             }
@@ -224,6 +408,107 @@ public static partial class RegistryGameCollector
         }
 
         return refreshed;
+    }
+
+    // Все КОРНЕВЫЕ ветви файла: только те, что не вложены в уже найденную (экспорт ветви
+    // и так тянет подключи, повторно их выгружать не надо).
+    private static List<string> ReadRegistryBranches(string regFile)
+    {
+        var roots = new List<string>();
+        try
+        {
+            using var reader = new StreamReader(regFile, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                var trimmed = line.Trim();
+                if (!trimmed.StartsWith("[HKEY_", StringComparison.OrdinalIgnoreCase) || !trimmed.EndsWith("]"))
+                {
+                    continue;
+                }
+
+                var key = trimmed.Trim('[', ']').TrimEnd('\\');
+                if (key.Length == 0)
+                {
+                    continue;
+                }
+
+                var covered = roots.Any(root =>
+                    key.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase));
+                if (!covered)
+                {
+                    // Ранее найденные ветви, вложенные в новую, заменяем ею.
+                    roots.RemoveAll(root => root.StartsWith(key + "\\", StringComparison.OrdinalIgnoreCase));
+                    roots.Add(key);
+                }
+            }
+        }
+        catch
+        {
+            // недоступный/занятый файл не должен ронять весь захват
+        }
+
+        return roots;
+    }
+
+    // Переэкспортирует файл, СКЛЕИВАЯ все его ветви. Пишем во временный файл и заменяем
+    // только после успеха — иначе сбой на середине оставил бы обрезанный .reg вместо рабочего.
+    private static bool RefreshRegistryFileBranches(string path, List<string> branches, Action<string> log)
+    {
+        var alive = branches.Where(branch => ProcessReturnsZero(RegExePath, $"query \"{branch}\"")).ToList();
+        if (alive.Count == 0)
+        {
+            return false;
+        }
+
+        var parts = new List<string>();
+        var temps = new List<string>();
+        try
+        {
+            foreach (var branch in alive)
+            {
+                var temp = Path.Combine(Path.GetTempPath(), "cpl-reg-" + Guid.NewGuid().ToString("N") + ".reg");
+                temps.Add(temp);
+                if (!ProcessReturnsZero(RegExePath, $"export \"{branch}\" \"{temp}\" /y") || !File.Exists(temp))
+                {
+                    log($"  не удалось обновить ветвь реестра: {branch}");
+                    return false;
+                }
+
+                parts.Add(File.ReadAllText(temp, Encoding.Unicode));
+            }
+
+            // Заголовок «Windows Registry Editor Version 5.00» оставляем только от первой части.
+            var merged = new StringBuilder(parts[0].TrimEnd());
+            foreach (var part in parts.Skip(1))
+            {
+                var body = string.Join(Environment.NewLine, part
+                    .Split(["\r\n", "\n"], StringSplitOptions.None)
+                    .SkipWhile(l => l.StartsWith("Windows Registry Editor", StringComparison.OrdinalIgnoreCase) || l.Trim().Length == 0));
+                merged.AppendLine().AppendLine().Append(body.TrimEnd());
+            }
+
+            merged.AppendLine();
+            var finalTemp = Path.Combine(Path.GetTempPath(), "cpl-reg-" + Guid.NewGuid().ToString("N") + ".reg");
+            temps.Add(finalTemp);
+            // reg import ждёт UTF-16 LE с BOM — пишем ровно так же, как reg export.
+            File.WriteAllText(finalTemp, merged.ToString(), new UnicodeEncoding(false, true));
+            File.Move(finalTemp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log($"  не удалось обновить reg-файл {Path.GetFileName(path)}: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            foreach (var temp in temps.Where(File.Exists))
+            {
+                try { File.Delete(temp); } catch { /* временный файл */ }
+            }
+        }
     }
 
     private static string? ReadFirstRegistryKey(string regFile)
@@ -394,13 +679,152 @@ public static partial class RegistryGameCollector
         }
     }
 
+    // Ветки, которые называются НЕ по игре: издатель или студия.
+    //
+    // Apex Legends регистрируется в `HKLM\SOFTWARE\Respawn\Apex` со значением
+    // `Install Dir = D:\Games\Apex\` — по имени такую ветку не найти (искали «Apex Legends»,
+    // а вендор называется Respawn), и в списке корней лаунчеров её тоже нет: студий-издателей
+    // столько, что перечислять их бессмысленно. Поэтому ищем не по имени, а по СОДЕРЖИМОМУ:
+    // ключ, чьё строковое значение указывает в папку игры, к этой игре и относится.
+    //
+    // Обход ограничен двумя уровнями (вендор → продукт) и .NET-перечислением: рекурсивный
+    // `reg query /s` по всему SOFTWARE идёт минутами.
+    internal static IEnumerable<string> FindKeysByInstallPath(string gameFolder, Action<string>? log = null)
+    {
+        var needle = Normalize(gameFolder);
+        if (needle.Length < 4)
+        {
+            yield break;
+        }
+
+        (RegistryKey Hive, string Path, string Display)[] roots =
+        [
+            (Registry.LocalMachine, @"SOFTWARE", @"HKEY_LOCAL_MACHINE\SOFTWARE"),
+            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node", @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node"),
+            (Registry.CurrentUser, @"SOFTWARE", @"HKEY_CURRENT_USER\SOFTWARE")
+        ];
+
+        foreach (var (hive, path, display) in roots)
+        {
+            RegistryKey? root = null;
+            try { root = hive.OpenSubKey(path); }
+            catch { /* нет доступа к кусту */ }
+
+            if (root is null)
+            {
+                continue;
+            }
+
+            using (root)
+            {
+                string[] vendors;
+                try { vendors = root.GetSubKeyNames(); }
+                catch { continue; }
+
+                foreach (var vendor in vendors)
+                {
+                    // Системные ветки пропускаем: там десятки тысяч ключей и ни одной игры.
+                    if (SkipVendors.Contains(vendor))
+                    {
+                        continue;
+                    }
+
+                    foreach (var key in MatchingKeys(root, vendor, needle, display, depth: 2))
+                    {
+                        log?.Invoke($"  ветка по пути установки: {key}");
+                        yield return key;
+                    }
+                }
+            }
+        }
+    }
+
+    private static readonly HashSet<string> SkipVendors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft", "Classes", "Policies", "Windows", "WOW6432Node", "Clients",
+        "RegisteredApplications", "Intel", "AMD", "NVIDIA Corporation", "Khronos", "ODBC"
+    };
+
+    private static IEnumerable<string> MatchingKeys(
+        RegistryKey parent, string name, string needle, string displayPrefix, int depth)
+    {
+        RegistryKey? key = null;
+        try { key = parent.OpenSubKey(name); }
+        catch { /* закрытая ветка */ }
+
+        if (key is null)
+        {
+            yield break;
+        }
+
+        using (key)
+        {
+            var display = displayPrefix + "\\" + name;
+            if (HasValuePointingTo(key, needle))
+            {
+                yield return display;
+                // Глубже не идём: нашли ключ игры, его подключи заберутся вместе с ним.
+                yield break;
+            }
+
+            if (depth <= 1)
+            {
+                yield break;
+            }
+
+            string[] children;
+            try { children = key.GetSubKeyNames(); }
+            catch { yield break; }
+
+            foreach (var child in children)
+            {
+                foreach (var found in MatchingKeys(key, child, needle, display, depth - 1))
+                {
+                    yield return found;
+                }
+            }
+        }
+    }
+
+    private static bool HasValuePointingTo(RegistryKey key, string needle)
+    {
+        try
+        {
+            foreach (var valueName in key.GetValueNames())
+            {
+                if (key.GetValue(valueName) is not string text || text.Length < 4)
+                {
+                    continue;
+                }
+
+                var value = Normalize(text);
+                // Именно «начинается с»: значение должно указывать В папку игры, а не просто
+                // содержать её имя где-то в строке аргументов.
+                if (value.StartsWith(needle, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // значение недоступно — считаем, что совпадения нет
+        }
+
+        return false;
+    }
+
+    // Ubisoft пишет пути с прямыми слэшами (D:/Games/...), остальные — с обратными.
+    private static string Normalize(string path) =>
+        path.Replace('/', '\\').TrimEnd('\\').ToLowerInvariant();
+
     private static IEnumerable<string> SearchRegistryKeys(IReadOnlyCollection<string> tokens)
     {
         foreach (var token in tokens.Where(token => token.Length >= 4).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             foreach (var root in RegistryRoots)
             {
-                var output = CaptureProcessOutput("reg.exe", $"query \"{root}\" /f \"{token}\" /k");
+                var output = CaptureProcessOutput(RegExePath, $"query \"{root}\" /f \"{token}\" /k");
                 foreach (var key in ParseRegQueryKeys(output, token))
                 {
                     yield return key;
@@ -409,7 +833,7 @@ public static partial class RegistryGameCollector
 
             foreach (var root in RegistryValueSearchRoots())
             {
-                var output = CaptureProcessOutput("reg.exe", $"query \"{root}\" /f \"{token}\" /s");
+                var output = CaptureProcessOutput(RegExePath, $"query \"{root}\" /f \"{token}\" /s");
                 foreach (var key in ParseRegQueryKeys(output, token))
                 {
                     yield return key;
@@ -542,7 +966,28 @@ public static partial class RegistryGameCollector
             }
         }
 
-        return false;
+        return IsSystemNoiseRegistryKey(normalized);
+    }
+
+    // Ветки, которые ПЕРВЫЙ ЖЕ запуск игры делает «изменёнными», хотя игры в них нет:
+    // машинно-локальный кэш Windows про ВСЕ приложения. Живой случай (Rayman Origins):
+    // в пакет уехал MuiCache с именами Far Cry 6, AC Syndicate, Battle.net и Flight
+    // Simulator, а также DirectInput с подключами вида «<APP>.EXE<hash-пути>». Для
+    // видимости игры они не нужны, а на клубной машине это чужой мусор с чужими хешами.
+    private static bool IsSystemNoiseRegistryKey(string normalized)
+    {
+        string[] noise =
+        [
+            @"\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache",
+            @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\DirectInput",
+            @"\Microsoft\Windows\CurrentVersion\Notifications\QuietHours",
+            @"\Microsoft\Internet Explorer\LowRegistry"
+        ];
+
+        // И сам контейнер, и всё его поддерево: подключи там — про конкретную машину.
+        return noise.Any(marker =>
+            normalized.EndsWith(marker, StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains(marker + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string SanitizeText(string value)

@@ -13,4 +13,14 @@
       <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
     </application>
   </compatibility>
+  <!-- Свой манифест вытесняет дефолтный apphost-манифест .NET, поэтому longPathAware нужно
+       объявить здесь явно. Без него .NET-ветки (EnumerateFiles/Directory.Move/GetDirectorySize)
+       падают с PathTooLongException на деревьях глубже 260 символов — типичных для Steam/Epic/
+       Electron-пакетов. Последствия были тихие: поддерево молча не попадало в ZIP («ZIP создан»,
+       exit 0), а размер папки занижался, и проверка свободного места пропускала перенос. -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+      <ws2:longPathAware>true</ws2:longPathAware>
+    </windowsSettings>
+  </application>
 </assembly>

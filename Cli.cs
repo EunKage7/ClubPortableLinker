@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Text.Json;
 
 namespace ClubPortableLinker;
@@ -30,23 +30,6 @@ public static class Cli
                 return 0;
             }
 
-            if (args.Contains("--pack", StringComparer.OrdinalIgnoreCase))
-            {
-                var sourceFolder = ValueAfter(args, "--source")
-                    ?? throw new InvalidOperationException("Не указан --source для --pack.");
-                var destinationFolder = ValueAfter(args, "--destination")
-                    ?? throw new InvalidOperationException("Не указан --destination для --pack.");
-                var name = ValueAfter(args, "--name") ?? new DirectoryInfo(sourceFolder).Name;
-
-                PackageBuilder.Build(new PackageBuildRequest
-                {
-                    SourceFolder = sourceFolder,
-                    DestinationFolder = destinationFolder,
-                    ProfileName = name
-                }, output.WriteLine);
-                return 0;
-            }
-
             if (args.Contains("--auto-folder", StringComparer.OrdinalIgnoreCase))
             {
                 var sourceFolder = ValueAfter(args, "--source")
@@ -55,14 +38,27 @@ public static class Cli
                     ?? throw new InvalidOperationException("Не указан --destination для --auto-folder.");
                 var name = ValueAfter(args, "--name") ?? new DirectoryInfo(sourceFolder).Name;
 
+                // --plan/--safe/--no-links/--mode раньше на этой ветке МОЛЧА игнорировались
+                // (проходили whitelist, но не доходили до движка): оператор просил dry-run или
+                // «без ссылок», а данные реально переезжали и junction ставились под админом.
+                // Теперь ветка уважает их так же, как --apply-package.
+                var autoMode = ParseMode(args);
+                if (args.Contains("--safe", StringComparer.OrdinalIgnoreCase) ||
+                    args.Contains("--no-links", StringComparer.OrdinalIgnoreCase))
+                {
+                    autoMode = OperationMode.SafeMode;
+                }
+
+                var autoApply = !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase)
+                    && !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
+
                 AutoPortableBuilder.BuildFromInstalledFolder(new AutoBuildRequest
                 {
                     MainFolder = sourceFolder,
                     PortableRoot = destinationFolder,
                     AppName = name,
-                    ClientResourcesRoot = ValueAfter(args, "--clientresources") ?? "",
-                    SharedResourcesRoot = ValueAfter(args, "--sharedresources") ?? "",
-                    ApplyAfterBuild = !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase)
+                    ApplyAfterBuild = autoApply,
+                    ApplyMode = autoMode
                 }, output.WriteLine);
                 return 0;
             }
@@ -73,7 +69,30 @@ public static class Cli
                     ?? throw new InvalidOperationException("Не указан --package для --apply-package.");
                 var packageConfig = ConfigStore.Load(packageFolder);
                 var packageProfile = ResolveProfile(args, packageConfig);
-                var packageMode = ParseMode(ValueAfter(args, "--mode"));
+
+                // Целостность пакета: манифест и .reg должны совпадать с тем, что было при
+                // сборке. Ловит обрезанный ZIP / прерванное копирование / подложенный .reg
+                // (Run.bat импортирует папку глобом, т.е. чужой .reg выполнится под админом).
+                var integrityProblems = PackageIntegrity.Verify(
+                    ConfigStore.ResolvePortableRoot(packageFolder), output.WriteLine);
+                if (integrityProblems.Count > 0)
+                {
+                    output.WriteLine("ЦЕЛОСТНОСТЬ ПАКЕТА НАРУШЕНА:");
+                    foreach (var problem in integrityProblems)
+                    {
+                        output.WriteLine("  " + problem);
+                    }
+
+                    if (!args.Contains("--force", StringComparer.OrdinalIgnoreCase))
+                    {
+                        output.WriteLine("Применение отменено. Перекопируйте пакет заново либо добавьте --force, если менялось осознанно.");
+                        return 2;
+                    }
+
+                    output.WriteLine("--force: применяю несмотря на расхождения.");
+                }
+
+                var packageMode = ParseMode(args);
                 if (args.Contains("--safe", StringComparer.OrdinalIgnoreCase) ||
                     args.Contains("--no-links", StringComparer.OrdinalIgnoreCase))
                 {
@@ -85,6 +104,488 @@ public static class Cli
                 var packageApply = !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
                 var packageResult = PortableEngine.Execute(packageProfile, new ExecutionOptions(packageApply, packageMode), output.WriteLine);
                 return packageResult.Success ? 0 : 2;
+            }
+
+            // Убрать из пакета чужие программы, притянутые старой версией по родовому слову.
+            // По умолчанию — только показать; реальная чистка требует --apply.
+            if (args.Contains("--clean-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var cleanFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --clean-package.");
+                var cleanApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                var cleanResult = PackageCleaner.Clean(cleanFolder, cleanApply, output.WriteLine);
+                // Код 2 при находках без --apply: скрипт обслуживания видит, что пакет грязный.
+                return cleanResult.Total > 0 && !cleanApply ? 2 : 0;
+            }
+
+            // Портабл ЛЮБОЙ игры, включая не принадлежащую платформе (репак, сборка,
+            // просто скопированная папка). Сама игра остаётся на игровом диске, в пакет
+            // едут её данные с системного: сейвы, конфиги, ветки реестра.
+            if (args.Contains("--portable-game", StringComparer.OrdinalIgnoreCase))
+            {
+                var gameFolder = ValueAfter(args, "--source")
+                    ?? throw new InvalidOperationException("Не указан --source (папка игры) для --portable-game.");
+                var gameDestination = ValueAfter(args, "--destination")
+                    ?? throw new InvalidOperationException("Не указан --destination (куда собрать пакет) для --portable-game.");
+                var gameName = ValueAfter(args, "--name") ?? new DirectoryInfo(gameFolder).Name;
+                var gameApply = !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase)
+                    && !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
+
+                // Сразу говорим оператору, что это за игра: от платформы зависит, нужны ли
+                // ей записи в реестре, чтобы лаунчер увидел её после отката образа.
+                var identified = DiskGameScanner.Identify(Path.GetFullPath(gameFolder));
+                if (identified is not null && !identified.Standalone)
+                {
+                    output.WriteLine($"Игра опознана: {identified.Platform} — {identified.Name} ({identified.Evidence})");
+                }
+                else
+                {
+                    output.WriteLine("Платформа не опознана — собираю как самостоятельную игру.");
+                }
+
+                var built = AutoPortableBuilder.BuildPortableGame(new GameBuildRequest
+                {
+                    GameFolder = gameFolder,
+                    PortableRoot = gameDestination,
+                    GameName = gameName,
+                    ApplyAfterBuild = gameApply,
+                    Platform = identified?.Standalone == false ? identified.Platform : null
+                }, output.WriteLine);
+
+                // Игра платформы: заодно чиним её видимость. Иначе пакет соберётся, а
+                // лаунчер по-прежнему не будет знать, что игра установлена.
+                if (gameApply && identified is not null && !identified.Standalone && identified.RegistryPlan.Count > 0)
+                {
+                    output.WriteLine("");
+                    output.WriteLine("Проверяю, видит ли платформа эту игру:");
+                    GameRegistrar.Register(built.Profile, [identified], apply: true, output.WriteLine);
+                    ConfigStore.SavePackage(built.PackageFolder, ConfigStore.Load(built.PackageFolder));
+                    PackageIntegrity.Write(built.PackageFolder, output.WriteLine);
+                }
+
+                output.WriteLine("");
+                output.WriteLine($"Пакет игры готов: {built.PackageFolder}");
+                return 0;
+            }
+
+            // Прописать игры обратно в платформу: файлы на игровом диске есть, а записи о
+            // них нет — лаунчер показывает пустую библиотеку. Ищем игры НА ДИСКЕ по их
+            // собственным файлам и восстанавливаем ветки реестра.
+            if (args.Contains("--register-games", StringComparer.OrdinalIgnoreCase))
+            {
+                var regPackage = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --register-games.");
+                var regApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                var roots = SplitRoots(ValueAfter(args, "--roots")) ?? DefaultGameRoots();
+
+                var regConfig = ConfigStore.Load(regPackage);
+                var regProfile = ResolveProfile(args, regConfig);
+                var regRoot = ConfigStore.ResolvePortableRoot(regPackage);
+
+                output.WriteLine($"Ищу игры на диске: {string.Join("; ", roots)}");
+                var discovered = DiskGameScanner.Scan(roots, output.WriteLine);
+                if (discovered.Count == 0)
+                {
+                    output.WriteLine("Игр не найдено. Укажите папки через --roots.");
+                    return 0;
+                }
+
+                // Номер установки, указанный руками. Осмыслен только когда игра одна:
+                // иначе непонятно, которой из них он принадлежит, а промах здесь означает
+                // ветку-призрак в лаунчере.
+                var manualId = ValueAfter(args, "--game-id");
+                if (manualId is not null)
+                {
+                    var needId = discovered.Where(g => g.GameId is null && !g.Standalone).ToList();
+                    if (needId.Count != 1)
+                    {
+                        throw new InvalidOperationException(
+                            $"--game-id можно указать, только когда номера ждёт РОВНО одна игра (сейчас: {needId.Count}). " +
+                            "Сузьте поиск через --roots до папки нужной игры.");
+                    }
+
+                    discovered = discovered
+                        .Select(g => ReferenceEquals(g, needId[0]) ? WithManualId(g, manualId) : g)
+                        .ToList();
+                    output.WriteLine($"Номер установки задан вручную: {needId[0].Name} -> {manualId}");
+                }
+
+                output.WriteLine("");
+                output.WriteLine($"Найдено игр: {discovered.Count}. Проверяю, видит ли их платформа.");
+                var registration = GameRegistrar.Register(regProfile, discovered, regApply, output.WriteLine);
+
+                output.WriteLine("");
+                output.WriteLine($"Прописано: {registration.Registered}, уже видны: {registration.AlreadyVisible}, " +
+                                 $"без платформы: {registration.Unknown}, ошибок: {registration.Failed}");
+
+                if (regApply && registration.Registered > 0)
+                {
+                    // Манифест и целостность обязаны догнать реальность: без этого пакет
+                    // приедет в клуб без новых .reg, и после отката образа всё повторится.
+                    ConfigStore.SavePackage(regRoot, regConfig);
+                    PortableEngine.Execute(regProfile, new ExecutionOptions(true, OperationMode.Batches), output.WriteLine);
+                    PackageIntegrity.Write(regRoot, output.WriteLine);
+                    output.WriteLine("Записи добавлены в пакет, Run.bat пересобран — на клиенте игры восстановятся сами.");
+                }
+                else if (!regApply && registration.Registered > 0)
+                {
+                    output.WriteLine("Это ПЛАН. Чтобы прописать — добавьте --apply.");
+                }
+
+                return registration.Failed > 0 ? 2 : registration.Registered > 0 && !regApply ? 2 : 0;
+            }
+
+            // Репетиция отката образа C:. Единственный способ проверить самолечение Run.bat,
+            // не имея под рукой бездискового клиента: ссылки и ветки пакета сносятся здесь,
+            // затем Run.bat обязан вернуть всё на место. Без --apply — только план.
+            if (args.Contains("--rollback-drill", StringComparer.OrdinalIgnoreCase))
+            {
+                var drillFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --rollback-drill.");
+                var drillApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                var stopAfter = !args.Contains("--no-stop", StringComparer.OrdinalIgnoreCase);
+                var drill = RollbackDrill.Run(drillFolder, drillApply, stopAfter, output.WriteLine);
+                return drill.Success ? 0 : 2;
+            }
+
+            // Починить запускатели, указывающие в версионную папку (patch\13225, 1.2.3).
+            // Без --apply только показывает; код 2 = есть что чинить.
+            if (args.Contains("--refresh-launcher", StringComparer.OrdinalIgnoreCase))
+            {
+                var refreshFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --refresh-launcher.");
+                var refreshApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                var fixedLaunchers = PackageCleaner.RefreshLaunchers(refreshFolder, refreshApply, output.WriteLine);
+                return fixedLaunchers > 0 && !refreshApply ? 2 : 0;
+            }
+
+            // Проверка ДОСТАТОЧНОСТИ: заведётся ли пакет на чистой машине.
+            // Код 2 = не заведётся, чего-то не хватает в образе.
+            if (args.Contains("--audit-ready", StringComparer.OrdinalIgnoreCase))
+            {
+                var auditFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --audit-ready.");
+                var report = ReadinessAudit.Inspect(auditFolder, output.WriteLine);
+                return ReadinessAudit.Print(report, output.WriteLine);
+            }
+
+            // Показать профили-файлы: что подхватилось из папки profiles рядом с exe.
+            if (args.Contains("--profiles", StringComparer.OrdinalIgnoreCase))
+            {
+                output.WriteLine($"Папка профилей: {ExternalProfileStore.RootPath}");
+                var external = ExternalProfileStore.Load(output.WriteLine);
+                if (external.Count == 0)
+                {
+                    output.WriteLine("Профилей-файлов нет. Заготовку можно выгрузить из готового пакета:");
+                    output.WriteLine(@"  ClubPortableLinker.exe --export-profile --package ""D:\Programs\MyApp""");
+                    return 0;
+                }
+
+                foreach (var item in external)
+                {
+                    output.WriteLine($"  {item.Name} ({Path.GetFileName(item.SourceFile)})");
+                    output.WriteLine($"    маркеров: {item.DetectPaths.Count}, папок: {item.Folders.Count}, веток реестра: {item.RegistryKeys.Count}" +
+                        (string.IsNullOrWhiteSpace(item.LauncherExe) ? "" : $", запуск: {Path.GetFileName(item.LauncherExe)}"));
+                }
+
+                return 0;
+            }
+
+            // Выгрузить заготовку профиля из собранного пакета — чтобы править файлом, а не кодом.
+            if (args.Contains("--export-profile", StringComparer.OrdinalIgnoreCase))
+            {
+                var exportFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --export-profile.");
+                AutoPortableBuilder.ExportProfileTemplate(exportFolder, output.WriteLine);
+                return 0;
+            }
+
+            // Переприменить правила особого профиля к собранному пакету (BlueStacks, Arizona…).
+            // Без --apply только показывает; код 2 = есть что обновить.
+            if (args.Contains("--refresh-profile", StringComparer.OrdinalIgnoreCase))
+            {
+                var profileFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --refresh-profile.");
+                var profileApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                var updated = AutoPortableBuilder.RefreshProfileRules(profileFolder, profileApply, output.WriteLine);
+
+                // Код 2 у обслуживающих команд значит «требуется внимание оператора»: либо
+                // есть что обновить (показ плана), либо Run.bat пересобрать не удалось.
+                return updated == 2 || (updated > 0 && !profileApply) ? 2 : 0;
+            }
+
+            if (args.Contains("--diff-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var diffFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --diff-package.");
+                // Код 2, если нашлись новые папки: для скриптов «пакет протух, пересобери».
+                var newFolders = AutoPortableBuilder.DiffPackage(diffFolder, ValueAfter(args, "--profile"), output.WriteLine);
+                return newFolders > 0 ? 2 : 0;
+            }
+
+            if (args.Contains("--restore-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var restoreFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --restore-package.");
+                var restoreConfig = ConfigStore.Load(restoreFolder);
+                var restoreProfile = ResolveProfile(args, restoreConfig);
+                // Возврат данных ПЕРЕМЕЩАЕТ файлы обратно, поэтому по умолчанию — только план.
+                // Реальный откат — явным --apply (как и просит здравый смысл для необратимого).
+                var restoreApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                var restoreResult = PortableEngine.Restore(restoreProfile, restoreApply, output.WriteLine);
+                return restoreResult.Success ? 0 : 2;
+            }
+
+            if (args.Contains("--history", StringComparer.OrdinalIgnoreCase))
+            {
+                var historyFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --history.");
+                return PrintHistory(historyFolder, args, output);
+            }
+
+            // Перепечатать контроль целостности пакета.
+            //
+            // Целостность считается при сборке и после захвата игр, но пакет иногда правят
+            // руками: убирают мёртвую ссылку, дописывают свой .reg. После этого verify
+            // справедливо кричит «файл изменился», и починить это было нечем — приходилось
+            // пересобирать пакет целиком. Теперь есть отдельная команда.
+            if (args.Contains("--reseal", StringComparer.OrdinalIgnoreCase))
+            {
+                var sealPackage = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --reseal.");
+                var sealConfig = ConfigStore.Load(sealPackage);
+                var sealProfile = ResolveProfile(args, sealConfig);
+                var sealRoot = PathTokens.Expand(sealProfile.PortableRoot, sealProfile);
+
+                PackageIntegrity.Write(sealRoot, output.WriteLine);
+                output.WriteLine("Контроль целостности пересчитан. Проверьте пакет: --verify-package.");
+                return 0;
+            }
+
+            // Ежедневное обслуживание сервера одной командой: обойти все пакеты, проверить,
+            // забрать реестр новых игр, пересобрать батники и сказать, что клиенты не увидят.
+            if (args.Contains("--serve", StringComparer.OrdinalIgnoreCase))
+            {
+                var extraRoots = new List<string>();
+                var rootValue = ValueAfter(args, "--roots");
+                if (!string.IsNullOrWhiteSpace(rootValue))
+                {
+                    extraRoots.AddRange(rootValue.Split(';', StringSplitOptions.RemoveEmptyEntries));
+                }
+
+                // Если «--package» написан, но значение съедено следующим флагом, нельзя
+                // молча расширять область до всех дисков: оператор просил один пакет, а
+                // получил бы захват реестра и пересборку Run.bat во всех сразу.
+                var askedSingle = args.Contains("--package", StringComparer.OrdinalIgnoreCase);
+                var single = ValueAfter(args, "--package");
+                if (askedSingle && string.IsNullOrWhiteSpace(single))
+                {
+                    throw new InvalidOperationException("Не указан путь для --package.");
+                }
+
+                var packages = string.IsNullOrWhiteSpace(single)
+                    ? PackageCatalog.Find(PackageCatalog.DefaultRoots(extraRoots))
+                    : [Path.GetFullPath(single)];
+
+                if (packages.Count == 0)
+                {
+                    output.WriteLine("Пакетов не найдено. Укажите папки: --roots \"D:\\Programs;E:\\Programs\"");
+                    return 0;
+                }
+
+                output.WriteLine($"Обслуживание сервера: пакетов найдено {packages.Count}");
+                var capture = !args.Contains("--no-capture", StringComparer.OrdinalIgnoreCase);
+
+                output.WriteLine("");
+                // Состояние МАШИНЫ проверяем до пакетов: пакет на непримонтированном диске
+                // не найти, он выпадает из обхода, и отчёт получается ложно-зелёным при
+                // сломанных ссылках на путях Windows.
+                output.WriteLine("Проверка ссылок на путях Windows:");
+                var dangling = ServerMaintenance.FindDanglingLinks(output.WriteLine);
+
+                output.WriteLine("");
+                output.WriteLine("Проверка конфликтов путей между пакетами:");
+                var conflicts = ServerMaintenance.FindPathConflicts(packages, output.WriteLine);
+                if (conflicts.Count == 0)
+                {
+                    output.WriteLine("  конфликтов нет");
+                }
+
+                var results = ServerMaintenance.Run(packages, capture, output.WriteLine);
+
+                var broken = results.Where(r => r.State == PackageState.Broken).ToList();
+                var notApplied = results.Where(r => r.State == PackageState.NotApplied).ToList();
+                var stillInvisible = results.Sum(r => Math.Max(0, r.GamesInvisibleBefore - r.GamesCaptured));
+                var capturedTotal = results.Sum(r => r.GamesCaptured);
+
+                output.WriteLine("");
+                output.WriteLine("=== ИТОГ ОБСЛУЖИВАНИЯ ===");
+                output.WriteLine($"Пакетов: {results.Count}, исправных: {results.Count(r => r.State == PackageState.Ok)}, " +
+                                 $"не применённых здесь: {notApplied.Count}, с проблемами: {broken.Count}");
+                if (dangling.Count > 0)
+                {
+                    output.WriteLine($"Висячих ссылок на путях Windows: {dangling.Count} — программы по этим путям не запустятся.");
+                }
+                output.WriteLine($"Игр захвачено в пакеты: {capturedTotal}");
+
+                // Переносимость и требования к образу — отдельной сводкой: первое чинится в
+                // пакете, второе накатывается в образ один раз на весь клуб.
+                var notPortable = results.Where(r => r.PortabilityIssues.Count > 0).ToList();
+                if (notPortable.Count > 0)
+                {
+                    output.WriteLine($"Пакетов с проблемами переносимости: {notPortable.Count} — на другом ПК сломаются.");
+                    foreach (var item in notPortable)
+                    {
+                        output.WriteLine($"  ⚠ {item.ProfileName}: {string.Join("; ", item.PortabilityIssues.Take(2))}");
+                    }
+                }
+
+                var allNeeds = results.SelectMany(r => r.ImageNeeds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (allNeeds.Count > 0)
+                {
+                    output.WriteLine($"Нужно в образе клуба: {string.Join(", ", allNeeds)}");
+                }
+
+                foreach (var item in broken)
+                {
+                    output.WriteLine($"  ✖ {item.ProfileName} ({item.PackagePath})");
+                    foreach (var problem in item.Problems.Take(3))
+                    {
+                        output.WriteLine($"      {problem}");
+                    }
+                }
+
+                if (stillInvisible > 0)
+                {
+                    output.WriteLine($"  ⚠ игр, которые клиенты всё ещё не увидят: {stillInvisible}");
+                }
+
+                if (conflicts.Count > 0)
+                {
+                    output.WriteLine($"  ⚠ конфликтов путей: {conflicts.Count} — два пакета на один путь Windows");
+                }
+
+                // Висячие ссылки — тоже код 2: для скрипта обслуживания это «машина сломана».
+                // Без этого сервер с непримонтированным игровым диском отдавал 0, и ночной
+                // прогон считал смену готовой при неработающих платформах.
+                return broken.Count > 0 || conflicts.Count > 0 || stillInvisible > 0 || dangling.Count > 0 ? 2 : 0;
+            }
+
+            // Инвентаризация машины: какие игры вообще установлены и в каких платформах.
+            // Пакет для этого не нужен — команда отвечает на вопрос «что тут есть».
+            if (args.Contains("--list-games", StringComparer.OrdinalIgnoreCase))
+            {
+                var found = PlatformGameScanner.ScanAll(output.WriteLine);
+                if (found.Count == 0)
+                {
+                    output.WriteLine("Установленных игр не найдено ни в одной известной платформе.");
+                    return 0;
+                }
+
+                var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+                foreach (var platform in found.GroupBy(g => g.Platform).OrderBy(g => g.Key))
+                {
+                    output.WriteLine($"{platform.Key}: игр {platform.Count()}");
+                    foreach (var game in platform.OrderBy(g => g.Name))
+                    {
+                        var onSystem = !string.IsNullOrWhiteSpace(game.InstallDir)
+                            && game.InstallDir!.StartsWith(systemRoot, StringComparison.OrdinalIgnoreCase);
+                        var needsReg = game.RegistryKeys.Count > 0 ? "reg нужен" : "reg не нужен";
+                        var place = onSystem ? "НА СИСТЕМНОМ ДИСКЕ" : "на игровом диске";
+                        output.WriteLine($"  {game.Name}");
+                        output.WriteLine($"      {game.InstallDir ?? "папка неизвестна"}  ({place}, {needsReg})");
+                        output.WriteLine($"      откуда знаем: {game.Source}");
+                    }
+                }
+
+                output.WriteLine();
+                output.WriteLine("Игры «на системном диске» после отката образа C: исчезнут — их надо переносить на игровой диск.");
+                return 0;
+            }
+
+            // Что за игры реально стоят в платформе и увидит ли их клубный ПК.
+            if (args.Contains("--scan-games", StringComparer.OrdinalIgnoreCase))
+            {
+                var scanPackage = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --scan-games.");
+                var scanConfig = ConfigStore.Load(scanPackage);
+                var scanProfile = ResolveProfile(args, scanConfig);
+                var coverage = GameSync.Analyze(scanProfile, output.WriteLine);
+
+                if (coverage.Count == 0)
+                {
+                    output.WriteLine("Игр этой платформы на ПК не найдено.");
+                    return 0;
+                }
+
+                var blind = 0;
+                var unknownFolder = 0;
+                output.WriteLine($"Игр в платформе: {coverage.Count}");
+                foreach (var item in coverage)
+                {
+                    if (!item.VisibleOnClient) { blind++; }
+                    else if (!item.InstallDirKnown) { unknownFolder++; }
+
+                    // Метка обязана совпадать с вердиктом строкой ниже. Раньше игра с
+                    // неопределённой папкой получала «OK» рядом с текстом «папка игры не
+                    // определена — проверьте запуском»: модель говорила честно, а вывод
+                    // рапортовал бодро.
+                    var mark = !item.VisibleOnClient ? "!! " : item.InstallDirKnown ? "OK " : "?  ";
+                    output.WriteLine($"  [{mark}] {item.Game.Name}");
+                    output.WriteLine($"        папка: {item.Game.InstallDir ?? "неизвестна"}");
+                    output.WriteLine($"        источник: {item.Game.Source}");
+                    output.WriteLine($"        вердикт: {item.Verdict}");
+                }
+
+                if (blind > 0)
+                {
+                    output.WriteLine($"НЕ будут видны на клубном ПК: {blind}. Захватить их — команда --sync-games.");
+                    return 2;
+                }
+
+                if (unknownFolder > 0)
+                {
+                    // «Все доедут» при неизвестной папке — обещание, которое проверить нечем.
+                    output.WriteLine($"Игры платформы доедут, кроме {unknownFolder}: у них не определена папка — проверьте запуском на клиенте.");
+                    return 0;
+                }
+
+                output.WriteLine("Все игры платформы доедут до клиента.");
+                return 0;
+            }
+
+            // Захватить в пакет ветки реестра игр, которых там ещё нет.
+            if (args.Contains("--sync-games", StringComparer.OrdinalIgnoreCase))
+            {
+                var syncPackage = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --sync-games.");
+                var syncConfig = ConfigStore.Load(syncPackage);
+                var syncProfile = ResolveProfile(args, syncConfig);
+                var portableRoot = PathTokens.Expand(syncProfile.PortableRoot, syncProfile);
+
+                var added = GameSync.Sync(syncProfile, portableRoot, output.WriteLine);
+                if (added > 0)
+                {
+                    ConfigStore.SavePackage(syncProfile.ConfigDirectory, syncConfig);
+                    output.WriteLine($"Добавлено игр в пакет: {added}. Пересобираю Run.bat…");
+                    var batchResult = PortableEngine.Execute(
+                        syncProfile, new ExecutionOptions(true, OperationMode.Batches), output.WriteLine);
+                    PackageIntegrity.Write(portableRoot, output.WriteLine);
+
+                    // Если Run.bat не пересобрался, reg новых игр на клиенте не применится —
+                    // пакет раздавать нельзя, и скрипт обязан об этом узнать по коду выхода.
+                    if (!batchResult.Success)
+                    {
+                        output.WriteLine("ВНИМАНИЕ: reg игр захвачен, но Run.bat пересобрать не удалось — пакет неполный.");
+                        return 2;
+                    }
+                }
+                else
+                {
+                    output.WriteLine("Новых игр для захвата нет — пакет уже полный.");
+                }
+
+                return 0;
             }
 
             if (args.Contains("--verify-package", StringComparer.OrdinalIgnoreCase))
@@ -113,6 +614,15 @@ public static class Cli
                 var packageFolder = ValueAfter(args, "--package")
                     ?? throw new InvalidOperationException("Не указан --package для --export-zip.");
                 var packageRoot = ConfigStore.ResolvePortableRoot(packageFolder);
+                // Папки нет вовсе — упаковывать нечего, и --force тут не поможет. Раньше
+                // --force проскакивал проверку и писал «ZIP создан» с кодом 0: пустой архив
+                // на 22 байта, который потом уезжал бы на клубные ПК (полный прогон CLI 2026-12-12).
+                if (!Directory.Exists(packageRoot))
+                {
+                    output.WriteLine("ОШИБКА: " + ConfigStore.DescribeMissingPackage(packageFolder));
+                    return 1;
+                }
+
                 var report = PackageVerifier.Verify(packageRoot, ValueAfter(args, "--profile"));
                 var force = args.Contains("--force", StringComparer.OrdinalIgnoreCase);
                 if (report.HasErrors && !force)
@@ -124,24 +634,19 @@ public static class Cli
 
                 var outputZip = ValueAfter(args, "--out")
                     ?? Path.Combine(Path.GetDirectoryName(packageRoot)!, Path.GetFileName(packageRoot.TrimEnd('\\')) + "-portable.zip");
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputZip))!);
-                // Пишем во временный файл и заменяем атомарно только после успеха.
-                // Иначе при падении CreateZip (нет места под большой Steam-пакет, обрыв
-                // записи на \\SERVER) старый рабочий ZIP уже удалён, а новый битый/отсутствует.
-                var tmpZip = outputZip + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    PackageArchiver.CreateZip(packageRoot, tmpZip, output.WriteLine);
-                    File.Move(tmpZip, outputZip, overwrite: true);
-                }
-                finally
-                {
-                    if (File.Exists(tmpZip))
-                    {
-                        try { File.Delete(tmpZip); } catch { /* недописанный tmp подчищаем по возможности */ }
-                    }
-                }
+                // Атомарная запись (tmp + замена) теперь внутри PackageArchiver — она нужна
+                // и UI-пути, поэтому живёт в одном месте.
+                var zipResult = PackageArchiver.CreateZip(packageRoot, outputZip, output.WriteLine);
                 output.WriteLine($"ZIP создан: {Path.GetFullPath(outputZip)}");
+
+                // Архив НЕПОЛНЫЙ (часть файлов не добавилась / папки не прочитались) — это не
+                // успех: раньше такой пакет уезжал на клубные ПК с exit 0.
+                if (!zipResult.Complete && !force)
+                {
+                    output.WriteLine("Код 2: архив неполный. Проверьте лог, устраните причину или пересоберите. С --force можно принять как есть.");
+                    return 2;
+                }
+
                 // Сюда доходим либо без ошибок, либо с явным --force («упаковать как
                 // есть»). ZIP создан — это успех; раньше с --force возвращалось 2,
                 // и по exit-коду исход был неотличим от «ZIP не создан».
@@ -246,6 +751,53 @@ public static class Cli
                 return deltaRefused ? 2 : 0;
             }
 
+            // Способ А целиком: собрать НОВЫЙ пакет по разнице со снимком, сделанным до
+            // установки. В окне это «Шаг 1 → установщик → Шаг 2»; из CLI не выводился вовсе,
+            // поэтому автотест способ А не проверял — единственная дыра, найденная при
+            // сквозном прогоне 2026-08-29.
+            //
+            // Отличие от --capture-delta: тот ДОПОЛНЯЕТ существующий пакет новой игрой,
+            // а этот создаёт пакет с нуля (тот же BuildFromSnapshot, что жмёт «Шаг 2»).
+            if (args.Contains("--build-from-snapshot", StringComparer.OrdinalIgnoreCase))
+            {
+                var snapshotPath = ValueAfter(args, "--snapshot")
+                    ?? throw new InvalidOperationException(
+                        "Не указан --snapshot (файл снимка ДО установки, из --fs-snapshot).");
+                if (!File.Exists(snapshotPath))
+                {
+                    throw new InvalidOperationException($"Файл снимка не найден: {snapshotPath}");
+                }
+
+                var destination = ValueAfter(args, "--destination")
+                    ?? throw new InvalidOperationException("Не указан --destination для --build-from-snapshot.");
+
+                var beforeSnapshot = JsonSerializer.Deserialize<InstallSnapshot>(
+                        File.ReadAllText(snapshotPath), JsonOptions())
+                    ?? throw new InvalidOperationException("Не удалось прочитать снимок папок.");
+
+                // --source необязателен: если главную папку не назвали, сборщик выводит её
+                // из новых папок сам — так же, как «Шаг 2» при пустом поле в окне.
+                var mainFolder = ValueAfter(args, "--source") ?? "";
+                var buildName = ValueAfter(args, "--name")
+                    ?? (mainFolder.Length > 0 ? new DirectoryInfo(mainFolder).Name : "");
+
+                var snapshotRequest = new AutoBuildRequest
+                {
+                    AppName = buildName,
+                    PortableRoot = destination,
+                    MainFolder = mainFolder,
+                    ApplyAfterBuild = !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase)
+                                      && !args.Contains("--plan", StringComparer.OrdinalIgnoreCase),
+                    ApplyMode = ParseMode(args)
+                };
+
+                // Сборщик сообщает о провале исключением (как и --auto-folder), поэтому
+                // дошли сюда — значит пакет собран.
+                var built = AutoPortableBuilder.BuildFromSnapshot(beforeSnapshot, snapshotRequest, output.WriteLine);
+                output.WriteLine($"Пакет собран: {built.PackageFolder}");
+                return 0;
+            }
+
             if (args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
             {
                 var sourceFolder = ValueAfter(args, "--source")
@@ -259,89 +811,13 @@ public static class Cli
                 return 0;
             }
 
-            if (args.Contains("--save-recipe", StringComparer.OrdinalIgnoreCase))
-            {
-                var packageFolder = ValueAfter(args, "--package")
-                    ?? throw new InvalidOperationException("Не указан --package для --save-recipe.");
-                var cfg = ConfigStore.Load(packageFolder);
-                var prof = ResolveProfile(args, cfg);
-                var path = RecipeStore.SaveFromProfile(prof, ValueAfter(args, "--out"));
-                output.WriteLine($"Рецепт сохранён: {path}");
-                return 0;
-            }
-
-            if (args.Contains("--list-recipes", StringComparer.OrdinalIgnoreCase))
-            {
-                // Как и --update-recipes: без явного --shared берём сетевую папку из
-                // настроек — иначе сетевые рецепты в списке «терялись».
-                var sharedList = ValueAfter(args, "--shared") ?? LinkerSettings.Load().SharedRecipesPath;
-                foreach (var r in RecipeStore.List(sharedList))
-                {
-                    output.WriteLine($"{(r.Shared ? "[сеть]" : "[лок.]")} {r.Name}  ({r.Path})");
-                }
-
-                return 0;
-            }
-
-            if (args.Contains("--update-recipes", StringComparer.OrdinalIgnoreCase))
-            {
-                var shared = ValueAfter(args, "--shared") ?? LinkerSettings.Load().SharedRecipesPath;
-                var n = RecipeStore.UpdateFromShared(shared);
-                output.WriteLine($"Обновлено рецептов из сети: {n}. Старые версии — в recipes\\_history.");
-                return 0;
-            }
-
-            if (args.Contains("--apply-recipe", StringComparer.OrdinalIgnoreCase))
-            {
-                var recipePath = ValueAfter(args, "--recipe")
-                    ?? throw new InvalidOperationException("Не указан --recipe (имя рецепта или путь к json) для --apply-recipe.");
-                var destination = ValueAfter(args, "--destination")
-                    ?? throw new InvalidOperationException("Не указан --destination для --apply-recipe.");
-                var recipeProfile = ResolveRecipeProfile(recipePath, ValueAfter(args, "--shared"));
-                // В назначении уже живёт пакет? Перезапись манифеста стёрла бы его
-                // профили/захваченные reg игр без следа — требуем явный --force.
-                if (ConfigStore.HasHiddenManifest(destination) &&
-                    !args.Contains("--force", StringComparer.OrdinalIgnoreCase))
-                {
-                    output.WriteLine($"Отказ: в «{destination}» уже есть пакет (manifest). Его профили и reg игр были бы потеряны.");
-                    output.WriteLine("Укажите другую папку либо добавьте --force для перезаписи манифеста.");
-                    return 2;
-                }
-
-                var savedPath = ConfigStore.SavePackage(destination, new PortableConfig { Profiles = [recipeProfile] });
-                output.WriteLine($"Из рецепта «{recipeProfile.Name}» создан пакет: {destination}");
-                output.WriteLine($"Манифест: {savedPath}");
-                if (args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
-                {
-                    // Раньше режим был зашит (All): --safe/--no-links/--mode молча
-                    // игнорировались — пользователь просил safe, а ссылки всё равно ставились.
-                    var recipeMode = ParseMode(ValueAfter(args, "--mode"));
-                    if (args.Contains("--safe", StringComparer.OrdinalIgnoreCase) ||
-                        args.Contains("--no-links", StringComparer.OrdinalIgnoreCase))
-                    {
-                        recipeMode = OperationMode.SafeMode;
-                    }
-
-                    var loaded = ConfigStore.Load(destination);
-                    var built = loaded.FindProfile(recipeProfile.Name);
-                    // --plan и здесь уважаем: манифест уже записан выше, но ссылки/reg
-                    // на живую систему в dry-run не ставим.
-                    var recipeApply = !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
-                    var res = PortableEngine.Execute(built, new ExecutionOptions(recipeApply, recipeMode), output.WriteLine);
-                    return res.Success ? 0 : 2;
-                }
-
-                output.WriteLine("Готово. Запустите --apply-package или «Сделать всё», чтобы перенести данные и поставить ссылки.");
-                return 0;
-            }
-
             var profileName = ValueAfter(args, "--profile");
             if (string.IsNullOrWhiteSpace(profileName))
             {
                 throw new InvalidOperationException("Не указан --profile. Примеры есть в --help.");
             }
 
-            var mode = ParseMode(ValueAfter(args, "--mode"));
+            var mode = ParseMode(args);
             if (args.Contains("--safe", StringComparer.OrdinalIgnoreCase) ||
                 args.Contains("--no-links", StringComparer.OrdinalIgnoreCase))
             {
@@ -373,6 +849,83 @@ public static class Cli
         }
     }
 
+    // Журнал реально выполненных операций пакета. Отвечает на вопросы, на которые манифест
+    // ответить не может: куда уехали замещённые данные, какой junction стоял тут до нас,
+    // на какой машине и когда это было.
+    private static int PrintHistory(string packageFolder, string[] args, TextWriter output)
+    {
+        // Опечатка в пути иначе выглядела бы как «записей нет» с кодом 0: ResolvePortableRoot
+        // для несуществующего пути отдаёт его РОДИТЕЛЬСКУЮ папку, и оператор делал бы вывод
+        // «пакет ничего не делал» вместо «я ошибся путём».
+        if (!Directory.Exists(packageFolder) && !File.Exists(packageFolder))
+        {
+            throw new InvalidOperationException($"Пакет не найден: {Path.GetFullPath(packageFolder)}");
+        }
+
+        var root = ConfigStore.ResolvePortableRoot(packageFolder);
+        var last = ParseLast(args);
+        var entries = PackageHistory.Read(root, last);
+
+        if (args.Contains("--json", StringComparer.OrdinalIgnoreCase))
+        {
+            output.WriteLine(JsonSerializer.Serialize(entries, JsonOptions()));
+            // Пустой журнал для скрипта — не ошибка (пакет мог быть просто не применён).
+            return 0;
+        }
+
+        output.WriteLine($"Журнал пакета: {PackageHistory.GetPath(root)}");
+        if (entries.Count == 0)
+        {
+            output.WriteLine("  Записей нет: пакет ещё не применяли, либо он собран версией без журнала.");
+            return 0;
+        }
+
+        foreach (var entry in entries)
+        {
+            // Время показываем местное: оператор сверяет его с временем жалобы «всё пропало».
+            var stamp = DateTimeOffset.TryParse(entry.Timestamp, out var parsed)
+                ? parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+                : entry.Timestamp;
+            var machine = string.IsNullOrWhiteSpace(entry.Machine) ? "" : $" [{entry.Machine}]";
+            output.WriteLine($"{stamp}{machine}  {entry.Operation}  ({entry.Profile})");
+            if (!string.IsNullOrWhiteSpace(entry.Source))
+            {
+                output.WriteLine($"    путь Windows: {entry.Source}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(entry.Target))
+            {
+                output.WriteLine($"    куда:         {entry.Target}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(entry.Note))
+            {
+                output.WriteLine($"    примечание:   {entry.Note}");
+            }
+        }
+
+        output.WriteLine($"Всего записей показано: {entries.Count}");
+        return 0;
+    }
+
+    private static int ParseLast(string[] args)
+    {
+        var value = ValueAfter(args, "--last");
+        if (HasArg(args, "--last") && string.IsNullOrWhiteSpace(value))
+        {
+            throw new InvalidOperationException("Не задано значение для --last.");
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return 0; // весь журнал
+        }
+
+        return int.TryParse(value, out var count) && count > 0
+            ? count
+            : throw new InvalidOperationException($"--last ждёт положительное число, получено: {value}");
+    }
+
     private static bool IsHelp(string arg)
     {
         return string.Equals(arg, "--help", StringComparison.OrdinalIgnoreCase)
@@ -383,13 +936,97 @@ public static class Cli
     // Whitelist всех допустимых «--флагов». Используется для отбраковки опечаток:
     // в этом CLI значения (пути/имена/режимы) с «--» не начинаются, поэтому любой
     // токен на «--», которого тут нет, — это опечатка или лишний аргумент.
+    // Достроить план реестра для игры, номер которой оператор назвал сам. Шаблон ветки
+    // знает сканер — здесь только подставляем номер, чтобы формат пути остался тем же
+    // (у Ubisoft это прямые слеши и завершающий слеш, иначе лаунчер игру не подхватит).
+    private static DiscoveredGame WithManualId(DiscoveredGame game, string id)
+    {
+        var plan = game.Platform switch
+        {
+            "Ubisoft Connect" => new List<RegistryValue>
+            {
+                new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\{id}",
+                    "InstallDir",
+                    game.InstallDir.Replace('\\', '/').TrimEnd('/') + "/")
+            },
+            "GOG Galaxy" => new List<RegistryValue>
+            {
+                new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GOG.com\Games\{id}", "path", game.InstallDir.TrimEnd('\\')),
+                new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GOG.com\Games\{id}", "gameID", id),
+                new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GOG.com\Games\{id}", "gameName", game.Name)
+            },
+            _ => throw new InvalidOperationException(
+                $"Для платформы «{game.Platform}» номер установки вручную не задаётся — она помнит игры иначе.")
+        };
+
+        return game with { GameId = id, RegistryPlan = plan, Evidence = game.Evidence + $", номер задан вручную ({id})" };
+    }
+
+    private static string[]? SplitRoots(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var roots = value.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(item => item.Trim())
+            .Where(item => item.Length > 0)
+            .ToArray();
+
+        return roots.Length > 0 ? roots : null;
+    }
+
+    // Где искать игры, если оператор не указал папки. Системный диск НЕ трогаем: игра
+    // оттуда всё равно исчезнет с откатом образа, а обход C: занял бы минуты.
+    private static string[] DefaultGameRoots()
+    {
+        var roots = new List<string>();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+                {
+                    continue;
+                }
+
+                var letter = drive.RootDirectory.FullName;
+                if (string.Equals(letter, Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Типовые места и сам корень диска: в клубах игры лежат и там, и там.
+                roots.Add(letter);
+                foreach (var folder in new[] { "Games", "Игры", "Programs" })
+                {
+                    var candidate = Path.Combine(letter, folder);
+                    if (Directory.Exists(candidate))
+                    {
+                        roots.Add(candidate);
+                    }
+                }
+            }
+            catch
+            {
+                // диск не отвечает — пропускаем, остальные проверим
+            }
+        }
+
+        return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--help", "--init", "--pack", "--auto-folder", "--apply-package", "--verify-package",
-        "--export-zip", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta",
-        "--preview", "--save-recipe", "--list-recipes", "--update-recipes", "--apply-recipe", "--plan",
-        "--config", "--source", "--destination", "--name", "--clientresources", "--sharedresources",
-        "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder", "--recipe", "--shared",
+        "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
+        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--refresh-profile",
+        "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
+        "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--reseal",
+        "--preview", "--plan",
+        "--config", "--source", "--destination", "--name", "--last",
+        "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
+        "--rollback-drill", "--no-stop", "--register-games", "--portable-game", "--in-place", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes"
     };
 
@@ -397,6 +1034,19 @@ public static class Cli
     {
         foreach (var token in args)
         {
+            // Однодефисная опечатка — самая злая: «-safe» вместо «--safe» проходил мимо
+            // проверки, SafeMode молча НЕ включался, и junction ставились на живой системе
+            // под админом. Значения путей с одного дефиса не начинаются, так что любой
+            // «-что-то» — это опечатка флага.
+            if (token.Length > 1 && token[0] == '-' && token[1] != '-'
+                && !double.TryParse(token, System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture, out _))
+            {
+                throw new InvalidOperationException(
+                    $"Неизвестный аргумент «{token}». Флаги пишутся с двумя дефисами: «--{token.TrimStart('-')}». " +
+                    "Список команд: --help");
+            }
+
             if (token.StartsWith("--", StringComparison.Ordinal) && !KnownFlags.Contains(token))
             {
                 throw new InvalidOperationException($"Неизвестный аргумент: {token}. Список — в --help.");
@@ -439,29 +1089,17 @@ public static class Cli
         return string.IsNullOrWhiteSpace(name) ? config.Profiles[0] : config.FindProfile(name);
     }
 
-    // --recipe принимает И путь к .json, И имя рецепта (как в GUI-списке): если файла
-    // по такому пути нет — ищем рецепт с таким именем в локальной + сетевой папках.
-    private static AppProfile ResolveRecipeProfile(string recipeArg, string? sharedOverride)
+    // Если --mode задан, но без значения (опечатка `--mode --profile X` или `--mode`
+    // последним аргументом) — это ошибка, а не молчаливый откат на самый широкий
+    // режим (All). См. аналогичную защиту для --profile выше.
+    private static OperationMode ParseMode(string[] args)
     {
-        if (File.Exists(recipeArg))
+        var value = ValueAfter(args, "--mode");
+        if (HasArg(args, "--mode") && string.IsNullOrWhiteSpace(value))
         {
-            return RecipeStore.Load(recipeArg);
+            throw new InvalidOperationException("Не задано значение для --mode.");
         }
 
-        var shared = sharedOverride ?? LinkerSettings.Load().SharedRecipesPath;
-        var match = RecipeStore.List(shared)
-            .FirstOrDefault(r => string.Equals(r.Name, recipeArg, StringComparison.OrdinalIgnoreCase));
-        if (match is not null)
-        {
-            return RecipeStore.Load(match.Path);
-        }
-
-        throw new InvalidOperationException(
-            $"Рецепт не найден: «{recipeArg}». Укажите имя из --list-recipes или путь к .json.");
-    }
-
-    private static OperationMode ParseMode(string? value)
-    {
         if (string.IsNullOrWhiteSpace(value))
         {
             return OperationMode.All;
@@ -492,16 +1130,18 @@ public static class Cli
         output.WriteLine();
         output.WriteLine("Командная строка:");
         output.WriteLine("  ClubPortableLinker.exe --init --config profiles.json");
-        output.WriteLine("  ClubPortableLinker.exe --pack --source \"E:\\Programs\\Epic Games1\" --destination \"D:\\Portable\\Epic\" --name Epic");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files\\Epic Games\" --destination \"E:\\Programs\\Epic\" --name Epic");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\"");
-        output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\RAGEMP\" --destination \"E:\\Programs\\RAGEMP\" --name RAGEMP --sharedresources \"\\\\SERVER\\RAGEMP\"");
+        output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\RAGEMP\" --destination \"E:\\Programs\\RAGEMP\" --name RAGEMP");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files\\Roberts Space Industries\\RSI Launcher\" --destination \"E:\\Programs\\RSI\" --name \"RSI Launcher\"");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files (x86)\\Steam\" --destination \"E:\\Programs\\Steam\" --name Steam --no-apply");
         output.WriteLine("  ClubPortableLinker.exe --reg-snapshot --snapshot \"D:\\Temp\\before-reg.json\"");
         output.WriteLine("  ClubPortableLinker.exe --reg-capture --package \"E:\\Programs\\Epic\" --game \"Game Name\" --snapshot \"D:\\Temp\\before-reg.json\"");
         output.WriteLine("  ClubPortableLinker.exe --preview --source \"C:\\Program Files\\Epic Games\" --name Epic");
         output.WriteLine("  ClubPortableLinker.exe --fs-snapshot --out \"D:\\Temp\\before-fs.json\"");
+        output.WriteLine("  --- способ А: снимок ДО установки, установка, сборка по разнице ---");
+        output.WriteLine("  ClubPortableLinker.exe --build-from-snapshot --snapshot \"D:\\Temp\\before-fs.json\" --destination \"D:\\Programs\\App\" --name App");
+        output.WriteLine("  ClubPortableLinker.exe --build-from-snapshot --snapshot \"D:\\Temp\\before-fs.json\" --destination \"D:\\Programs\\App\" --no-apply");
         output.WriteLine("  ClubPortableLinker.exe --capture-delta --package \"E:\\Programs\\Steam\" --snapshot \"D:\\Temp\\before-fs.json\" --game Dota");
         output.WriteLine("  ClubPortableLinker.exe --capture-delta --package \"E:\\Programs\\Steam\" --snapshot \"D:\\Temp\\before-fs.json\" --apply");
         output.WriteLine("  ClubPortableLinker.exe --plan --config profiles.json --profile BlueStacks");
@@ -512,12 +1152,62 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --safe");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --plan   (показать план, ничего не менять)");
         output.WriteLine();
-        output.WriteLine("Рецепты (переносимые шаблоны сборки):");
-        output.WriteLine("  ClubPortableLinker.exe --save-recipe --package \"E:\\Programs\\Steam\"   (сохранить пакет как рецепт)");
-        output.WriteLine("  ClubPortableLinker.exe --list-recipes [--shared \"\\\\SERVER\\recipes\"]");
-        output.WriteLine("  ClubPortableLinker.exe --apply-recipe --recipe \"recipes\\Epic.json\" --destination \"E:\\Programs\\Epic\" [--apply]");
-        output.WriteLine("  ClubPortableLinker.exe --update-recipes [--shared \"\\\\SERVER\\recipes\"]   (с бэкапом в recipes\\_history)");
+        output.WriteLine("Игры внутри платформы (Ubisoft/EA/Battle.net помнят их в РЕЕСТРЕ — на клиенте он откатывается):");
+        output.WriteLine(@"  ClubPortableLinker.exe --reseal --package ""D:\Programs\EA""   (пересчитать целостность после ручной правки)");
+        output.WriteLine(@"  ClubPortableLinker.exe --refresh-profile --package ""D:\Programs\BlueStacks"" --apply   (обновить правила запуска старого пакета)");
+        output.WriteLine(@"  ClubPortableLinker.exe --audit-ready --package ""D:\Programs\RAGEMP""   (хватит ли пакету библиотек на ЧИСТОМ ПК; код 2 = не хватит)");
+        output.WriteLine(@"  ClubPortableLinker.exe --profiles                                       (профили-файлы из папки profiles рядом с exe)");
+        output.WriteLine(@"  ClubPortableLinker.exe --export-profile --package ""D:\Programs\MyApp""  (выгрузить рецепт пакета в файл — правится без пересборки)");
         output.WriteLine();
-        output.WriteLine("Режимы: All, Links, Registry, Batches, SafeMode, Tasks, Services");
+        output.WriteLine("Ежедневное обслуживание сервера (одна команда на все пакеты):");
+        output.WriteLine("  ClubPortableLinker.exe --serve                      (найти пакеты, проверить, забрать reg новых игр)");
+        output.WriteLine(@"  ClubPortableLinker.exe --serve --roots ""D:\Programs;E:\Programs""");
+        output.WriteLine("  ClubPortableLinker.exe --serve --no-capture         (только отчёт, ничего не менять)");
+        output.WriteLine("  код 2 = есть проблемы, конфликты путей или игры, которых клиент не увидит");
+        output.WriteLine();
+        output.WriteLine("  ClubPortableLinker.exe --list-games   (что вообще установлено на этом ПК и где)");
+        output.WriteLine(@"  ClubPortableLinker.exe --scan-games --package ""D:\Programs\Ubisoft""   (что стоит и увидит ли клиент; код 2 = есть невидимые)");
+        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft""   (захватить reg новых игр в пакет)");
+        output.WriteLine();
+        output.WriteLine("Что разъехалось с момента сборки (лаунчер обновился и завёл новые папки):");
+        output.WriteLine("  ClubPortableLinker.exe --diff-package --package \"E:\\Programs\\Epic\"   (код 2 = есть новое)");
+        output.WriteLine();
+        output.WriteLine("Вернуть как было (снять junction и увезти данные обратно на путь Windows):");
+        output.WriteLine("  ClubPortableLinker.exe --restore-package --package \"E:\\Programs\\Epic\"          (только план)");
+        output.WriteLine("  ClubPortableLinker.exe --restore-package --package \"E:\\Programs\\Epic\" --apply  (вернуть)");
+        output.WriteLine("  Реестр при откате не меняется: прежние значения ключей пакету неизвестны.");
+        output.WriteLine();
+        output.WriteLine("Игра лежит на диске, а лаунчер её НЕ ВИДИТ (пустая библиотека):");
+        output.WriteLine("  ClubPortableLinker.exe --register-games --package \"D:\\Programs\\Ubisoft\"                 (что найдено, план)");
+        output.WriteLine("  ClubPortableLinker.exe --register-games --package \"D:\\Programs\\Ubisoft\" --apply         (прописать)");
+        output.WriteLine("  ClubPortableLinker.exe --register-games --package \"D:\\Programs\\Ubisoft\" --roots \"D:\\Games\" --apply");
+        output.WriteLine("  Линкер опознаёт игру по ЕЁ ФАЙЛАМ (uplay_install.state, .build.info, installerdata.xml,");
+        output.WriteLine("  goggame-*.info) и восстанавливает ветки реестра — на этой машине и в пакете для клуба.");
+        output.WriteLine("  --game-id <номер>: задать номер установки вручную, если определить не вышло.");
+        output.WriteLine();
+        output.WriteLine("Портабл ЛЮБОЙ игры, в том числе не из лаунчера (репак, сборка, просто папка):");
+        output.WriteLine("  ClubPortableLinker.exe --portable-game --source \"D:\\Games\\Моя игра\" --destination \"D:\\Programs\\МояИгра\"");
+        output.WriteLine("  ClubPortableLinker.exe --portable-game --source \"D:\\Games\\Моя игра\" --destination \"...\" --no-apply");
+        output.WriteLine("  Сама игра остаётся на игровом диске; в пакет уезжает то, что живёт на C: и гибнет");
+        output.WriteLine("  при откате образа — сейвы, конфиги (Documents, My Games, Saved Games, AppData) и реестр.");
+        output.WriteLine();
+        output.WriteLine("Переживёт ли пакет откат образа C: (репетиция без клубной машины):");
+        output.WriteLine("  ClubPortableLinker.exe --rollback-drill --package \"D:\\Programs\\Ubisoft\"          (только план)");
+        output.WriteLine("  ClubPortableLinker.exe --rollback-drill --package \"D:\\Programs\\Ubisoft\" --apply  (репетиция)");
+        output.WriteLine("  Ссылки и ветки пакета сносятся (с бэкапом), затем Run.bat обязан вернуть всё сам.");
+        output.WriteLine("  Провал = на клубной машине пакет не поднимется после перезагрузки. Код 2 = провал.");
+        output.WriteLine("  --no-stop: не закрывать лаунчер после репетиции (посмотреть глазами).");
+        output.WriteLine();
+        output.WriteLine("Что пакет реально делал с этой машиной (.portable\\history.jsonl):");
+        output.WriteLine("  ClubPortableLinker.exe --history --package \"E:\\Programs\\Epic\"");
+        output.WriteLine("  ClubPortableLinker.exe --history --package \"E:\\Programs\\Epic\" --last 20");
+        output.WriteLine("  ClubPortableLinker.exe --history --package \"E:\\Programs\\Epic\" --json");
+        output.WriteLine();
+        output.WriteLine("Для скриптов зовите cpl.cmd рядом с exe — он ждёт завершения и отдаёт код выхода");
+        output.WriteLine("(PowerShell при прямом вызове GUI-процесса не ждёт и оставляет $LASTEXITCODE пустым):");
+        output.WriteLine("  cpl.cmd --verify-package --package \"E:\\Programs\\Epic\"");
+        output.WriteLine();
+        output.WriteLine("Режимы: All, Links, Registry, Batches, SafeMode");
     }
 }
+
