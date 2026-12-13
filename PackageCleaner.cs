@@ -1,4 +1,4 @@
-namespace ClubPortableLinker;
+﻿namespace ClubPortableLinker;
 
 /// <summary>Итог чистки пакета от чужих записей.</summary>
 /// <param name="Links">Убрано ссылок из манифеста (данные не трогали — пакет не был применён).</param>
@@ -380,6 +380,12 @@ public static class PackageCleaner
 
     private static bool IsForeignRegistryFile(string packageName, string path)
     {
+        // Заведомо чужая программа (GitHub, Telegram, AnyDesk…) — независимо от имени ключа.
+        if (ForeignSoftware.OwnerOfRegistryFile(packageName, path) is not null)
+        {
+            return true;
+        }
+
         var key = FirstRegistryKey(path);
         if (key is null)
         {

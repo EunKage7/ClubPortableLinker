@@ -275,7 +275,7 @@ public static class PackageVerifier
             if (dataInPackage && sourceExists)
             {
                 issues.Add(Pending("link_not_applied",
-                    $"Не применено на этом ПК: {link.Name}. Данные есть и в пакете, и на исходном пути — при применении они сольются.", source));
+                    $"Не применено на этом ПК: {link.Name}. Данные есть и в пакете, и на исходном пути — при применении они сольются (при совпадении остаётся более свежий файл, старый — в _Replaced).", source));
             }
             else if (dataInPackage)
             {
@@ -376,7 +376,16 @@ public static class PackageVerifier
                     path));
             }
 
-            if (key is not null && LooksLikeForeignRegistryKey(profile.Name, key))
+            var foreignOwner = ForeignSoftware.OwnerOfRegistryFile(profile.Name, path);
+            if (foreignOwner is not null)
+            {
+                issues.Add(Error(
+                    "registry_foreign_key",
+                    $"Ветка реестра другой программы ({foreignOwner}): {key ?? Path.GetFileName(path)}. " +
+                    "Run.bat импортирует все .reg пакета под администратором — уберите файл («Обслуживание» → «Исправить» или --clean-package).",
+                    path));
+            }
+            else if (key is not null && LooksLikeForeignRegistryKey(profile.Name, key))
             {
                 issues.Add(Error(
                     "registry_foreign_key",

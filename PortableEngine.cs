@@ -806,6 +806,7 @@ public static class PortableEngine
                 // Раньше остаток тихо уезжал в _Replaced и пакет оставался неполным.
                 // Теперь ДОмерживаем остаток в цель (robocopy /MOVE в непустую папку).
                 log("  цель непустая — домерживаю остаток источника в portable-папку...");
+                SetAsideOlderDuplicates(profile, source, target, log);
                 MoveDirectoryResilient(source, target, log);
                 log("  остаток источника домержен в portable-папку");
                 PackageHistory.Append(profile, HistoryOperations.SourceMerged, source, target,
@@ -827,6 +828,65 @@ public static class PortableEngine
         }
 
         throw new InvalidOperationException("Тип ссылки не совпадает с существующим объектом на пути Windows.");
+    }
+
+    // Слияние двух живых копий (2026-12-13). robocopy /MOVE при совпадении имени молча
+    // перетирал файл пакета копией с пути Windows — даже если копия в пакете НОВЕЕ (лаунчер
+    // обновился, будучи запущенным из пакета на другом ПК, а здесь лежит старая установка).
+    // Теперь при конфликте побеждает более свежий файл. Проигравший не удаляется: он уезжает
+    // в _Replaced\merge-older внутри пакета — вернуть его можно руками.
+    internal static int SetAsideOlderDuplicates(AppProfile profile, string source, string target, Action<string> log)
+    {
+        var portableRoot = PathTokens.Expand(profile.PortableRoot, profile);
+        var asideRoot = Path.Combine(portableRoot, "_Replaced", "merge-older");
+        var relativeKey = source.TrimEnd('\\')
+            .Replace(':', '_')
+            .TrimStart('\\');
+        var asideBase = Path.Combine(asideRoot, relativeKey);
+        if (!IsSameOrUnder(asideBase, asideRoot) || IsSameOrUnder(source, asideBase))
+        {
+            return 0;
+        }
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true
+        };
+
+        var moved = 0;
+        foreach (var file in Directory.EnumerateFiles(source, "*", options))
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var twin = Path.Combine(target, relative);
+            try
+            {
+                if (!File.Exists(twin) ||
+                    File.GetLastWriteTimeUtc(twin) <= File.GetLastWriteTimeUtc(file).AddSeconds(2))
+                {
+                    continue;   // в пакете файла нет или он не новее — обычный перенос
+                }
+
+                var aside = Path.Combine(asideBase, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+                File.Move(file, aside, overwrite: true);
+                moved++;
+            }
+            catch (Exception ex)
+            {
+                log($"  не удалось отложить старую копию {relative}: {ex.Message}");
+            }
+        }
+
+        if (moved > 0)
+        {
+            log($"  в пакете новее: {moved} файл(ов) — старые копии с пути Windows отложены в _Replaced\\merge-older");
+            PackageHistory.Append(profile, HistoryOperations.SourceBackedUp, source, asideBase,
+                $"при слиянии оставлены более новые файлы пакета ({moved})");
+        }
+
+        return moved;
     }
 
     private static bool BackupExistingSource(AppProfile profile, string source, Action<string> log)

@@ -610,6 +610,27 @@ public partial class Form1
     private ServeRow? SelectedServeRow() =>
         _serveList?.SelectedItems.Count > 0 ? _serveList.SelectedItems[0].Tag as ServeRow : null;
 
+    // Что именно чинить у выбранного пакета. Порядок важен: сначала то, что повторное
+    // применение НЕ лечит. Чужая ветка реестра после «применить заново» никуда не денется —
+    // Run.bat снова импортирует её на клиенте; протухший путь запускателя тоже.
+    private enum ServeFix { None, RetireStub, CleanForeign, RefreshLaunchers, Apply }
+
+    private IReadOnlyList<PackageFinding> FindingsFor(PackageServiceResult item, Func<PackageFinding, bool> filter) =>
+        _lastServe?.Findings
+            .Where(f => string.Equals(f.Path, item.PackagePath, StringComparison.OrdinalIgnoreCase) && filter(f))
+            .ToList() ?? [];
+
+    private static bool IsForeignFinding(PackageFinding f) =>
+        f.Issue.Code is "link_foreign_program" or "registry_foreign_key";
+
+    private ServeFix FixFor(PackageServiceResult item)
+    {
+        if (IsSuperseded(item)) return ServeFix.RetireStub;
+        if (FindingsFor(item, IsForeignFinding).Count > 0) return ServeFix.CleanForeign;
+        if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return ServeFix.RefreshLaunchers;
+        return item.State == PackageState.Ok ? ServeFix.None : ServeFix.Apply;
+    }
+
     private void UpdateServeFixButton()
     {
         if (_serveFix is null)
@@ -618,14 +639,17 @@ public partial class Form1
         }
 
         var row = SelectedServeRow();
-        _serveFix.Enabled = row is not null && row.Result.State != PackageState.Ok;
-        _serveFix.Text = row?.Result switch
+        var fix = row is null ? ServeFix.None : FixFor(row.Result);
+        _serveFix.Enabled = fix != ServeFix.None;
+        _serveFix.Text = (row?.Result, fix) switch
         {
-            null => "Исправить выбранный",
-            { State: PackageState.Ok } => "Пакет исправен",
-            var r when IsSuperseded(r) => "Убрать заготовку",
-            { State: PackageState.NotApplied } => "Применить на этом ПК",
-            _ => "Починить (применить заново)"
+            (null, _) => "Исправить выбранный",
+            (_, ServeFix.RetireStub) => "Убрать заготовку",
+            (_, ServeFix.CleanForeign) => "Убрать чужие записи",
+            (_, ServeFix.RefreshLaunchers) => "Починить путь запуска",
+            ({ State: PackageState.NotApplied }, _) => "Применить на этом ПК",
+            (_, ServeFix.Apply) => "Починить (применить заново)",
+            _ => "Пакет исправен"
         };
     }
 
@@ -639,10 +663,19 @@ public partial class Form1
         }
 
         var item = row.Result;
-        if (IsSuperseded(item))
+        switch (FixFor(item))
         {
-            RetireStubPackage(item);
-            return;
+            case ServeFix.RetireStub:
+                RetireStubPackage(item);
+                return;
+            case ServeFix.CleanForeign:
+                CleanForeign(FindingsFor(item, IsForeignFinding));
+                return;
+            case ServeFix.RefreshLaunchers:
+                RefreshVersioned(FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path"));
+                return;
+            case ServeFix.None:
+                return;
         }
 
         // Применение — та же процедура, что на вкладке «Применить»: с подтверждением,

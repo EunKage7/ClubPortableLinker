@@ -50,3 +50,37 @@ public class StubPackageTests
         }
     }
 }
+
+public class MergeNewestWinsTests
+{
+    [Fact]
+    public void Older_source_copy_does_not_overwrite_newer_package_file()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-merge-").FullName;
+        try
+        {
+            var source = Path.Combine(root, "win", "App");
+            var target = Path.Combine(root, "pkg", "Local", "App");
+            Directory.CreateDirectory(source);
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(source, "cfg.ini"), "old");
+            File.WriteAllText(Path.Combine(target, "cfg.ini"), "new");
+            File.SetLastWriteTimeUtc(Path.Combine(source, "cfg.ini"), DateTime.UtcNow.AddDays(-10));
+            File.WriteAllText(Path.Combine(source, "only-on-pc.dat"), "x");
+
+            var profile = new AppProfile { Name = "App", PortableRoot = Path.Combine(root, "pkg") };
+            var moved = PortableEngine.SetAsideOlderDuplicates(profile, source, target, _ => { });
+
+            Assert.Equal(1, moved);
+            Assert.False(File.Exists(Path.Combine(source, "cfg.ini")));
+            Assert.True(File.Exists(Path.Combine(source, "only-on-pc.dat")));
+            Assert.Equal("new", File.ReadAllText(Path.Combine(target, "cfg.ini")));
+            var aside = Directory.GetFiles(Path.Combine(root, "pkg", "_Replaced", "merge-older"), "cfg.ini", SearchOption.AllDirectories);
+            Assert.Equal("old", File.ReadAllText(Assert.Single(aside)));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+}

@@ -5129,6 +5129,15 @@ exit /b 0
             if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
             {
                 NormalizeExport(filePath, log);
+                // Снимок «до/после» ловит всё, что поменялось за время установки — в том числе
+                // обновившийся рядом GitHub Desktop или Telegram. Такой ветке в пакете не место.
+                if (ForeignSoftware.OwnerOfRegistryFile(profile.Name, filePath) is { } foreignOwner)
+                {
+                    File.Delete(filePath);
+                    log($"Пропущено: {key} — ветка другой программы ({foreignOwner}).");
+                    continue;
+                }
+
                 profile.RegistryFiles.Add(@"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Registry\" + fileName);
                 writtenFiles.Add(fileName);
                 exported++;

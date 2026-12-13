@@ -141,7 +141,7 @@ public partial class Form1
 
                 // Перепроверяем сразу: иначе на экране остаётся старый счётчик и непонятно,
                 // помогла чистка или нет.
-                RunMaintenance();
+                BeginInvoke(RunMaintenance);   // после снятия _busy, иначе «операция уже выполняется»
             },
             HideZipProgress);
     }
@@ -189,7 +189,7 @@ public partial class Form1
                          + "«Создать пакет» → «Б · Уже установлено» → «Собрать портабл автоматически».");
                 }
 
-                RunMaintenance();
+                BeginInvoke(RunMaintenance);   // после снятия _busy
             },
             HideZipProgress);
     }
