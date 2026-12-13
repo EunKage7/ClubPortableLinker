@@ -333,7 +333,7 @@ public static class ReadinessAudit
     // на них — значит выдавать ложную тревогу на каждом исправном пакете и приучать оператора
     // не читать отчёт.
     private static readonly string[] ServiceFiles =
-        ["manifest.json", "integrity.json", "build-report.txt", "history.jsonl", "history.jsonl.1", "relink-errors.log"];
+        ["manifest.json", "integrity.json", "build-report.txt", "history.jsonl", "history.jsonl.1", "relink-errors.log", PackageLayout.RunLogName];
 
     // Логи, кэши и дампы. Пути в них есть ВСЕГДА — это их содержимое, а не настройка:
     // программа их перезапишет при первом запуске, на переносимость они не влияют.

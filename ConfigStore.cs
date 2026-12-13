@@ -85,6 +85,16 @@ public static class ConfigStore
             }
 
             profile.ConfigDirectory = configDirectory;
+            // Столбец папок в Run.bat можно править руками — он главнее манифеста.
+            try
+            {
+                RunBatLinks.Sync(profile, PathTokens.Expand(profile.PortableRoot, profile));
+            }
+            catch
+            {
+                // нечитаемый Run.bat не должен мешать открыть пакет — работаем по манифесту
+            }
+
             ValidateProfilePaths(profile);
         }
 

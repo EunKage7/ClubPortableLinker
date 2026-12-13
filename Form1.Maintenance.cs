@@ -487,7 +487,7 @@ public partial class Form1
                             // карточка «сломаются после обновления: 1» была ложной тревогой.
                             if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) &&
                                 issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign"
-                                or "launcher_versioned_path")
+                                or "launcher_versioned_path" or "layout_legacy")
                             {
                                 findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
                             }
@@ -598,6 +598,7 @@ public partial class Form1
                 row.SubItems.Add(item.GamesTotal == 0 ? "—" : $"{visible} из {item.GamesTotal}");
                 row.SubItems.Add(item.State switch
                 {
+                    PackageState.Ok when FindingsFor(item, f => f.Issue.Code == "layout_legacy").Count > 0 => "исправен · старая раскладка",
                     PackageState.Ok => "исправен",
                     PackageState.NotApplied when IsSuperseded(item) => "заготовка",
                     PackageState.NotApplied when IsEmptyPackage(item) => "пустой",
@@ -665,7 +666,7 @@ public partial class Form1
     // Что именно чинить у выбранного пакета. Порядок важен: сначала то, что повторное
     // применение НЕ лечит. Чужая ветка реестра после «применить заново» никуда не денется —
     // Run.bat снова импортирует её на клиенте; протухший путь запускателя тоже.
-    private enum ServeFix { None, RetireStub, CleanForeign, RefreshLaunchers, Apply }
+    private enum ServeFix { None, RetireStub, CleanForeign, RefreshLaunchers, Relayout, Apply }
 
     private IReadOnlyList<PackageFinding> FindingsFor(PackageServiceResult item, Func<PackageFinding, bool> filter) =>
         _lastServe?.Findings
@@ -681,6 +682,8 @@ public partial class Form1
         if (IsEmptyPackage(item)) return ServeFix.None;   // применять нечего — только пересборка
         if (FindingsFor(item, IsForeignFinding).Count > 0) return ServeFix.CleanForeign;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return ServeFix.RefreshLaunchers;
+        // Переезд в Data\ заодно применяет пакет — поэтому он и для «не применён» подходит.
+        if (FindingsFor(item, f => f.Issue.Code == "layout_legacy").Count > 0) return ServeFix.Relayout;
         return item.State == PackageState.Ok ? ServeFix.None : ServeFix.Apply;
     }
 
@@ -701,6 +704,7 @@ public partial class Form1
             (_, ServeFix.RetireStub) => "Убрать заготовку",
             (_, ServeFix.CleanForeign) => "Убрать чужие записи",
             (_, ServeFix.RefreshLaunchers) => "Починить путь запуска",
+            (_, ServeFix.Relayout) => "Переложить в Data",
             ({ State: PackageState.NotApplied }, _) => "Применить на этом ПК",
             (_, ServeFix.Apply) => "Починить (применить заново)",
             _ => "Пакет исправен"
@@ -728,6 +732,9 @@ public partial class Form1
             case ServeFix.RefreshLaunchers:
                 RefreshVersioned(FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path"));
                 return;
+            case ServeFix.Relayout:
+                RelayoutPackage(item);
+                return;
             case ServeFix.None:
                 return;
         }
@@ -745,6 +752,34 @@ public partial class Form1
         SelectTab(1);
         Append($"Исправление из «Обслуживания»: {item.ProfileName} — применяю пакет на этом ПК.");
         Run(true, OperationMode.All);
+    }
+
+    // Старая раскладка → как на образе: Data\<путь как на C:>, короткий Run.bat.
+    // Данные только переименовываются внутри папки пакета, ничего не копируется.
+    private void RelayoutPackage(PackageServiceResult item)
+    {
+        var answer = DarkDialog.Show(this,
+            $"Пакет «{item.ProfileName}»\n{item.PackagePath}\n\n"
+            + "Папки программы переедут внутри пакета в Data\\ — по тем же путям, что на C: "
+            + "(Program Files (x86), ProgramData, AppData\\Local…). Run.bat станет коротким: "
+            + "сверху один столбец путей, ниже служебное.\n\n"
+            + "Данные не копируются и не удаляются. Программу пакета закройте перед переездом.\n\nПереложить?",
+            "Переложить в Data", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes)
+        {
+            return;
+        }
+
+        Append($"⏳ Перекладываю «{item.ProfileName}» в Data\\…");
+        ShowZipProgress("Перекладываю пакет…");
+        RunBusy(
+            () => PackageLayout.MigrateAndApply(item.PackagePath, force: false, Append),
+            ok =>
+            {
+                Append(ok ? $"✔ «{item.ProfileName}» переложен и применён." : $"✖ «{item.ProfileName}»: переезд не завершён — см. журнал выше.");
+                BeginInvoke(RunMaintenance);   // после снятия _busy
+            },
+            HideZipProgress);
     }
 
     // Пустая заготовка, вытесненная рабочим пакетом. Удаляем в КОРЗИНУ, не насовсем:

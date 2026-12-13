@@ -1122,7 +1122,9 @@ public partial class Form1
                 g.FillPath(fill, path);
             }
 
-            var edge = box.Focused ? Accent : hover ? DesignKit.Blend(TextPrimary, Border, 0.18) : Border;
+            // Рамка в покое на полшага светлее общего Border: на карточке #1e2024 поле с #34373f
+            // почти сливалось, и было непонятно, куда вводить.
+            var edge = box.Focused ? Accent : hover ? DesignKit.Blend(TextPrimary, Border, 0.22) : DesignKit.Blend(TextPrimary, Border, 0.08);
             using var pen = new Pen(edge, box.Focused ? 1.4f : 1f);
             g.DrawPath(pen, path);
         }

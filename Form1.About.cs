@@ -165,7 +165,17 @@ public partial class Form1
             var r = 74f;
             var cx = w / 2f;
             var cy = horizon - 8 + (1 - rise) * 40;
+            DrawGlow(g, cx, cy, r, horizon);
             DrawStripedSun(g, cx, cy, r, horizon, t);
+            DrawRidges(g, w, horizon);
+            DrawShootingStar(g, w, t);
+
+            // ---- 夕焼け («закат») вертикально по краям рамки ----
+            using (var side = new Font(Kana, 8F))
+            {
+                DrawVertical(g, "夕焼け", side, Color.FromArgb(110, Mist), 26, 150);
+                DrawVertical(g, "静寂", side, Color.FromArgb(110, Mist), w - 38, 150);
+            }
 
             // горизонт
             using (var hz = new LinearGradientBrush(new PointF(30, 0), new PointF(w - 30, 0), Color.Transparent, Color.Transparent))
@@ -200,22 +210,35 @@ public partial class Form1
                 g.DrawLine(div, 60, 404, w - 60, 404);
             }
 
-            // ---- мини-инфа ----
+            // ---- мини-инфа: ключ слева, значение справа, волосяные разделители ----
+            var astana = DateTime.UtcNow.AddHours(5);
+            var mood = astana.Hour switch
+            {
+                < 6 => "still awake",
+                < 12 => "morning",
+                < 18 => "daylight",
+                _ => "sunset hours"
+            };
             var rows = new (string Key, string Value)[]
             {
                 ("ʟᴏᴄᴀᴛɪᴏɴ", "Astana, KZ · UTC+5"),
-                ("ᴀᴡᴀᴋᴇ", "4 ᴀᴍ · still awake"),
-                ("ᴅᴏᴇs", "club PCs · self-hosting · bots"),
+                ("ɴᴏᴡ", $"{astana:HH:mm} · {mood}"),
                 ("ʙᴜɪʟᴅ", "Club Portable Linker" + (_version.Length > 0 ? " " + _version : ""))
             };
-            using var key = new Font(Body, 9.5F);
+            using var key = new Font(Body, 9F);
             using var val = new Font(Mono, 8.5F);
-            var y = 420;
-            foreach (var (k, v) in rows)
+            const int left = 68;
+            var right = w - 68;
+            var y = 418;
+            using (var hair = new Pen(Color.FromArgb(28, 29, 33)))
             {
-                TextRenderer.DrawText(g, k, key, new Rectangle(72, y, 110, 20), Mist, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, v, val, new Rectangle(170, y, w - 200, 20), Silver, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-                y += 24;
+                foreach (var (k, v) in rows)
+                {
+                    TextRenderer.DrawText(g, k, key, new Rectangle(left, y, 120, 24), Mist, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, v, val, new Rectangle(left + 90, y, right - left - 90, 24), Silver, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                    y += 26;
+                    g.DrawLine(hair, left, y - 1, right, y - 1);
+                }
             }
 
             // ---- ссылки-чипы ----
@@ -229,7 +252,7 @@ public partial class Form1
             var x = (w - widths.Sum() - 10 * (chips.Length - 1)) / 2;
             for (var i = 0; i < chips.Length; i++)
             {
-                var box = new Rectangle(x, 530, widths[i], 28);
+                var box = new Rectangle(x, 518, widths[i], 28);
                 _links.Add((box, chips[i].Url));
                 var hot = _hotLink == i;
                 using (var path = RoundedRect(box, 14))
@@ -300,6 +323,79 @@ public partial class Form1
             }
 
             g.Clip = oldClip;
+        }
+
+        // Мягкий ореол за солнцем — только над горизонтом.
+        private static void DrawGlow(Graphics g, float cx, float cy, float r, float horizon)
+        {
+            var old = g.Clip;
+            using var above = new Region(new RectangleF(0, 0, 2000, horizon));
+            g.Clip = above;
+            using var path = new GraphicsPath();
+            var R = r * 2.1f;
+            path.AddEllipse(cx - R, cy - R, R * 2, R * 2);
+            using var glow = new PathGradientBrush(path)
+            {
+                CenterColor = Color.FromArgb(46, Silver),
+                SurroundColors = [Color.FromArgb(0, Silver)]
+            };
+            g.FillPath(glow, path);
+            g.Clip = old;
+        }
+
+        // Два слоя гор у горизонта: солнце садится за них — «закат» в прямом смысле.
+        private static void DrawRidges(Graphics g, int w, float horizon)
+        {
+            DrawRidge(g, w, horizon, 16f, 0.9f, Color.FromArgb(20, 20, 24));
+            DrawRidge(g, w, horizon, 9f, 2.3f, Color.FromArgb(9, 9, 11));
+        }
+
+        private static void DrawRidge(Graphics g, int w, float horizon, float height, float seed, Color color)
+        {
+            var points = new List<PointF> { new(30, horizon) };
+            for (var x = 30; x <= w - 30; x += 6)
+            {
+                var k = (x - 30f) / (w - 60f);
+                var envelope = (float)Math.Sin(k * Math.PI);   // к краям горы сходят на нет
+                var h = (float)(Math.Sin(x * 0.021 + seed) * 0.55 + Math.Sin(x * 0.057 + seed * 3) * 0.3 + Math.Sin(x * 0.13 + seed * 7) * 0.15);
+                points.Add(new PointF(x, horizon - envelope * height * (0.55f + 0.45f * h)));
+            }
+
+            points.Add(new PointF(w - 30, horizon));
+            using var brush = new SolidBrush(color);
+            g.FillPolygon(brush, points.ToArray());
+        }
+
+        // Раз в ~7 секунд по небу чиркает звезда.
+        private static void DrawShootingStar(Graphics g, int w, float t)
+        {
+            const float period = 7f, flight = 0.9f;
+            var cycle = (int)(t / period);
+            var local = t - cycle * period - 2f;
+            if (local < 0 || local > flight)
+            {
+                return;
+            }
+
+            var rnd = new Random(cycle * 31 + 7);
+            var sx = 60 + (float)rnd.NextDouble() * (w - 160);
+            var sy = 40 + (float)rnd.NextDouble() * 70;
+            var p = local / flight;
+            var head = new PointF(sx + p * 110, sy + p * 46);
+            var tail = new PointF(head.X - 38, head.Y - 16);
+            var alpha = (int)(200 * Math.Sin(p * Math.PI));
+            using var brush = new LinearGradientBrush(tail, head, Color.FromArgb(0, Silver), Color.FromArgb(alpha, Silver));
+            using var pen = new Pen(brush, 1.2f);
+            g.DrawLine(pen, tail, head);
+        }
+
+        private static void DrawVertical(Graphics g, string text, Font font, Color color, float x, float y)
+        {
+            foreach (var ch in text)
+            {
+                TextRenderer.DrawText(g, ch.ToString(), font, new Point((int)x, (int)y), color, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                y += font.Height + 3;
+            }
         }
 
         private static void DrawSpaced(Graphics g, string text, Font font, Color color, float centerX, float y, float spacing)

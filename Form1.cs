@@ -2849,6 +2849,9 @@ public partial class Form1 : Form
         // OwnerDraw: WinForms не умеет красить строки ListView штатно, а нам нужны тёмный фон,
         // цветной маркер слева и приглушённый путь у ненайденных.
         _platformList.OwnerDraw = true;
+        // Высоту строки ListView задаёт только SmallImageList: пустой список картинок 1×30
+        // даёт строкам воздух — при 21px таблица читалась сплошной стеной текста.
+        _platformList.SmallImageList = new ImageList { ImageSize = new Size(1, 30) };
         _platformList.DrawColumnHeader += DrawPlatformHeader;
         _platformList.DrawSubItem += DrawPlatformSubItem;
         WireRowHover(_platformList);
@@ -2879,7 +2882,9 @@ public partial class Form1 : Form
         DecorateField(_platformFilter);
         _platformFilter.Margin = new Padding(0, 3, 10, 0);
         _platformFilter.TextChanged += (_, _) => ApplyPlatformFilter();
-        var scanBtn = MainButton("Сканировать ПК");
+        // Главная в карточке одна — «Найти и собрать». Две одинаково оранжевые кнопки рядом
+        // спорили, и глаз не понимал, что жать.
+        var scanBtn = SecondaryButton("Сканировать ПК");
         scanBtn.Width = 160;
         scanBtn.Height = 32;
         scanBtn.Click += (_, _) => ScanPlatforms();
@@ -2914,7 +2919,7 @@ public partial class Form1 : Form
         var query = _platformFilter.Text.Trim();
         _platformList.BeginUpdate();
         _platformList.Items.Clear();
-        foreach (var status in _platformsBound)
+        foreach (var status in _platformsBound.OrderByDescending(p => p.Installed))
         {
             if (query.Length > 0 &&
                 status.Launcher.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
@@ -2943,7 +2948,7 @@ public partial class Form1 : Form
                 ? s.Launcher.Hint
                 : s.Launcher.Hint + Environment.NewLine + s.Launcher.Notes
         };
-        item.SubItems.Add(s.Installed ? s.Folder : "не найден на этом ПК");
+        item.SubItems.Add(s.Installed ? s.Folder : "—");
         item.SubItems.Add(s.Installed ? "найден" : "нет");
         return item;
     }
@@ -3018,9 +3023,31 @@ public partial class Form1 : Form
 
             default:
             {
-                using var state = new SolidBrush(installed ? Success : TextFaint);
+                // «найден» — зелёная пилюля, «нет» — тихий серый текст: взгляд цепляется
+                // только за то, что есть на ПК.
                 using var bold = new Font("Segoe UI Semibold", 8.5F);
-                e.Graphics.DrawString(e.SubItem?.Text, bold, state, box, format);
+                var text = e.SubItem?.Text ?? "";
+                if (!installed)
+                {
+                    using var faint = new SolidBrush(TextFaint);
+                    e.Graphics.DrawString(text, bold, faint, box, format);
+                    break;
+                }
+
+                var size = e.Graphics.MeasureString(text, bold);
+                var pill = new RectangleF(box.Right - size.Width - 14, e.Bounds.Top + (e.Bounds.Height - 20) / 2f, size.Width + 14, 20);
+                var smooth = e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var shape = DesignKit.RoundedRect(pill, 10))
+                using (var fill = new SolidBrush(DesignKit.Blend(Success, RowBackColor(_platformList, selected, e.ItemIndex), 0.16)))
+                {
+                    e.Graphics.FillPath(fill, shape);
+                }
+
+                e.Graphics.SmoothingMode = smooth;
+                using var ok = new SolidBrush(Success);
+                using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                e.Graphics.DrawString(text, bold, ok, pill, center);
                 break;
             }
         }
@@ -3775,7 +3802,7 @@ public partial class Form1 : Form
             Margin = new Padding(0, 8, 4, 0),
             AutoSize = false
         };
-        _statusLabel = new Label
+        _statusLabel = new StatsLabel
         {
             Dock = DockStyle.Fill,
             BackColor = Color.Transparent,
@@ -3808,6 +3835,41 @@ public partial class Form1 : Form
             "Пакетов в каталоге       " + _catalogAll.Count + Environment.NewLine +
             "Платформ известно        " + _platformsKnown + Environment.NewLine +
             "Найдено на этом ПК       " + _platformsFoundHere;
+    }
+
+    // «Состояние» в сайдбаре: строки «ключ — число». Раньше числа выравнивались пробелами,
+    // а в пропорциональном шрифте 6 / 37 / 13 вставали лесенкой. Теперь ключ слева, число
+    // справа светлее — колонка цифр ровная при любом DPI. Text остаётся тем же (его читают
+    // самотест и подсказки), меняется только отрисовка.
+    private sealed class StatsLabel : Label
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var lines = Text.Split(Environment.NewLine);
+            var y = Padding.Top;
+            var lineHeight = Font.Height + 4;
+            using var strong = new Font(Font, FontStyle.Bold);
+            foreach (var raw in lines)
+            {
+                var line = raw.TrimEnd();
+                var row = new Rectangle(0, y, Width - 4, lineHeight);
+                var split = line.LastIndexOf("  ", StringComparison.Ordinal);
+                if (split > 0)
+                {
+                    TextRenderer.DrawText(e.Graphics, line[..split].TrimEnd(), Font, row, ForeColor,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                    TextRenderer.DrawText(e.Graphics, line[split..].Trim(), strong, row, TextPrimary,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+                else if (line.Length > 0)
+                {
+                    TextRenderer.DrawText(e.Graphics, line, Font, row, TextPrimary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                }
+
+                y += line.Length == 0 ? lineHeight / 2 : lineHeight;
+            }
+        }
     }
 
     private SlideHighlight? _navSlide;
@@ -6151,7 +6213,8 @@ public partial class Form1 : Form
                         var regImport = text.Contains("reg import", StringComparison.OrdinalIgnoreCase) ? "reg OK" : "reg НЕТ";
                         // Новый Run.bat ставит ссылки через `call :relink`, старый — через mklink.
                         var hasLinks = text.Contains("mklink", StringComparison.OrdinalIgnoreCase)
-                            || text.Contains(":relink", StringComparison.OrdinalIgnoreCase);
+                            || text.Contains(":relink", StringComparison.OrdinalIgnoreCase)
+                            || text.Contains("call :link", StringComparison.OrdinalIgnoreCase);
                         var links = hasLinks ? "links OK" : "links НЕТ";
                         Append($"  batch OK: {path} ({regImport}, {links})");
                     }

@@ -404,6 +404,29 @@ public static class PortableEngine
     // Если на пути Windows уже стоит junction и ведёт он не в наш пакет, а в чужой —
     // возвращаем корень того пакета. null означает «конфликта нет»: пути свободен, ведёт
     // к нам самим или это вообще не ссылка.
+    private static string? PackageRootOf(string path)
+    {
+        try
+        {
+            var dir = Path.GetFullPath(path);
+            for (var depth = 0; depth < 10 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                if (File.Exists(Path.Combine(dir, ".portable", "manifest.json")))
+                {
+                    return dir.TrimEnd('\\');
+                }
+
+                dir = Path.GetDirectoryName(dir) ?? "";
+            }
+        }
+        catch
+        {
+            // не путь — не пакет
+        }
+
+        return null;
+    }
+
     internal static string? FindConflictingPackage(string source, string ourTarget)
     {
         try
@@ -439,12 +462,18 @@ public static class PortableEngine
             }
 
             // Поднимаемся от цели чужой ссылки, пока не найдём корень пакета.
+            var ours = PackageRootOf(ourTarget);
             var dir = Path.GetFullPath(current);
             for (var depth = 0; depth < 8 && !string.IsNullOrEmpty(dir); depth++)
             {
                 if (File.Exists(Path.Combine(dir, ".portable", "manifest.json")))
                 {
-                    return dir;
+                    // Ссылка ведёт в ТОТ ЖЕ пакет, в старое место, которого больше нет (переезд в
+                    // Data\) — это не чужой владелец, перепривязываем. Но если старое место
+                    // ЖИВОЕ (данные там, а мы целимся в другую, часто пустую папку пакета) —
+                    // блок: иначе программа молча стартовала бы с нуля.
+                    var samePackage = ours is not null && string.Equals(dir.TrimEnd('\\'), ours, StringComparison.OrdinalIgnoreCase);
+                    return samePackage && !Directory.Exists(currentReal) ? null : dir;
                 }
 
                 dir = Path.GetDirectoryName(dir) ?? "";
@@ -484,6 +513,17 @@ public static class PortableEngine
         try
         {
             var parts = Path.GetFullPath(target).TrimEnd('\\').Split('\\');
+            // Новая раскладка: <пакет>\Data\<путь как на C:>. Data ищем с НАЧАЛА: дальше по
+            // пути идут «ProgramData», «AppData\Local» — разделы старой схемы, на них не ведёмся.
+            for (var i = 1; i < parts.Length - 1; i++)
+            {
+                if (string.Equals(parts[i], PackageLayout.DataFolder, StringComparison.OrdinalIgnoreCase)
+                    && Directory.Exists(Path.Combine(string.Join('\\', parts, 0, i), ConfigStore.PortableDirectoryName)))
+                {
+                    return string.Join('\\', parts, 0, i);
+                }
+            }
+
             // Ищем раздел ближе к концу: имя пакета само может совпасть с разделом («Local»).
             for (var i = parts.Length - 2; i >= 1; i--)
             {
@@ -1186,7 +1226,7 @@ public static class PortableEngine
         return new UTF8Encoding(false);
     }
 
-    private static void WriteBatch(AppProfile profile, BatchRule batch, bool apply, Action<string> log)
+    internal static void WriteBatch(AppProfile profile, BatchRule batch, bool apply, Action<string> log)
     {
         var path = Path.GetFullPath(PathTokens.Expand(batch.Path, profile));
         var exeRaw = PathTokens.Expand(batch.TargetExe, profile);
@@ -1246,122 +1286,7 @@ public static class PortableEngine
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
-        var content = new StringBuilder()
-            .AppendLine("@echo off")
-            .AppendLine("chcp 65001 >nul")
-            .AppendLine("setlocal EnableExtensions")
-            .AppendLine("rem ============================================================")
-            .AppendLine($"rem  Club Portable Linker — запуск пакета: {batch.Name}")
-            .AppendLine("rem  Этот файл можно открыть и поправить вручную.")
-            .AppendLine("rem  Ссылки и reg применяются автоматически при каждом запуске.")
-            .AppendLine("rem ============================================================")
-            .AppendLine()
-            .AppendLine("rem --- Корень portable-пакета ---")
-            .AppendLine($"set \"PORTABLE_ROOT={rootPrefix}\"")
-            // Флаг «что-то пошло не так»: его ставят :relink/:regfail, а в конце по нему
-            // решается, закрыть окно сразу или оставить человеку прочитать, что случилось.
-            .AppendLine("set \"CPL_FAILED=\"")
-            .AppendLine($"title {SafeCmdName(batch.Name)} - запуск")
-            .AppendLine();
-
-        AppendAdminCheck(content);
-
-        // Что видит человек: заголовок и шаги. Раньше окно было пустым, пока всё шло
-        // хорошо, а при ошибке строка «[ОШИБКА]» мелькала и окно закрывалось — прочитать
-        // её не успевал никто (проверка батников 2026-12-12).
-        var hasLinks = profile.AllLinks().Any();
-        var steps = hasLinks ? 3 : 2;
-        var step = 0;
-        content
-            .AppendLine()
-            .AppendLine("echo.")
-            .AppendLine($"echo   {SafeEchoText(batch.Name)} - запуск пакета")
-            .AppendLine("echo   ----------------------------------------");
-
-        if (hasLinks)
-        {
-            content
-                .AppendLine()
-                .AppendLine("rem --- Ссылки: переназначаем на ЭТОТ пакет (%~dp0) при каждом запуске ---")
-                .AppendLine($"echo   [{++step}/{steps}] Подключаю папки пакета...");
-
-            AppendLinkSelfHeal(content, profile);
-        }
-
-        content
-            .AppendLine()
-            .AppendLine("rem --- Импорт reg-файлов (manifest + служебные папки пакета) ---")
-            .AppendLine($"echo   [{++step}/{steps}] Применяю настройки программы из реестра...");
-        AppendRegistryImports(content, profile);
-
-        // Строку про PortablePreRun.bat пишем ТОЛЬКО если файл реально есть в пакете.
-        // Его кладут лишь некоторые платформы (BlueStacks/RAGE MP/Launcher.ini); у обычного
-        // пакета (напр. лаунчер) файла нет — и незачем захламлять Run.bat непонятной строкой
-        // с чужими именами платформ. На момент генерации Run.bat (фаза apply) спец-правила
-        // сборки уже отработали, так что наличие файла — надёжный признак.
-        var preRunFile = Path.Combine(Path.GetDirectoryName(path)!, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
-        if (File.Exists(preRunFile))
-        {
-            content
-                .AppendLine()
-                .AppendLine("rem --- Доп. подготовка перед запуском (.portable\\PortablePreRun.bat) ---")
-                .AppendLine($"if exist \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" call \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" %*");
-        }
-
-        // Проверка ПЕРЕД запуском: программы может не быть на этой машине.
-        //
-        // Так бывает штатно у самообновляющихся лаунчеров (Electron: Arizona/Родина, RSI,
-        // Sirus, Obsidian): их бинари намеренно НЕ уносятся в пакет — автообновление снесло
-        // бы junction. Пакет несёт только данные, а сама программа ставится в образ клубного
-        // ПК. Перенесли пакет на машину, где программа не установлена — и `cd /d` уходил в
-        // никуда: оператор получал системное «The system cannot find the path specified»
-        // и диалог Windows с полным путём. Поймано живьём при переносе пакета Родины
-        // на второй ПК (2026-08-30).
-        content
-            .AppendLine()
-            .AppendLine("rem --- Запуск основной программы ---")
-            .AppendLine($"echo   [{++step}/{steps}] Запускаю {SafeEchoText(batch.Name)}...")
-            .AppendLine(VersionedExeResolver(batchExe, batchWorkDir, out var launchExe, out var launchDir))
-            .AppendLine($"if not exist \"{launchExe}\" goto :no_program")
-            .AppendLine($"cd /d \"{launchDir}\"")
-            .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"{launchExe}\" {SanitizeBatchArguments(batch.Arguments)}".TrimEnd())
-            .AppendLine("goto :after_start")
-            .AppendLine()
-            .AppendLine(":no_program")
-            .AppendLine("echo.")
-            .AppendLine("echo   [ОШИБКА] На этом ПК не установлена сама программа:")
-            .AppendLine($"echo            \"{batchExe}\"")
-            .AppendLine("echo.")
-            .AppendLine("echo   В пакете лежат только её данные: настройки, вход в аккаунт, реестр.")
-            .AppendLine("echo   Саму программу нужно один раз поставить на этот ПК или в образ клуба -")
-            .AppendLine("echo   она обновляется сама, поэтому её файлы в пакет не кладутся.")
-            .AppendLine("echo.")
-            .AppendLine("echo   Поставьте программу и запустите Run.bat снова.")
-            .AppendLine($"echo %date% %time% no-program \"{batchExe}\" >> \"%PORTABLE_ROOT%relink-errors.log\"")
-            .AppendLine("echo.")
-            .AppendLine("if not defined CPL_NOPAUSE pause")
-            .AppendLine("exit /b 1")
-            .AppendLine()
-            .AppendLine(":after_start")
-            // Всё прошло — окно закрывается само. Были ошибки — итоговый экран (:cpl_problems).
-            .AppendLine("if defined CPL_FAILED goto :cpl_problems")
-            .AppendLine("echo   Готово.");
-
-        if (profile.AllLinks().Any())
-        {
-            AppendRelinkSubroutine(content);
-        }
-        else
-        {
-            // Без ссылок подпрограммы :relink нет, а значит нет и её «goto :eof» —
-            // без этой строки выполнение свалилось бы прямо в тело :regfail сразу
-            // после запуска лаунчера и напечатало ошибку на ровном месте.
-            content.AppendLine().AppendLine("goto :eof");
-        }
-
-        AppendRegistryFailSubroutine(content);
-        AppendProblemsSummary(content);
+        var content = BuildRunBatch(profile, batch, path, rootPrefix, batchExe, batchWorkDir);
 
         BackupExistingBatchIfChanged(profile, path, content.ToString(), log);
         File.WriteAllText(path, content.ToString(), BatchEncoding());
@@ -1383,12 +1308,7 @@ public static class PortableEngine
             .AppendLine("@echo off")
             .AppendLine("chcp 65001 >nul")
             .AppendLine("setlocal EnableExtensions")
-            .AppendLine("rem ============================================================")
-            .AppendLine($"rem  Club Portable Linker — закрытие пакета: {profile.Name}")
-            .AppendLine("rem  Закрывает процессы пакета, чтобы папку можно было")
-            .AppendLine("rem  перенести или удалить. Файл можно править вручную.")
-            .AppendLine("rem ============================================================")
-            .AppendLine();
+            .AppendLine("rem Закрыть программы и службы пакета, чтобы папку можно было перенести или удалить.");
 
         content.AppendLine($"title {SafeCmdName(profile.Name)} - закрытие").AppendLine();
         AppendAdminCheck(content);
@@ -1549,162 +1469,285 @@ public static class PortableEngine
         return value.Replace("\r\n", "\n").Replace("\r", "\n");
     }
 
-    private static void AppendLinkSelfHeal(StringBuilder content, AppProfile profile)
+    // ======================================================================
+    //  Run.bat (раскладка 2026-12-14): сверху — ОДИН столбец путей Windows,
+    //  которые пакет подключает, и строка запуска; всё служебное — внизу,
+    //  под чертой. Папка в пакете для пути считается по общему правилу
+    //  (Data\<тот же путь>, см. PackageLayout) прямо в батнике — поэтому
+    //  чтобы добавить папку, достаточно дописать строку `call :link "…"`.
+    //  Линкер читает этот столбец обратно (RunBatLinks), так что правка руками
+    //  не расходится с проверкой и применением.
+    // ======================================================================
+    internal const string RunBatLinksHeader = "rem ===== Папки программы: путь в Windows. В пакете они лежат в Data\\ по тому же пути =====";
+    private const string RunBatServiceLine = "rem ======================= ниже служебное, править не нужно =======================";
+
+    private static StringBuilder BuildRunBatch(AppProfile profile, BatchRule batch, string path, string rootPrefix, string batchExe, string batchWorkDir)
     {
+        var name = SafeEchoText(batch.Name);
+        var content = new StringBuilder()
+            .AppendLine("@echo off")
+            .AppendLine("chcp 65001 >nul")
+            .AppendLine("setlocal EnableExtensions")
+            .AppendLine($"title {SafeCmdName(batch.Name)}")
+            .AppendLine($"set \"PORTABLE_ROOT={rootPrefix}\"")
+            .AppendLine("set \"CPL_FAILED=\"")
+            // :admin: 0 — уже админ; 2 — перезапущен с правами (этот экземпляр выходит успешно);
+            // 1 — прав не дали.
+            .AppendLine("call :admin")
+            .AppendLine("if errorlevel 2 exit /b 0")
+            .AppendLine("if errorlevel 1 exit /b 1")
+            .AppendLine("echo.")
+            .AppendLine($"echo   {name} - подключаю пакет...");
+
+        var links = RunBatLinkLines(profile);
+        if (links.Count > 0)
+        {
+            content
+                .AppendLine()
+                .AppendLine(RunBatLinksHeader)
+                .AppendLine("rem      Добавить папку - допишите строку. Убрать - удалите строку.");
+            foreach (var line in links)
+            {
+                content.AppendLine(line);
+            }
+        }
+
+        content
+            .AppendLine()
+            .AppendLine("rem ===== Запуск =====")
+            .AppendLine("call :reg");
+
+        // PortablePreRun.bat — только если он реально есть (BlueStacks/RAGE MP/Launcher.ini).
+        var preRunFile = Path.Combine(Path.GetDirectoryName(path)!, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
+        if (File.Exists(preRunFile))
+        {
+            content.AppendLine($"call \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" %*");
+        }
+
+        // Сверху — одна строка: какую программу запускаем. Поиск свежей версии (Roblox:
+        // version-<hash>, Squirrel: app-1.2.3), проверка «программа есть» и рабочая папка —
+        // в подпрограмме :exe внизу.
+        content
+            .AppendLine($"call :exe \"{batchExe}\" || goto :end")
+            .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"%CPL_EXE%\" {SanitizeBatchArguments(batch.Arguments)}".TrimEnd())
+            .AppendLine("goto :end")
+            .AppendLine()
+            .AppendLine()
+            .AppendLine(RunBatServiceLine)
+            .AppendLine()
+            // Отпечаток столбца: совпал — столбец не трогали, линкер верит манифесту; не совпал —
+            // человек правил строки, и линкер подстраивает манифест под них.
+            .AppendLine(RunBatLinks.FingerprintPrefix + RunBatLinks.Fingerprint(links) + " - отпечаток списка папок, не править")
+            .AppendLine()
+            .AppendLine("rem :exe \"программа\" - найти программу (после обновления - свежую версию) и перейти в её папку.")
+            .AppendLine(":exe")
+            .AppendLine("set \"CPL_EXE=%~1\"");
+
+        var resolver = VersionedExeResolver(batchExe, batchWorkDir, out _, out var launchDir);
+        if (resolver.Length > 0)
+        {
+            // Первая строка резолвера задаёт CPL_EXE литералом — у нас он уже пришёл аргументом.
+            var lines = resolver.Split(["\r\n", "\n"], StringSplitOptions.None)
+                .Where(l => !l.StartsWith("set \"CPL_EXE=", StringComparison.Ordinal) && !l.StartsWith("rem ", StringComparison.Ordinal));
+            foreach (var line in lines)
+            {
+                content.AppendLine(line);
+            }
+        }
+        else
+        {
+            content.AppendLine("for %%I in (\"%CPL_EXE%\") do set \"CPL_EXE_DIR=%%~dpI\"");
+            launchDir = string.Equals(batchWorkDir.TrimEnd('\\'), (Path.GetDirectoryName(batchExe) ?? "").TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                ? "%CPL_EXE_DIR%"
+                : batchWorkDir;
+        }
+
+        // Самообновляемых лаунчеров (Electron: Arizona/Родина, RSI) в пакете нет намеренно —
+        // на ПК без установленной программы `cd /d` уходил в никуда.
+        content
+            .AppendLine("if exist \"%CPL_EXE%\" goto :exe_found")
+            .AppendLine("call :fail \"На этом ПК нет самой программы - поставьте её в образ, в пакете только данные\" \"%~1\"")
+            .AppendLine("exit /b 1")
+            .AppendLine(":exe_found")
+            .AppendLine($"cd /d \"{launchDir}\"")
+            .AppendLine("exit /b 0");
+
+        AppendRunBatServiceRoutines(content, profile);
+        return content;
+    }
+
+    // Строки `call :link "<путь Windows>"` — по одной на ссылку. Если цель лежит не по
+    // правилу (старая раскладка, RAGEMP, Games\…), второй путь пишется явно.
+    private static List<string> RunBatLinkLines(AppProfile profile)
+    {
+        var lines = new List<string>();
         foreach (var link in profile.AllLinks())
         {
-            var source = Path.GetFullPath(PathTokens.Expand(link.Source, profile));
-            var target = ToBatchPath(PathTokens.Expand(link.Target, profile), profile);
-            var parent = Path.GetDirectoryName(source);
-            if (string.IsNullOrWhiteSpace(parent))
+            string source, target;
+            try
+            {
+                source = Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\');
+                target = Path.GetFullPath(PathTokens.Expand(link.Target, profile)).TrimEnd('\\');
+            }
+            catch
             {
                 continue;
             }
 
-            // Защита от самоссылки: если источник == цель (кривой PortableRoot/{configDir}),
-            // :relink бы отодвинул реальную папку в .bak и слинковал её саму на себя → потеря.
-            var targetReal = Path.GetFullPath(PathTokens.Expand(link.Target, profile));
-            if (string.Equals(source.TrimEnd('\\'), targetReal.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            var sourceBatch = RunBatSourcePath(source);
+
+            // Самоссылка (кривой PortableRoot) отодвинула бы реальную папку в .bak и
+            // слинковала её саму на себя; «%» в пути cmd раскрыл бы как переменную.
+            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
             {
-                content.AppendLine($"rem ПРОПУСК «{link.Name}»: источник и цель совпадают — ссылка не создаётся");
+                lines.Add($"rem ПРОПУСК - путь и папка в пакете совпадают: \"{sourceBatch}\"");
                 continue;
             }
 
-            // Путь с литеральным '%' (напр. C:\Games\100%off) cmd раскрывает как
-            // переменную — :relink сработает по неверному пути. Безопаснее пропустить.
-            if (source.Contains('%') || targetReal.Contains('%'))
+            if (source.Contains('%') || target.Contains('%'))
             {
-                content.AppendLine($"rem ПРОПУСК «{link.Name}»: путь содержит '%' — поддержите вручную (cmd раскрывает % как переменную)");
+                lines.Add($"rem ПРОПУСК - в пути есть знак процента, подключите вручную: \"{source.Replace("%", "%%")}\"");
                 continue;
-            }
-
-            var sourceBatch = ToKnownFolderBatchPath(source);
-
-            if (!string.IsNullOrWhiteSpace(link.Name))
-            {
-                content.AppendLine($"rem {link.Name}");
             }
 
             // Самообновляемые программы (electron-builder в %LOCALAPPDATA%\Programs) при
-            // обновлении сносят свою папку — а если это junction, сносят содержимое ПАКЕТА
-            // и ставят новую версию мимо него. Раньше из-за этого риска такие папки в пакет
-            // не брали вовсе, и портабл переставал быть переносным: на другой машине
-            // программы просто нет.
-            //
-            // Теперь берём — а риск закрываем обратным самолечением: если в пакете пусто, а
-            // на диске лежит реальная папка с программой, она втягивается ОБРАТНО в пакет.
-            // После агрессивного апдейта пакет чинится сам и получает новую версию.
-            if (AutoPortableBuilder.IsSelfUpdatingElectronBinaries(source))
-            {
-                content.AppendLine($"call :absorb \"{sourceBatch.TrimEnd('\\')}\" \"{target.TrimEnd('\\')}\"");
-            }
-
-            // Через :relink — junction всегда переназначается на этот пакет
-            // (чужая/битая пересоздаётся, реальная папка отодвигается в .bak).
-            content.AppendLine($"call :relink \"{sourceBatch.TrimEnd('\\')}\" \"{target.TrimEnd('\\')}\" /J");
+            // обновлении сносят свою папку вместе с содержимым пакета — :absorb втягивает
+            // установленную мимо пакета новую версию обратно.
+            var absorb = AutoPortableBuilder.IsSelfUpdatingElectronBinaries(source) ? " absorb" : "";
+            lines.Add(PackageLayout.FollowsRule(profile, link)
+                ? $"call :link \"{sourceBatch}\"{absorb}"
+                : $"call :link \"{sourceBatch}\" \"{ToBatchPath(target, profile)}\"{absorb}");
         }
+
+        return lines;
     }
 
-    // Подпрограмма Run.bat: переназначить junction-ссылку на ЭТОТ пакет.
-    private static void AppendRelinkSubroutine(StringBuilder content)
+    // Путь Windows для батника: известные папки — переменными (%ProgramFiles(x86)%,
+    // %LOCALAPPDATA%…), чтобы пакет работал под любым пользователем. Папка ЧУЖОГО
+    // пользователя (пакет собран на другом ПК) — через %USERPROFILE%: на этом ПК данные
+    // программы лежат в профиле того, кто её запускает.
+    private static string RunBatSourcePath(string source)
     {
+        var batchPath = ToKnownFolderBatchPath(source);
+        if (batchPath.StartsWith('%'))
+        {
+            return batchPath;
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(source,
+            @"^[A-Za-z]:\\Users\\(?!Public\\|Default\\|Default User\\|All Users\\)[^\\]+\\(?<rest>.+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return match.Success ? "%USERPROFILE%\\" + EscapeBatchPercent(match.Groups["rest"].Value) : batchPath;
+    }
+
+    private static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile)
+    {
+        var log = $"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs";
         content
             .AppendLine()
-            .AppendLine("goto :eof")
+            .AppendLine(":admin")
+            .AppendLine("net session >nul 2>nul && exit /b 0")
+            .AppendLine("echo   Нужны права администратора - Windows спросит разрешение...")
+            // Путь — через переменную: литерал '%~f0' в кавычках PowerShell ломался на
+            // апострофе в пути (D:\Mike's Games), и элевация тихо не происходила.
+            .AppendLine("set \"CPL_SELF=%~f0\"")
+            .AppendLine("powershell -NoProfile -Command \"try { Start-Process -Verb RunAs -FilePath $env:CPL_SELF -ErrorAction Stop } catch { exit 1 }\" >nul 2>nul")
+            .AppendLine("if not errorlevel 1 exit /b 2")
+            .AppendLine("echo   [ОШИБКА] Без прав администратора пакет не подключить: в окне Windows нужно нажать «Да».")
+            .AppendLine("if not defined CPL_NOPAUSE pause")
+            .AppendLine("exit /b 1")
             .AppendLine()
-            .AppendLine("rem ============================================================")
-            .AppendLine("rem  :absorb — втянуть программу ОБРАТНО в пакет.")
-            .AppendLine("rem  %1 = путь на диске, %2 = папка в пакете.")
-            .AppendLine("rem  Нужен самообновляемым программам: их апдейтер сносит папку")
-            .AppendLine("rem  вместе с содержимым пакета и ставит новую версию мимо него.")
-            .AppendLine("rem  Если пакет опустел, а на диске лежит рабочая программа —")
-            .AppendLine("rem  забираем её в пакет, и портабл снова полный (уже новой версии).")
-            .AppendLine("rem ============================================================")
-            .AppendLine(":absorb")
-            .AppendLine("rem Нет папки на диске — втягивать нечего.")
-            .AppendLine("if not exist \"%~1\\\" goto :eof")
-            .AppendLine("rem Это уже наша ссылка — данные и так в пакете.")
-            .AppendLine("fsutil reparsepoint query \"%~1\" >nul 2>nul && goto :eof")
-            .AppendLine("rem В пакете уже есть файлы — ничего не трогаем.")
-            .AppendLine("if exist \"%~2\\\" dir /b /a \"%~2\" 2>nul | findstr /r /c:\".\" >nul && goto :eof")
-            .AppendLine("echo          Программа обновилась сама - забираю её обратно в пакет: %~nx1")
-            .AppendLine("robocopy \"%~1\" \"%~2\" /MOVE /E /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
-            .AppendLine("goto :eof")
-            .AppendLine()
-            .AppendLine("rem ============================================================")
-            .AppendLine("rem  :relink — указать ссылку на ЭТОТ пакет.")
-            .AppendLine("rem  %1 = путь-ссылка, %2 = цель в пакете, %3 = режим (/J или /D).")
-            .AppendLine("rem  Чужая/битая ссылка пересоздаётся; реальная папка → в .bak.")
-            .AppendLine("rem ============================================================")
-            .AppendLine(":relink")
-            // ГЛАВНАЯ ЗАЩИТА ОТ ПОТЕРИ ДАННЫХ. Цели в пакете может не быть: игровой диск не
-            // смонтировался, сменилась буква (E:->F:), папку пакета переименовали. Раньше
-            // :relink в этом случае всё равно шёл дальше: реальную папку с данными отодвигал
-            // в .bak, а `mklink /J` на НЕсуществующую цель завершается УСПЕШНО и создаёт
-            // висячую ссылку — контроль ниже через fsutil её подтверждал, и батник отчитывался
-            // об успехе. На бездисковом клиенте C: откатывается при ребуте, .bak (единственная
-            // копия данных) погибает. Поэтому: нет цели — не трогаем НИЧЕГО.
-            .AppendLine("if not exist \"%~2\\\" goto :relink_no_target")
-            .AppendLine("rem Снимаем ЛЮБУЮ reparse-точку (живую ИЛИ висячую — target пропал):")
-            .AppendLine("rem fsutil видит reparse-данные даже у битого junction, rmdir убирает ТОЛЬКО ссылку.")
-            .AppendLine("fsutil reparsepoint query \"%~1\" >nul 2>nul && rmdir \"%~1\" >nul 2>nul")
-            .AppendLine("rem Осталась РЕАЛЬНАЯ папка (не ссылка) — отодвигаем в .bak, чтобы не потерять:")
-            .AppendLine("if exist \"%~1\\\" move \"%~1\" \"%~1.bak.%RANDOM%\" >nul 2>nul")
+            .AppendLine("rem :link \"путь Windows\" [\"папка в пакете\"] [absorb] - направить путь Windows в пакет.")
+            .AppendLine(":link")
+            .AppendLine("set \"W=%~1\"")
+            .AppendLine("set \"T=%~2\"")
+            .AppendLine("if /i \"%T%\"==\"absorb\" set \"T=\"")
+            .AppendLine("if not defined T call :target")
+            // ГЛАВНАЯ ЗАЩИТА ОТ ПОТЕРИ ДАННЫХ: нет папки в пакете (диск не подключился,
+            // сменилась буква) — не трогаем НИЧЕГО. Иначе реальная папка ушла бы в .bak,
+            // а mklink на несуществующую цель «успешно» создал бы висячую ссылку.
+            // absorb — ДО проверки «папка в пакете есть»: если её нет (обновлятор снёс, ZIP не
+            // сохранил пустую), самообновившаяся программа должна заехать в пакет, а не
+            // навсегда остаться снаружи с ошибкой при каждом запуске.
+            .AppendLine("if /i \"%~2\"==\"absorb\" call :absorb")
+            .AppendLine("if /i \"%~3\"==\"absorb\" call :absorb")
+            .AppendLine("if not exist \"%T%\\\" goto :link_missing")
+            // Любую reparse-точку (живую или висячую) снимаем: rmdir убирает только ссылку.
+            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && rmdir \"%W%\" >nul 2>nul")
+            .AppendLine("if exist \"%W%\\\" move \"%W%\" \"%W%.bak.%RANDOM%\" >nul 2>nul")
             .AppendLine("if not exist \"%~dp1\" mkdir \"%~dp1\" >nul 2>nul")
-            .AppendLine("mklink %~3 \"%~1\" \"%~2\" >nul 2>nul")
-            .AppendLine("rem Контроль: если ссылка НЕ создана (папка занята и не отодвинулась) —")
-            .AppendLine("rem говорим об этом, иначе программа тихо пишет на C: и теряет данные при ребуте.")
-            // ВАЖНО: внутри скобочного блока cmd в echo НЕЛЬЗЯ писать «(...)» —
-            // незакавыченная «)» в тексте (было: «(Stop.bat)») ОБРЫВАЛА парсинг блока,
-            // батник умирал прямо в :relink, и всё после call :relink (импорт reg,
-            // службы, запуск) не выполнялось. Поймано живым тестом self-heal.
-            // Пути — ТОЛЬКО в кавычках: «C:\Program Files (x86)\…» без кавычек внутри
-            // скобочного блока закрыл бы его на «)» и убил батник.
-            .AppendLine("fsutil reparsepoint query \"%~1\" >nul 2>nul || (")
-            .AppendLine("  set \"CPL_FAILED=1\"")
-            .AppendLine("  echo.")
-            .AppendLine("  echo   [ОШИБКА] Не удалось подключить папку программы:")
-            .AppendLine("  echo            \"%~1\"")
-            .AppendLine("  echo            Обычно это значит, что программа ещё открыта.")
-            .AppendLine("  echo            Закройте её через Stop.bat и запустите Run.bat снова.")
-            .AppendLine("  echo %date% %time% relink FAIL \"%~1\" -^> \"%~2\" >> \"%PORTABLE_ROOT%relink-errors.log\"")
-            .AppendLine(")")
-            .AppendLine("goto :eof")
+            .AppendLine("mklink /J \"%W%\" \"%T%\" >nul 2>nul")
+            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
+            .AppendLine("call :fail \"Папка не подключилась - программа ещё открыта? Закройте её через Stop.bat\" \"%W%\"")
+            .AppendLine("exit /b 0")
+            .AppendLine(":link_missing")
+            .AppendLine("call :fail \"В пакете нет папки - диск не подключён или пакет скопирован не целиком. Ничего не трогал\" \"%T%\"")
+            .AppendLine("exit /b 0")
             .AppendLine()
-            .AppendLine("rem Цель в пакете недоступна — сообщаем и НЕ трогаем путь Windows.")
-            .AppendLine(":relink_no_target")
+            .AppendLine("rem Папка в пакете = Data\\ + путь Windows без папки пользователя и без C:\\")
+            .AppendLine(":target")
+            .AppendLine("call set \"R=%%W:*%USERPROFILE%\\=%%\"")
+            .AppendLine("if \"%R%\"==\"%W%\" call set \"R=%%W:*%SystemDrive%\\=%%\"")
+            .AppendLine("if \"%R%\"==\"%W%\" set \"R=%W::=%\"")
+            .AppendLine($"set \"T=%PORTABLE_ROOT%{PackageLayout.DataFolder}\\%R%\"")
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            .AppendLine("rem Программа обновилась сама и поставилась мимо пакета - забираем её обратно.")
+            .AppendLine(":absorb")
+            .AppendLine("if not exist \"%W%\\\" exit /b 0")
+            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
+            .AppendLine("dir /b /a \"%T%\" 2>nul | findstr /r /c:\".\" >nul && exit /b 0")
+            .AppendLine("echo   Программа обновилась сама - забираю её обратно в пакет...")
+            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")
+            .AppendLine(":reg");
+
+        AppendRunBatRegistry(content, profile);
+
+        content
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            .AppendLine(":fail")
             .AppendLine("set \"CPL_FAILED=1\"")
             .AppendLine("echo.")
-            .AppendLine("echo   [ОШИБКА] В пакете нет папки:")
+            .AppendLine("echo   [ОШИБКА] %~1:")
             .AppendLine("echo            \"%~2\"")
-            .AppendLine("echo            Похоже, игровой диск не подключён или пакет скопирован не целиком.")
-            .AppendLine("echo            Эту папку не трогал - данные на этом ПК целы.")
-            .AppendLine("echo %date% %time% relink SKIP no-target \"%~1\" -^> \"%~2\" >> \"%PORTABLE_ROOT%relink-errors.log\"")
-            .AppendLine("goto :eof");
+            .AppendLine($"if not exist \"{log}\\\" mkdir \"{log}\" >nul 2>nul")
+            .AppendLine($"echo %date% %time% %~1: \"%~2\">>\"{log}\\{PackageLayout.RunLogName}\"")
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            .AppendLine(":end")
+            .AppendLine("if not defined CPL_FAILED exit /b 0")
+            .AppendLine("echo.")
+            .AppendLine("echo   Не всё прошло гладко - см. выше. Журнал: .portable\\Logs\\run.log")
+            .AppendLine("echo   Если программа ведёт себя странно - позовите администратора.")
+            .AppendLine("if defined CPL_NOPAUSE exit /b 1")
+            .AppendLine("timeout /t 60 >nul 2>nul")
+            .AppendLine("exit /b 1");
     }
 
-    private static void AppendRegistryImports(StringBuilder content, AppProfile profile)
+    private static void AppendRunBatRegistry(StringBuilder content, AppProfile profile)
     {
-        var globFolders = new[] { ConfigStore.PortableDirectoryName + "\\Registry", "Registry", "Reg" };
-
-        // 1) Явные reg из manifest, лежащие ВНЕ служебных папок (например install.reg в
-        // корне пакета) — glob ниже их не видит, живой тест это поймал:
-        // junction Run.bat чинил, а reg молча не реимпортировал.
+        var serviceRegistry = ConfigStore.PortableDirectoryName + "\\Registry";
         var portableRoot = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
+        var globFolders = new List<string> { serviceRegistry };
+        // Старые папки reg в корне пакета — только если они реально есть.
+        globFolders.AddRange(new[] { "Registry", "Reg" }.Where(f => Directory.Exists(Path.Combine(portableRoot, f))));
+
+        // Явные reg из манифеста ВНЕ служебных папок (install.reg в корне и т.п.).
         foreach (var registryFile in profile.AllRegistryFiles())
         {
             var expanded = Path.GetFullPath(PathTokens.Expand(registryFile, profile));
 
-            // Reg ВНЕ пакета (так выглядит образец из --init: {appDir}\Profiles\…\install.reg)
-            // попадал в Run.bat абсолютным путём машины СБОРЩИКА: на клубном ПК файла нет,
-            // `if exist` не срабатывает, `>nul 2>nul` глушит — ключи не восстанавливались
-            // НИКОГДА, и в ZIP файл тоже не попадал. Копируем его внутрь пакета и ссылаемся
-            // на копию, чтобы reg доехал вместе с пакетом.
+            // Reg ВНЕ пакета (образец --init: {appDir}\Profiles\…) — копируем внутрь, иначе на
+            // клубном ПК его нет и ветки не восстанавливались никогда.
             if (!IsSameOrUnder(expanded, portableRoot) && File.Exists(expanded))
             {
                 try
                 {
-                    var insideDir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Registry");
+                    var insideDir = Path.Combine(portableRoot, serviceRegistry);
                     Directory.CreateDirectory(insideDir);
                     var copy = Path.Combine(insideDir, Path.GetFileName(expanded));
                     File.Copy(expanded, copy, overwrite: true);
@@ -1712,80 +1755,25 @@ public static class PortableEngine
                 }
                 catch
                 {
-                    // не смогли скопировать — оставляем как было (в батче будет абсолютный путь)
+                    // не скопировали — остаётся абсолютный путь
                 }
             }
 
             var regPath = ToBatchPath(expanded, profile);
-            var coveredByGlob = globFolders.Any(folder =>
+            var coveredByGlob = new[] { serviceRegistry, "Registry", "Reg" }.Any(folder =>
                 regPath.StartsWith("%PORTABLE_ROOT%" + folder + "\\", StringComparison.OrdinalIgnoreCase));
             if (!coveredByGlob)
             {
-                content.AppendLine($"if exist \"{regPath}\" (");
-                content.AppendLine($"  reg import \"{regPath}\" >nul 2>nul || call :regfail \"{regPath}\"");
-                content.AppendLine(")");
+                content.AppendLine($"if exist \"{regPath}\" reg import \"{regPath}\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"{regPath}\"");
             }
         }
 
-        // 2) Все .reg из СЛУЖЕБНЫХ папок ВНУТРИ пакета. Это папки самого пакета, а не
-        // «весь диск»: кто запускает Run.bat пакета — уже доверяет пакету, значит и его
-        // reg. Работает сценарий «положил/поправил .reg в папке пакета — импортируется
-        // без пересборки», reg игр (.portable\Registry\Games) подхватываются сами.
+        // Все .reg из служебных папок пакета: положил/поправил .reg — импортируется без пересборки.
         foreach (var folder in globFolders)
         {
             content.AppendLine(
-                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do reg import \"%%r\" >nul 2>nul || call :regfail \"%%r\"");
+                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do reg import \"%%r\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"%%~nxr\"");
         }
-    }
-
-    // Провал импорта ветки был ПОЛНОСТЬЮ немым: «reg import … >nul 2>nul» гасит и вывод,
-    // и код возврата, а Run.bat идёт дальше и запускает лаунчер. На клубной машине это
-    // худший вид отказа — платформа стартует, но игру «не видит», и причина не записана
-    // нигде. Поймано этапом 6 на живом пакете Battle.net: два .reg (чужие COM-классы
-    // BDATuner.Components, затянутые по слову «Components») давали «Ошибка при доступе
-    // к реестру» — apply это видел и возвращал код 2, а Run.bat молчал.
-    private static void AppendRegistryFailSubroutine(StringBuilder content)
-    {
-        content
-            .AppendLine()
-            .AppendLine("rem ============================================================")
-            .AppendLine("rem  :regfail — ветка реестра НЕ импортировалась. %1 = файл.")
-            .AppendLine("rem ============================================================")
-            .AppendLine(":regfail")
-            // Скобок в тексте echo быть не должно: незакавыченная «)» обрывает разбор
-            // блока и убивает батник посреди работы — уже ловили это в :relink.
-            .AppendLine("set \"CPL_FAILED=1\"")
-            .AppendLine("echo.")
-            .AppendLine("echo   [ОШИБКА] Не применились настройки из файла: \"%~nx1\"")
-            .AppendLine("echo            Программа может открыться «с нуля» - без входа в аккаунт и своих настроек.")
-            .AppendLine("echo %date% %time% reg-import FAIL \"%~1\" >> \"%PORTABLE_ROOT%relink-errors.log\"")
-            .AppendLine("goto :eof");
-    }
-
-    // Итоговый экран, если по дороге что-то сломалось. Программа к этому моменту уже
-    // запущена (ссылки и реестр — не повод не пускать клиента в игру), но окно не
-    // закрывается молча: человек видит, что случилось и куда смотреть. На клиенте без
-    // админа окно уйдёт само через минуту — не висит вечно поверх игры.
-    private static void AppendProblemsSummary(StringBuilder content)
-    {
-        content
-            .AppendLine()
-            .AppendLine("rem ============================================================")
-            .AppendLine("rem  :cpl_problems — итог, если что-то пошло не так.")
-            .AppendLine("rem  CPL_NOPAUSE=1 — не ждать (запуск из линкера/тестов).")
-            .AppendLine("rem ============================================================")
-            .AppendLine(":cpl_problems")
-            .AppendLine("echo.")
-            .AppendLine("echo   ========================================================")
-            .AppendLine("echo   Программа запущена, но не всё прошло гладко - см. выше.")
-            .AppendLine("echo   Копия сообщений - в файле relink-errors.log в папке пакета.")
-            .AppendLine("echo   Если программа ведёт себя странно - позовите администратора.")
-            .AppendLine("echo   ========================================================")
-            .AppendLine("echo.")
-            .AppendLine("if defined CPL_NOPAUSE exit /b 1")
-            .AppendLine("echo   Окно закроется само через минуту - или нажмите любую клавишу.")
-            .AppendLine("timeout /t 60 >nul 2>nul")
-            .AppendLine("exit /b 1");
     }
 
     // Имя программы в echo: убираем то, что cmd поймёт как команду или переменную.

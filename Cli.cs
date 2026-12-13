@@ -255,6 +255,23 @@ public static class Cli
                 return drill.Success ? 0 : 2;
             }
 
+            // Переложить пакет в новую раскладку (Data\<путь как на C:>) и применить заново.
+            // Без --apply только показывает, что куда переедет; код 2 = есть что перекладывать.
+            if (args.Contains("--relayout", StringComparer.OrdinalIgnoreCase))
+            {
+                var layoutFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --relayout.");
+                var layoutApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
+                if (!layoutApply)
+                {
+                    var moved = PackageLayout.Migrate(ConfigStore.ResolvePortableRoot(layoutFolder), apply: false, output.WriteLine);
+                    return moved > 0 ? 2 : 0;
+                }
+
+                var force = args.Contains("--force", StringComparer.OrdinalIgnoreCase);
+                return PackageLayout.MigrateAndApply(layoutFolder, force, output.WriteLine) ? 0 : 2;
+            }
+
             // Починить запускатели, указывающие в версионную папку (patch\13225, 1.2.3).
             // Без --apply только показывает; код 2 = есть что чинить.
             if (args.Contains("--refresh-launcher", StringComparer.OrdinalIgnoreCase))
@@ -1063,7 +1080,7 @@ public static class Cli
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
-        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--refresh-profile",
+        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--relayout", "--refresh-profile",
         "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",

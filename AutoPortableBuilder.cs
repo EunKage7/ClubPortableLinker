@@ -3831,6 +3831,7 @@ exit /b 0
         // готовый портабл → сборка шла не по той ветке и сваливала файлы в корень
         // пакета. Layout определяем строго: по layout-папкам или паре config.ini + Data.
         return markerNames.Any(name => Directory.Exists(Path.Combine(root, name)))
+            || DataMirrorRoots().Any(m => Directory.Exists(Path.Combine(root, m.Folder)))
             || (File.Exists(Path.Combine(root, "config.ini")) && Directory.Exists(Path.Combine(root, "Data")))
             // Узкие «портабл»-имена батников в корне (а НЕ любой *.bat — сервисные
             // CaptureLogs.bat / DaVinciRemotePanel.bat как layout опознаваться не должны).
@@ -4508,6 +4509,12 @@ exit /b 0
         AddLayoutChildren(profile, portableRoot, "UserLocal", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), log);
         AddLayoutChildren(profile, portableRoot, "UserRoaming", Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), log);
 
+        // Раскладка как на клубном образе: Data\<тот же путь, что на C:>.
+        foreach (var (folder, windowsRoot) in DataMirrorRoots())
+        {
+            AddLayoutChildren(profile, portableRoot, folder, windowsRoot, log);
+        }
+
         var appData = Path.Combine(portableRoot, "AppData");
         if (Directory.Exists(appData))
         {
@@ -4520,6 +4527,17 @@ exit /b 0
             });
             log($"Layout AppData: %APPDATA%\\{appName} -> AppData");
         }
+    }
+
+    internal static IEnumerable<(string Folder, string WindowsRoot)> DataMirrorRoots()
+    {
+        var d = PackageLayout.DataFolder;
+        yield return (d + @"\Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+        yield return (d + @"\Program Files (x86)", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+        yield return (d + @"\ProgramData", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
+        yield return (d + @"\AppData\Local", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        yield return (d + @"\AppData\Roaming", Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+        yield return (d + @"\AppData\LocalLow", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow"));
     }
 
     private static void AddLayoutChildren(AppProfile profile, string portableRoot, string folderName, string windowsRoot, Action<string> log)
@@ -4795,7 +4813,9 @@ exit /b 0
             return null;
         }
 
-        return @"{portableRoot}\" + portableFolder + "\\" + Path.GetRelativePath(normalizedRoot, full);
+        // Какие папки брать — решают корни выше; КУДА класть — общее правило раскладки:
+        // Data\<тот же путь, что на C:> (portableFolder остался только как метка корня).
+        return PackageLayout.TargetToken(full);
     }
 
     private static string? FindBestLauncher(IEnumerable<string> roots, IReadOnlyCollection<string> tokens, Action<string> log)

@@ -255,8 +255,11 @@ public static partial class RollbackDrill
         // которые не импортировались. Файл живёт между запусками, поэтому запоминаем его
         // ДЛИНУ до старта — по времени модификации судить нельзя (лог мог обновиться
         // предыдущей репетицией в ту же минуту, и сегодняшний прогон провалился бы зря).
-        var relinkLog = Path.Combine(portableRoot, "relink-errors.log");
-        var logSizeBefore = File.Exists(relinkLog) ? new FileInfo(relinkLog).Length : 0L;
+        // Следим за ОБОИМИ журналами: старый Run.bat пишет relink-errors.log в корень, новый —
+        // .portable\Logs\run.log. Если смотреть один, жалобы другого не видны и проверка
+        // «не сообщал об отказах» проходит ложно.
+        var runLogs = PackageLayout.RunLogPaths(portableRoot);
+        var sizesBefore = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
 
         log("");
         log("=== Самолечение: Run.bat ===");
@@ -264,10 +267,10 @@ public static partial class RollbackDrill
         var runOk = RunBatch(runBat, portableRoot, log);
         checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat));
 
-        var logSizeAfter = File.Exists(relinkLog) ? new FileInfo(relinkLog).Length : 0L;
-        var complaints = ReadNewComplaints(relinkLog, logSizeBefore);
-        checks.Add(new DrillCheck("Run.bat не сообщал об отказах", logSizeAfter == logSizeBefore,
-            complaints.Count == 0 ? "relink-errors.log не пополнялся" : string.Join(" | ", complaints.Take(5))));
+        var sizesAfter = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
+        var complaints = runLogs.SelectMany((p, i) => ReadNewComplaints(p, sizesBefore[i])).ToList();
+        checks.Add(new DrillCheck("Run.bat не сообщал об отказах", sizesAfter.SequenceEqual(sizesBefore),
+            complaints.Count == 0 ? "журнал Run.bat не пополнялся" : string.Join(" | ", complaints.Take(5))));
         foreach (var complaint in complaints)
         {
             log($"  жалоба Run.bat: {complaint}");
