@@ -1,4 +1,4 @@
-namespace ClubPortableLinker;
+﻿namespace ClubPortableLinker;
 
 // Итог обслуживания одного пакета.
 public sealed record PackageServiceResult(
@@ -54,6 +54,14 @@ public static class ServerMaintenance
                 {
                     problems.Add($"{issue.Code}: {issue.Message}");
                     log($"  ✖ {issue.Code}: {issue.Message}");
+                }
+
+                // Заготовка, вытесненная другим пакетом: не ошибка, но оператору надо видеть
+                // и строку, и что её можно убрать — иначе «не применён» вечно висит без причины.
+                foreach (var issue in report.Issues.Where(i => i.Code == "package_superseded"))
+                {
+                    problems.Add($"{issue.Code}: {issue.Message}");
+                    log($"  ⚠ {issue.Message}");
                 }
 
                 var config = ConfigStore.Load(package);
@@ -277,9 +285,10 @@ public static class ServerMaintenance
 
     public static IReadOnlyList<string> FindPathConflicts(IReadOnlyList<string> packages, Action<string> log)
     {
-        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var conflicts = new List<string>();
-
+        // Собираем все притязания, а потом решаем по каждому пути. Пакет, у которого под
+        // этот путь нет данных, — заготовка: настоящего спора за данные нет, и смену из-за
+        // неё не останавливаем (живой случай 13.12: старый пустой Roblox рядом с рабочим).
+        var claims = new Dictionary<string, List<(string Package, bool HasData)>>(StringComparer.OrdinalIgnoreCase);
         foreach (var package in packages)
         {
             AppProfile profile;
@@ -295,27 +304,51 @@ public static class ServerMaintenance
             foreach (var link in profile.AllLinks())
             {
                 string source;
+                bool hasData;
                 try
                 {
                     source = Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\');
+                    hasData = PackageVerifier.HasContent(PathTokens.Expand(link.Target, profile));
                 }
                 catch
                 {
                     continue;
                 }
 
-                if (owners.TryGetValue(source, out var first) &&
-                    !first.Equals(package, StringComparison.OrdinalIgnoreCase))
+                if (!claims.TryGetValue(source, out var list))
                 {
-                    var message = $"{source} — на него претендуют «{first}» и «{package}»";
-                    conflicts.Add(message);
-                    log("  ⚠ " + message);
+                    claims[source] = list = [];
                 }
-                else
+
+                if (!list.Any(c => c.Package.Equals(package, StringComparison.OrdinalIgnoreCase)))
                 {
-                    owners[source] = package;
+                    list.Add((package, hasData));
                 }
             }
+        }
+
+        var conflicts = new List<string>();
+        foreach (var (source, list) in claims)
+        {
+            if (list.Count < 2)
+            {
+                continue;
+            }
+
+            var withData = list.Where(c => c.HasData).ToList();
+            if (withData.Count <= 1)
+            {
+                foreach (var stub in list.Where(c => !c.HasData))
+                {
+                    log($"  ⚠ {source} — «{stub.Package}» пустая заготовка (данных под этот путь нет); рабочий: «{withData.FirstOrDefault().Package ?? "—"}». Её можно убрать.");
+                }
+
+                continue;
+            }
+
+            var message = $"{source} — на него претендуют {string.Join(" и ", withData.Select(c => $"«{c.Package}»"))}";
+            conflicts.Add(message);
+            log("  ⚠ " + message);
         }
 
         return conflicts;

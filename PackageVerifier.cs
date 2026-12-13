@@ -134,6 +134,20 @@ public static class PackageVerifier
 
         foreach (var issue in plan.Issues)
         {
+            // Путь занят другим пакетом, а в НАШЕМ пакете под него пусто — значит, это старая
+            // заготовка (сборку переделали в другом месте), а не авария. Раньше такая заготовка
+            // роняла вердикт обслуживания в «клиентов пускать нельзя», хотя рабочий пакет
+            // исправен. Применять её по-прежнему нельзя (это блокирует план), но и ломаным
+            // её не зовём: «не применён» + подсказка убрать.
+            if (issue.Code == "path_owned_by_other_package" && IsStubFor(profile, issue.Path))
+            {
+                issues.Add(new PackageVerificationIssue("pending", "package_superseded",
+                    $"Путь «{issue.Path}» уже ведёт в другой пакет, а в этом пакете данных под него нет — " +
+                    "похоже на старую заготовку. Если рабочий — тот, другой, этот пакет можно убрать (Обслуживание → «Исправить»).",
+                    issue.Path));
+                continue;
+            }
+
             issues.Add(new PackageVerificationIssue(issue.Severity, issue.Code, issue.Message, issue.Path));
         }
 
@@ -171,7 +185,9 @@ public static class PackageVerifier
 
         if (report.State == PackageState.NotApplied)
         {
-            output.WriteLine("Пакет цел, но на этом ПК ещё не применён — запустите Run.bat или «Сделать всё».");
+            output.WriteLine(report.Issues.Any(i => i.Code == "package_superseded")
+                ? "Это старая заготовка: её пути уже ведут в другой, рабочий пакет. Применять не нужно — уберите её («Обслуживание» → «Убрать заготовку»)."
+                : "Пакет цел, но на этом ПК ещё не применён — запустите Run.bat или «Сделать всё».");
         }
 
         foreach (var issue in report.Issues)
@@ -229,6 +245,14 @@ public static class PackageVerifier
 
                 if (!SamePath(resolvedTarget, target))
                 {
+                    // Та же причина уже названа строкой про чужой пакет — вторая ошибка
+                    // «ведёт не туда» только удваивала счётчик проблем.
+                    if (issues.Any(i => i.Code is "path_owned_by_other_package" or "package_superseded" &&
+                                        SamePath(i.Path ?? "", source)))
+                    {
+                        continue;
+                    }
+
                     issues.Add(Error("link_target_mismatch", $"Ссылка ведёт не туда: {link.Name}. Сейчас: {resolvedTarget}", source));
                     continue;
                 }
@@ -539,7 +563,26 @@ public static class PackageVerifier
         return Directory.Exists(path) || File.Exists(path);
     }
 
-    private static bool HasContent(string path)
+    // У ссылки с этим путём Windows в пакете нет данных — пакет под неё пустой.
+    private static bool IsStubFor(AppProfile profile, string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return false;
+        }
+
+        foreach (var link in profile.AllLinks())
+        {
+            if (SamePath(PathTokens.Expand(link.Source, profile), source))
+            {
+                return !HasContent(PathTokens.Expand(link.Target, profile));
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool HasContent(string path)
     {
         try
         {
@@ -556,7 +599,7 @@ public static class PackageVerifier
         return PathExists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
     }
 
-    private static string? ResolveLinkTarget(string path)
+    internal static string? ResolveLinkTarget(string path)
     {
         try
         {

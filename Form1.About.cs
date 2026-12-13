@@ -222,12 +222,11 @@ public partial class Form1
             _links.Clear();
             var chips = new (string Label, string Url)[]
             {
-                ("steam · sai_eun", "https://steamcommunity.com/id/sai_eun"),
-                ("github · EunKage7", "https://github.com/EunKage7")
+                ("steam · sai_eun", "https://steamcommunity.com/id/sai_eun")
             };
             using var chipFont = new Font(Mono, 8.5F);
             var widths = chips.Select(c => TextRenderer.MeasureText(c.Label, chipFont).Width + 26).ToArray();
-            var x = (w - widths.Sum() - 10) / 2;
+            var x = (w - widths.Sum() - 10 * (chips.Length - 1)) / 2;
             for (var i = 0; i < chips.Length; i++)
             {
                 var box = new Rectangle(x, 530, widths[i], 28);

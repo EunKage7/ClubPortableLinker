@@ -84,7 +84,7 @@ public partial class Form1
     private void CleanForeign(IReadOnlyList<PackageFinding> findings)
     {
         var packages = findings.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var answer = MessageBox.Show(
+        var answer = DarkDialog.Show(
             this,
             $"Убрать чужие записи из пакетов: {packages.Count}?\n\n"
             + "Ветки реестра переедут в карантин .portable\\Removed внутри самого пакета — "
@@ -149,7 +149,7 @@ public partial class Form1
     private void RefreshVersioned(IReadOnlyList<PackageFinding> findings)
     {
         var packages = findings.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var answer = MessageBox.Show(
+        var answer = DarkDialog.Show(
             this,
             $"Перевести запускатели на стабильные пути в пакетах: {packages.Count}?\n\n"
             + "Программа ищет тот же exe вне версионной папки и переписывает Run.bat на него.",
@@ -232,7 +232,7 @@ public partial class Form1
             Text = hint
         };
 
-        var list = new ListView
+        var list = new DarkListView
         {
             Dock = DockStyle.Fill,
             View = View.Details,

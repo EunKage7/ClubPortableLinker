@@ -22,6 +22,7 @@ public partial class Form1
     private Label? _serveForeign;
     private Label? _serveVersioned;
     private ListView? _serveList;
+    private Button? _serveFix;
     private Control? _serveEmpty;
     private MaintenanceSnapshot? _lastServe;
     // Пакет, по которому последний раз работали на вкладке обслуживания: из него берётся
@@ -205,7 +206,7 @@ public partial class Form1
 
     private Control BuildServeList()
     {
-        _serveList = new ListView
+        _serveList = new DarkListView
         {
             Dock = DockStyle.Fill,
             View = View.Details,
@@ -266,6 +267,22 @@ public partial class Form1
         listHost.Controls.Add(_serveList);
         _serveEmpty.BringToFront();
 
+        // Проверить можно было, а исправить — нет: оператор видел «проблем 2» и шёл искать
+        // нужную кнопку по другим вкладкам. Теперь действие стоит прямо над таблицей и
+        // называется по тому, что именно будет сделано с выбранным пакетом.
+        _serveFix = SecondaryButton("Исправить выбранный");
+        _serveFix.Dock = DockStyle.Right;
+        _serveFix.Width = 220;
+        _serveFix.Enabled = false;
+        _serveFix.Click += (_, _) => FixSelectedServePackage();
+        _tips.SetToolTip(_serveFix, "Не применён — применить на этом ПК. Сломан — применить заново (вернёт ссылки и реестр). Заготовка — убрать в корзину.");
+        _serveList.SelectedIndexChanged += (_, _) => UpdateServeFixButton();
+        caption.Text = "двойной клик — открыть папку · выберите строку и «Исправить»";
+
+        var head = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0) };
+        head.Controls.Add(caption);
+        head.Controls.Add(_serveFix);
+
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -273,9 +290,9 @@ public partial class Form1
             RowCount = 2,
             BackColor = Surface
         };
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        grid.Controls.Add(caption, 0, 0);
+        grid.Controls.Add(head, 0, 0);
         grid.Controls.Add(listHost, 0, 1);
 
         return Card("Пакеты сервера", grid);
@@ -298,7 +315,7 @@ public partial class Form1
 
     private void DrawServeSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
-        var color = e.Item?.Tag as Color? ?? TextMuted;
+        var color = (e.Item?.Tag as ServeRow)?.Color ?? TextMuted;
         var selected = e.Item?.Selected == true;
 
         using (var back = new SolidBrush(RowBackColor(_serveList!, selected, e.ItemIndex)))
@@ -417,7 +434,11 @@ public partial class Form1
                         var report = PackageVerifier.Verify(item.PackagePath);
                         foreach (var issue in report.Issues)
                         {
-                            if (issue.Code is "link_foreign_program" or "registry_foreign_key"
+                            // info-замечания не считаем: «версионный путь» с резолвером в Run.bat
+                            // проверка помечает как info — он уже переживает обновление, и
+                            // карточка «сломаются после обновления: 1» была ложной тревогой.
+                            if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) &&
+                                issue.Code is "link_foreign_program" or "registry_foreign_key"
                                 or "launcher_versioned_path")
                             {
                                 findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
@@ -518,7 +539,7 @@ public partial class Form1
                     _ => Danger
                 };
 
-                var row = new ListViewItem(item.ProfileName) { Tag = color };
+                var row = new ListViewItem(item.ProfileName) { Tag = new ServeRow(color, item) };
                 row.SubItems.Add(item.PackagePath);
                 // Видимых игр считаем ПОСЛЕ прохода: невидимые до старта минус те, чьи ветки
                 // обслуживание только что забрало в пакет. Без слагаемого GamesCaptured
@@ -530,6 +551,7 @@ public partial class Form1
                 row.SubItems.Add(item.State switch
                 {
                     PackageState.Ok => "исправен",
+                    PackageState.NotApplied when IsSuperseded(item) => "заготовка",
                     PackageState.NotApplied => "не применён",
                     _ => $"проблем {item.Problems.Count}"
                 });
@@ -540,6 +562,9 @@ public partial class Form1
         }
 
         UpdateServeEmptyState();
+        // Таблица собрана заново, выбора больше нет — кнопка не должна обещать действие над
+        // строкой, которой уже нет (после «Убрать заготовку» она так и висела активной).
+        UpdateServeFixButton();
 
         // Строка журнала обязана повторять вердикт карточки. Раньше она смотрела только на
         // offline и broken, а конфликты путей мимо неё проходили: карточка писала «Клиентов
@@ -575,5 +600,92 @@ public partial class Form1
 
         label.Text = value.ToString();
         label.ForeColor = color;
+    }
+
+    private sealed record ServeRow(Color Color, PackageServiceResult Result);
+
+    private static bool IsSuperseded(PackageServiceResult item) =>
+        item.Problems.Any(p => p.StartsWith("package_superseded", StringComparison.Ordinal));
+
+    private ServeRow? SelectedServeRow() =>
+        _serveList?.SelectedItems.Count > 0 ? _serveList.SelectedItems[0].Tag as ServeRow : null;
+
+    private void UpdateServeFixButton()
+    {
+        if (_serveFix is null)
+        {
+            return;
+        }
+
+        var row = SelectedServeRow();
+        _serveFix.Enabled = row is not null && row.Result.State != PackageState.Ok;
+        _serveFix.Text = row?.Result switch
+        {
+            null => "Исправить выбранный",
+            { State: PackageState.Ok } => "Пакет исправен",
+            var r when IsSuperseded(r) => "Убрать заготовку",
+            { State: PackageState.NotApplied } => "Применить на этом ПК",
+            _ => "Починить (применить заново)"
+        };
+    }
+
+    private void FixSelectedServePackage()
+    {
+        var row = SelectedServeRow();
+        if (row is null)
+        {
+            Warn("Выберите пакет в таблице.");
+            return;
+        }
+
+        var item = row.Result;
+        if (IsSuperseded(item))
+        {
+            RetireStubPackage(item);
+            return;
+        }
+
+        // Применение — та же процедура, что на вкладке «Применить»: с подтверждением,
+        // прогрессом и журналом. Повторное применение и есть починка: Run.bat-логика
+        // возвращает ссылки на место и импортирует реестр пакета.
+        _packageFolder.Text = item.PackagePath;
+        LoadPackage();
+        if (_config is null)
+        {
+            return;
+        }
+
+        SelectTab(1);
+        Append($"Исправление из «Обслуживания»: {item.ProfileName} — применяю пакет на этом ПК.");
+        Run(true, OperationMode.All);
+    }
+
+    // Пустая заготовка, вытесненная рабочим пакетом. Удаляем в КОРЗИНУ, не насовсем:
+    // если оператор ошибся с выбором, папка возвращается одним «Восстановить».
+    private void RetireStubPackage(PackageServiceResult item)
+    {
+        var answer = DarkDialog.Show(this,
+            $"Пакет «{item.ProfileName}»\n{item.PackagePath}\n\n" +
+            "Под его пути данных нет, а сами пути уже ведут в другой, рабочий пакет. " +
+            "Папка уйдёт в Корзину (можно восстановить). Рабочий пакет не тронется.\n\nУбрать?",
+            "Убрать старую заготовку", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes)
+        {
+            Append("Отменено пользователем.");
+            return;
+        }
+
+        try
+        {
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(item.PackagePath,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            Append($"✔ Заготовка убрана в Корзину: {item.PackagePath}");
+            RunMaintenance();
+        }
+        catch (Exception ex)
+        {
+            Append("ОШИБКА: не удалось убрать заготовку: " + ex.Message);
+        }
     }
 }

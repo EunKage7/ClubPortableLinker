@@ -25,6 +25,10 @@ public partial class Form1
         private Color _fromColor, _toColor = Color.Empty;
         private long _start;
         private bool _animating;
+        // Прогресс, замороженный на кадр. Подложку рисуют хост и КАЖДАЯ кнопка своим куском;
+        // когда каждый брал время сам, куски одного кадра оказывались в разных местах, и
+        // подложка на ходу рвалась на полосы (покадровая съёмка 13.12, кадры 0463–0514).
+        private float _frameP = 1f;
 
         public int Radius { get; init; } = 8;
         public bool Indicator { get; init; }
@@ -56,6 +60,28 @@ public partial class Form1
             _host = host;
             host.Paint += (_, e) => PaintHost(e.Graphics);
             Hosts.AddOrUpdate(host, this);
+            // WS_EX_COMPOSITED: Windows собирает хост со всеми кнопками в одном буфере и выводит
+            // разом. Без него на экран успевал попасть кадр, где фон хоста уже с подложкой на
+            // новом месте, а кнопка — ещё со старой: тонкая оранжевая черта между пунктами.
+            if (host.IsHandleCreated) { MakeComposited(host); }
+            host.HandleCreated += (_, _) => MakeComposited(host);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+        private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
+
+        private static void MakeComposited(Control host)
+        {
+            const int GWL_EXSTYLE = -20;
+            const long WS_EX_COMPOSITED = 0x02000000;
+            var style = GetWindowLongPtr(host.Handle, GWL_EXSTYLE).ToInt64();
+            if ((style & WS_EX_COMPOSITED) == 0)
+            {
+                SetWindowLongPtr(host.Handle, GWL_EXSTYLE, new IntPtr(style | WS_EX_COMPOSITED));
+            }
         }
 
         public static bool TryGet(Control? host, out SlideHighlight slide)
@@ -74,6 +100,7 @@ public partial class Form1
             var canAnimate = animate && _target is not null && _host.IsHandleCreated && _host.Visible && !UiSelfTest.Running;
             _from = canAnimate ? CurrentRect() : target.Bounds;
             _fromColor = canAnimate ? CurrentColor() : color;
+            _frameP = 0f;
             _target = target;
             _toColor = color;
             _start = Environment.TickCount64;
@@ -87,13 +114,10 @@ public partial class Form1
             _host.Invalidate(true);
         }
 
-        private float Progress()
-        {
-            if (!_animating)
-            {
-                return 1f;
-            }
+        private float Progress() => _animating ? _frameP : 1f;
 
+        private float ClockProgress()
+        {
             var t = Math.Clamp((Environment.TickCount64 - _start) / (float)DurationMs, 0f, 1f);
             return 1f - (float)Math.Pow(1f - t, 3);   // easeOutCubic
         }
@@ -133,13 +157,16 @@ public partial class Form1
                 return;
             }
 
-            if (Progress() >= 1f)
+            _frameP = ClockProgress();
+            if (_frameP >= 1f)
             {
                 _animating = false;
                 Moving.Remove(this);
             }
 
+            // Весь кадр подложки — за один проход: хост и все кнопки с одним и тем же _frameP.
             _host.Invalidate(true);
+            _host.Update();
         }
 
         private void PaintHost(Graphics g)
@@ -263,6 +290,13 @@ public partial class Form1
         {
             fade.Show(this);
             fade.Update();
+            // Слоистое окно DWM выводит на экран со следующим кадром композиции, а страница
+            // под ним перерисовывается сразу. Без ожидания на экране мелькала НОВАЯ страница,
+            // потом снова старая (это уже оверлей) и только потом растворение — ровно тот
+            // «проблеск», который видно на покадровой съёмке. Ждём, пока снимок реально
+            // окажется на экране, и только потом меняем страницу под ним.
+            DwmFlush();
+            DwmFlush();
         }
         catch
         {
@@ -276,13 +310,16 @@ public partial class Form1
         fade.Run();
     }
 
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
     private sealed class FadeOverlay : Form
     {
         private readonly Bitmap _image;
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
         private long _start;
         private float _p;
-        private const int DurationMs = 230;
+        private const int DurationMs = 240;
 
         public FadeOverlay(Bitmap image)
         {
@@ -316,10 +353,15 @@ public partial class Form1
             _timer.Start();
         }
 
+        // Две фазы вместо одного растворения. Одновременное растворение двух насыщенных
+        // страниц давало кашу из двойного текста (кадры 1081–1164 съёмки 13.12). Теперь:
+        //   0 … 45 %  — старая страница уплывает вверх и гаснет в цвет фона (окно непрозрачно);
+        //   45 … 100 % — окно-фон само растворяется, и новая страница проступает из фона.
+        private const float Split = 0.45f;
+
         private void Step()
         {
             var t = Math.Clamp((Environment.TickCount64 - _start) / (float)DurationMs, 0f, 1f);
-            _p = 1f - (float)Math.Pow(1f - t, 2);
             if (t >= 1f)
             {
                 _timer.Stop();
@@ -327,20 +369,41 @@ public partial class Form1
                 return;
             }
 
-            Opacity = Math.Min(0.99, 1f - _p);
-            Invalidate();
+            if (t < Split)
+            {
+                var k = t / Split;
+                _p = 1f - (1f - k) * (1f - k);          // ease-out: старая уходит быстро
+                Invalidate();
+            }
+            else
+            {
+                _p = 1f;
+                var k = (t - Split) / (1f - Split);
+                var eased = k * k * (3f - 2f * k);      // smoothstep: проявление без рывка
+                Opacity = Math.Min(0.99, 1f - eased);
+                Invalidate();
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            // Уходящая страница чуть «уплывает» вверх и мельчает — новая проступает снизу.
             var g = e.Graphics;
             g.Clear(Bg);
+            if (_p >= 1f)
+            {
+                return;   // фаза проявления: окно — чистый фон, его растворяет Opacity
+            }
+
             g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            var scale = 1f - 0.015f * _p;
+            var scale = 1f - 0.012f * _p;
             var w = Width * scale;
             var h = Height * scale;
-            g.DrawImage(_image, new RectangleF((Width - w) / 2f, (Height - h) / 2f - 10f * _p, w, h));
+            var attrs = new System.Drawing.Imaging.ImageAttributes();
+            attrs.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 1f - _p });
+            g.DrawImage(_image,
+                Rectangle.Round(new RectangleF((Width - w) / 2f, (Height - h) / 2f - 8f * _p, w, h)),
+                0, 0, _image.Width, _image.Height, GraphicsUnit.Pixel, attrs);
+            attrs.Dispose();
         }
 
         protected override void Dispose(bool disposing)

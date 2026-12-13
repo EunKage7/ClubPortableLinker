@@ -453,7 +453,7 @@ public partial class Form1 : Form
             Append("Дождитесь окончания операции — закрывать окно сейчас нельзя (данные переносятся).");
             try
             {
-                MessageBox.Show(
+                DarkDialog.Show(
                     this,
                     "Операция ещё выполняется (может идти перенос данных).\n\n" +
                     "Закрытие окна прервёт её на середине: данные могут остаться между старым путём и пакетом.\n" +
@@ -3458,7 +3458,9 @@ public partial class Form1 : Form
     // пакет», «Открыть папку» и т.п.) не должны кричать. Яркий Accent оставлен
     // главной CTA (MagicButton) и активной вкладке.
     private static readonly Color MainBtn = Accent;                           // в 2.0 главная кнопка — чистый акцент
-    private static readonly Color MainBtnHover = Accent2;
+    // Ховер главной кнопки — на полшага светлее, а не до бледного #ff9662: в паре с бликом
+    // кнопка под курсором выцветала почти в бежевый и читалась как «вспышка».
+    private static readonly Color MainBtnHover = Color.FromArgb(255, 136, 76);
 
     private static RoundedButton MainButton(string text)
     {
@@ -4666,6 +4668,8 @@ public partial class Form1 : Form
 
     private sealed class RoundedButton : Button
     {
+        private const int ShineMs = 650;
+        private long _hoverSince;
         private bool _hover;
         private bool _pressed;
 
@@ -4712,7 +4716,8 @@ public partial class Form1 : Form
                 button.Invalidate();
 
                 // Пока на главной кнопке висит курсор, блик бежит — кнопку не отпускаем.
-                var shining = button.Shine && button._hover && button.Enabled;
+                var shining = button.Shine && button._hover && button.Enabled
+                              && Environment.TickCount64 - button._hoverSince < ShineMs;
                 if (Math.Abs(button._t - target) < 0.001f && !shining)
                 {
                     Animating.Remove(button);
@@ -4798,6 +4803,7 @@ public partial class Form1 : Form
         protected override void OnMouseEnter(EventArgs e)
         {
             _hover = true;
+            _hoverSince = Environment.TickCount64;
             Animate();
             base.OnMouseEnter(e);
         }
@@ -4851,6 +4857,32 @@ public partial class Form1 : Form
                     top, bottom, LinearGradientMode.Vertical);
                 g.FillRectangle(brush, ClientRectangle);
                 return;
+            }
+
+            // Настоящий фон родителя — тот же, что он нарисовал бы сам (градиент карточки,
+            // её рамка). Подбор «ближайшего сплошного цвета» на градиентной карточке давал
+            // полоску другого оттенка: она открывалась сверху, когда нажатая кнопка опускается
+            // на уступ, и выглядела как не вставшая на место граница (съёмка 13.12).
+            if (Parent is { } host && host.IsHandleCreated && EraseColor == Color.Empty)
+            {
+                var state = g.Save();
+                try
+                {
+                    g.TranslateTransform(-Left, -Top);
+                    var clip = new Rectangle(Left, Top, Width, Height);
+                    using var pe = new PaintEventArgs(g, clip);
+                    InvokePaintBackground(host, pe);
+                    InvokePaint(host, pe);
+                    return;
+                }
+                catch
+                {
+                    // родитель не умеет рисоваться в чужой Graphics — падаем на сплошной цвет
+                }
+                finally
+                {
+                    g.Restore(state);
+                }
             }
 
             // Ищем ближайшего родителя с непрозрачным фоном. Раньше брали фон прямого
@@ -4984,9 +5016,12 @@ public partial class Form1 : Form
             }
 
             // Блик: светлая диагональная полоса пробегает по главной кнопке под курсором.
-            if (Shine && _hover)
+            var shineAge = Environment.TickCount64 - _hoverSince;
+            if (Shine && _hover && shineAge < ShineMs)
             {
-                var phase = (Environment.TickCount64 % 1100) / 1100f;
+                // ОДИН пробег при наведении. Бесконечный блик под курсором выглядел как
+                // мигание кнопки, пока оператор читает подсказку или целится.
+                var phase = shineAge / (float)ShineMs;
                 var bandX = rect.Right + rect.Width * 0.3f - phase * rect.Width * 1.6f;
                 var band = new RectangleF(bandX - rect.Height, rect.Y, rect.Height * 2.2f, rect.Height);
                 var oldClip = g.Clip;
@@ -5161,7 +5196,7 @@ public partial class Form1 : Form
             if (onSystemDisk)
             {
                 Append("Внимание: отдельного игрового диска не найдено — предложен системный " + _portableRoot.Text);
-                var answer = MessageBox.Show(
+                var answer = DarkDialog.Show(
                     this,
                     $"Игровой диск не найден, поэтому пакет будет собран на системном диске:\n{_portableRoot.Text}\n\n" +
                     "На бездисковых клиентах системный диск откатывается при перезагрузке — " +
@@ -5326,7 +5361,7 @@ public partial class Form1 : Form
         var watchOnly = string.IsNullOrWhiteSpace(_installerPath.Text);
         if (watchOnly)
         {
-            var answer = MessageBox.Show(
+            var answer = DarkDialog.Show(
                 this,
                 "Файл установщика не указан.\n\n" +
                 "Сделать снимок системы и дать вам поставить программу самому? Подойдёт для " +
@@ -5354,7 +5389,7 @@ public partial class Form1 : Form
         // Тот же гард стоит в StartGameRegistryCapture, здесь его просто забыли.
         if (_snapshot is not null)
         {
-            var again = MessageBox.Show(
+            var again = DarkDialog.Show(
                 this,
                 "Снимок «до установки» уже сделан.\n\n" +
                 "Повторный «Шаг 1» сотрёт его и снова запустит установщик — поверх уже установленной " +
@@ -5575,7 +5610,7 @@ public partial class Form1 : Form
 
         if (destHasForeignData)
         {
-            var ans = MessageBox.Show(this,
+            var ans = DarkDialog.Show(this,
                 $"Папка «{dest}» уже содержит файлы и это не готовый пакет.\nСборка добавит данные сюда. Продолжить?",
                 "Папка не пуста", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (ans != DialogResult.Yes)
@@ -5590,7 +5625,7 @@ public partial class Form1 : Form
             // данных), а последствие серьёзное: манифест переписывается заново. Правила
             // прошлой сборки теперь переносятся (CarryOverPreviousLinks), но оператор всё
             // равно должен понимать, что пересобирает существующий пакет, а не создаёт новый.
-            var rebuild = MessageBox.Show(this,
+            var rebuild = DarkDialog.Show(this,
                 $"В папке «{dest}» уже есть собранный пакет.\n\n" +
                 "Пересборка перезапишет его манифест: правила прошлой сборки, чьи данные лежат в пакете, " +
                 "сохранятся, но список сборок и запуск будут пересозданы.\n\nПересобрать?",
@@ -5695,7 +5730,7 @@ public partial class Form1 : Form
             return false;
         }
 
-        var result = MessageBox.Show(
+        var result = DarkDialog.Show(
             this,
             "Данные будут ПЕРЕМЕЩЕНЫ (не скопированы) в portable-папку, а на прежних путях останутся junction-ссылки.\n\n" +
             "Это делается один раз при сборке/применении. Откат вручную нетривиален.\n\n" +
@@ -5843,7 +5878,7 @@ public partial class Form1 : Form
                 // кнопка «Открыть reg», которая предлагает оператору класть туда свои файлы.
                 // Раньше это делалось одним кликом без вопроса.
                 // (Проверка занятости не дублируется — она стоит в начале Run.)
-                var answer = MessageBox.Show(
+                var answer = DarkDialog.Show(
                     this,
                     "Все .reg из пакета будут импортированы в реестр ЭТОЙ машины (под администратором).\n\n" +
                     "Отката нет. Импортируйте только reg из пакетов, которые собрали сами.\n\n" +
@@ -5937,7 +5972,7 @@ public partial class Form1 : Form
             // Сначала план в журнал — оператор видит, что именно вернётся.
             PortableEngine.Restore(build, apply: false, Append);
 
-            var answer = MessageBox.Show(
+            var answer = DarkDialog.Show(
                 this,
                 $"Вернуть сборку «{name}» как было?\n\n" +
                 "• junction на путях Windows будут сняты\n" +
@@ -6002,7 +6037,7 @@ public partial class Form1 : Form
             return;
         }
 
-        var step = MessageBox.Show(
+        var step = DarkDialog.Show(
             this,
             $"Мастер добавления игры «{_gameName.Text.Trim()}» в платформу.\n\n" +
             "1. Сейчас сделаю СНИМОК реестра (до установки).\n" +
@@ -6209,18 +6244,31 @@ public partial class Form1 : Form
                         var target = PathTokens.Expand(link.Target, profile);
                         var exists = Directory.Exists(source) || File.Exists(source);
                         var isLink = exists && File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint);
-                        if (isLink)
+                        // «OK» — только если ссылка ведёт В ЭТОТ пакет. Раньше любая ссылка
+                        // считалась своей: строка «link OK» стояла под ошибкой «ведёт не туда»,
+                        // и журнал противоречил сам себе.
+                        var actual = isLink ? ResolveJunction(source) : null;
+                        var ours = isLink && (actual is null || string.Equals(
+                            Path.GetFullPath(actual).TrimEnd('\\'), Path.GetFullPath(target).TrimEnd('\\'),
+                            StringComparison.OrdinalIgnoreCase));
+                        if (ours)
                         {
                             linksOk++;
                         }
                         else if (details.Count < 3)
                         {
-                            details.Add(exists
-                                ? $"…  {source} — ещё не ссылка, данные на месте"
-                                : $"ERR  {source} — нет на диске");
+                            details.Add(isLink
+                                ? $"ERR  {source} — ссылка ведёт в другое место: {actual}"
+                                : exists
+                                    ? $"…  {source} — ещё не ссылка, данные на месте"
+                                    : $"ERR  {source} — нет на диске");
                         }
 
-                        Append($"  link {(isLink ? "OK" : exists ? "НЕ ссылка" : "нет")}: {source} -> {target}");
+                        Append(ours
+                            ? $"  link OK: {source} -> {target}"
+                            : isLink
+                                ? $"  link ЧУЖАЯ: {source} -> {actual} (ожидалось {target})"
+                                : $"  link {(exists ? "НЕ ссылка" : "нет")}: {source} -> {target}");
                     }
 
                     var regCount = new[] { ".portable\\Registry", "Registry", "Reg" }
@@ -6502,7 +6550,7 @@ public partial class Form1 : Form
     private void Warn(string message)
     {
         Append(message);
-        MessageBox.Show(this, message, "Внимание", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        DarkDialog.Show(this, message, "Внимание", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private void Append(string message)
@@ -7053,7 +7101,7 @@ public partial class Form1 : Form
             if (d.ShowDialog(win) == DialogResult.OK)
             {
                 try { File.WriteAllText(d.FileName, box.Text); }
-                catch (Exception ex) { MessageBox.Show(win, ex.Message); }
+                catch (Exception ex) { DarkDialog.Show(win, ex.Message); }
             }
         };
         var openDir = MainButton("Папка лога");
@@ -7077,4 +7125,7 @@ public partial class Form1 : Form
         box.ScrollToCaret();
         win.Show(this);
     }
+
+    // Куда на самом деле ведёт junction/symlink. null — прочитать не удалось.
+    private static string? ResolveJunction(string path) => PackageVerifier.ResolveLinkTarget(path);
 }
