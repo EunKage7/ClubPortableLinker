@@ -40,6 +40,29 @@ public static class PortableEngine
             return new ExecutionResult(false, 1);
         }
 
+        // Из упакованного приложения НОВЫЕ папки в AppData уходят в его виртуальную копию:
+        // ссылка «создана», проверка зелёная, а настоящая Windows её не видит (живой случай:
+        // RSI и EXBO, 13.12). Останавливаемся ДО первой ссылки.
+        if (options.Apply && options.Mode is OperationMode.All or OperationMode.Links)
+        {
+            var inAppData = profile.AllLinks()
+                .Select(link => PathTokens.Expand(link.Source, profile))
+                .Where(AppDataVirtualization.IsUnderAppData)
+                .ToList();
+            if (inAppData.Count > 0 && AppDataVirtualization.RedirectingPackage is { } package)
+            {
+                log($"Применение остановлено: AppData подменяется копией приложения «{package}».");
+                log("  Программа запущена из упакованного приложения — ссылки в AppData встали бы «понарошку»:");
+                foreach (var path in inAppData)
+                {
+                    log("  " + path);
+                }
+
+                log("  Запустите ClubPortableLinker.exe или Run.bat напрямую (Проводник, ярлык, cpl.cmd) и повторите.");
+                return new ExecutionResult(false, 1);
+            }
+        }
+
         // Кто держит исходные папки — выясняем ДО первой ссылки, а не после падения.
         // Раньше перенос шёл, пока не упирался в занятый файл: часть ссылок уже создана,
         // часть данных уже уехала, и пакет оставался ПОЛУСОБРАННЫМ. Живые случаи: Steam,

@@ -58,7 +58,7 @@ public static class ServerMaintenance
 
                 // Заготовка, вытесненная другим пакетом: не ошибка, но оператору надо видеть
                 // и строку, и что её можно убрать — иначе «не применён» вечно висит без причины.
-                foreach (var issue in report.Issues.Where(i => i.Code == "package_superseded"))
+                foreach (var issue in report.Issues.Where(i => i.Code is "package_superseded" or "package_empty"))
                 {
                     problems.Add($"{issue.Code}: {issue.Message}");
                     log($"  ⚠ {issue.Message}");

@@ -3863,19 +3863,11 @@ public partial class Form1 : Form
         }
     }
 
-    // Имена каталогов, в которые не лезем при поиске пакетов (скорость + нет смысла).
-    private static readonly string[] CatalogSkipDirs =
-    {
-        "Windows", "$Recycle.Bin", "System Volume Information", "$WinREAgent",
-        "Program Files", "Program Files (x86)", "ProgramData", "AppData",
-        "node_modules", "Recovery", "PerfLogs", "WindowsApps"
-    };
-
     private void ScanPackageCatalog(bool verbose)
     {
         // Папки поиска — добавленные админом + разумные дефолты. Скан внутри них в фоне.
         var roots = BuildCatalogRoots();
-        Task.Run(() => FindPackagesInRoots(roots)).ContinueWith(task =>
+        Task.Run(() => PackageCatalog.FindDetailed(roots)).ContinueWith(task =>
         {
             if (IsDisposed || !IsHandleCreated)
             {
@@ -3920,140 +3912,7 @@ public partial class Form1 : Form
         });
     }
 
-    private List<string> BuildCatalogRoots()
-    {
-        var roots = new List<string>(_settings.CatalogRoots);
-        roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-        var exeDir = Path.GetDirectoryName(Environment.ProcessPath);
-        if (!string.IsNullOrWhiteSpace(exeDir))
-        {
-            roots.Add(exeDir);
-        }
-
-        // Диск-агностично: типовые папки пакетов на ВСЕХ фиксированных дисках
-        // (C:/D:/E:/F:…), а не только C:. Так каталог сам находит пакеты на игровых
-        // дисках, не требуя «Добавить папку» вручную.
-        try
-        {
-            foreach (var drv in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
-            {
-                roots.Add(Path.Combine(drv.Name, "Programs"));
-                roots.Add(Path.Combine(drv.Name, "Portable"));
-                roots.Add(Path.Combine(drv.Name, "ClubPortable"));
-            }
-        }
-        catch
-        {
-            // недоступные диски — пропускаем
-        }
-
-        return roots
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Select(r => r.TrimEnd('\\'))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    // Ищет папки с .portable\manifest.json ВНУТРИ указанных корней (папки поиска).
-    // Глубина побольше (корни уже целевые), пропуск системных папок и junction.
-    // Возвращает найденные пакеты и признак «скан упёрся в потолок».
-    //
-    // Бюджет раньше был ОДИН на все корни, а при его исчерпании обход прерывался целиком
-    // (break). Пользовательские корни идут первыми, поэтому один жирный корень (D:\ с
-    // workshop-ами и кэшами) съедал бюджет — и дефолтные D:\Programs / D:\Portable не
-    // сканировались вовсе. Наружу это выглядело как успех: «Найдено пакетов: N», просто
-    // собранных пакетов в списке не было. Теперь потолок свой на каждый корень, соседние
-    // корни не страдают, а факт обрыва доезжает до оператора.
-    private static (List<string> Found, bool Truncated) FindPackagesInRoots(List<string> roots)
-    {
-        var found = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var truncated = false;
-
-        foreach (var root in roots)
-        {
-            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
-            {
-                continue;
-            }
-
-            var budget = 20000; // потолок просмотренных папок НА КОРЕНЬ, чтобы скан не «убегал»
-            ScanForManifest(root, 0, found, seen, ref budget, maxDepth: 7);
-            if (budget <= 0)
-            {
-                truncated = true;
-            }
-        }
-
-        return (found, truncated);
-    }
-
-    private static void ScanForManifest(string dir, int depth, List<string> found, HashSet<string> seen, ref int budget, int maxDepth)
-    {
-        if (budget <= 0 || depth > maxDepth)
-        {
-            return;
-        }
-
-        budget--;
-
-        try
-        {
-            if (File.Exists(ConfigStore.GetManifestPath(dir)) && seen.Add(Path.GetFullPath(dir).TrimEnd('\\')))
-            {
-                found.Add(Path.GetFullPath(dir).TrimEnd('\\'));
-                return; // внутрь самого пакета углубляться не нужно
-            }
-        }
-        catch
-        {
-            // нет доступа — пропускаем
-        }
-
-        if (depth >= maxDepth)
-        {
-            return;
-        }
-
-        IEnumerable<string> subs;
-        try
-        {
-            subs = Directory.EnumerateDirectories(dir);
-        }
-        catch
-        {
-            return;
-        }
-
-        foreach (var sub in subs)
-        {
-            if (budget <= 0)
-            {
-                return;
-            }
-
-            var name = Path.GetFileName(sub);
-            if (name.StartsWith(".", StringComparison.Ordinal) ||
-                CatalogSkipDirs.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try
-            {
-                if (new DirectoryInfo(sub).Attributes.HasFlag(FileAttributes.ReparsePoint))
-                {
-                    continue; // не идём по junction/symlink — иначе уйдём в цель ссылки/в цикл
-                }
-            }
-            catch
-            {
-                continue;
-            }
-
-            ScanForManifest(sub, depth + 1, found, seen, ref budget, maxDepth);
-        }
-    }
+    private List<string> BuildCatalogRoots() => PackageCatalog.OperatorRoots(_settings);
 
     // Health-check всех пакетов каталога разом (read-only). Тяжёлую проверку
     // (обход дисков) делаем в фоне, в UI — только сводка.

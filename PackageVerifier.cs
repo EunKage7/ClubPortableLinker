@@ -69,6 +69,20 @@ public static class PackageVerifier
             return Report(fullPackagePath, manifestPath, profileName, issues);
         }
 
+        // Из упакованного приложения AppData виден через виртуальную копию — состояние ссылок
+        // там не совпадает с настоящим. Говорим прямо, а не рисуем зелёный итог.
+        var appDataLink = profile.AllLinks()
+            .Select(link => PathTokens.Expand(link.Source, profile))
+            .FirstOrDefault(AppDataVirtualization.IsUnderAppData);
+        if (appDataLink is not null && AppDataVirtualization.RedirectingPackage is { } redirect)
+        {
+            issues.Add(Warning(
+                "appdata_virtualized",
+                $"Проверка запущена из упакованного приложения ({redirect}): AppData виден через его копию, " +
+                "ссылки там могут не совпадать с настоящими. Запустите проверку из Проводника или cpl.cmd.",
+                appDataLink));
+        }
+
         // Целостность пакета проверяем ЗДЕСЬ, а не только при apply: сюда приходят и
         // `--verify-package`, и кнопка «Проверить пакет», и «Проверить все» в Библиотеке —
         // то есть ровно те места, где оператор смотрит пакет ПЕРЕД раздачей. Ловит
@@ -151,6 +165,18 @@ public static class PackageVerifier
             issues.Add(new PackageVerificationIssue(issue.Severity, issue.Code, issue.Message, issue.Path));
         }
 
+        // Пустой пакет (2026-12-13): ни в пакете, ни на путях Windows нет данных ни под одну
+        // ссылку. Живой случай — «DaVinci»: сборку начали, установщик не доехал, остались
+        // пустые папки. «Не применён» с кнопкой «Применить» вело в никуда: применение связало
+        // бы пустоту с пустотой. Честный итог — пакет надо пересобрать.
+        if (IsEmptyPackage(profile))
+        {
+            issues.Add(new PackageVerificationIssue("pending", "package_empty",
+                "В пакете нет данных, а самой программы нет ни в пакете, ни на этом ПК — сборка не закончена. " +
+                "Применять нечего: установите программу и пересоберите пакет («Создать пакет» → «Б · Уже установлено»).",
+                PathTokens.Expand(profile.PortableRoot, profile)));
+        }
+
         VerifyLinks(profile, issues);
         VerifyRegistry(profile, issues);
         VerifyGamesVisibility(profile, issues);
@@ -160,6 +186,7 @@ public static class PackageVerifier
         // переноса. Ошибкой это становится только для УЖЕ применённого пакета.
         var notApplied = issues.Any(i => i.Severity.Equals("pending", StringComparison.OrdinalIgnoreCase));
         VerifyBatches(profile, issues, notApplied);
+        VerifyForeignServicesAndLaunchers(profile, issues);
 
         return Report(fullPackagePath, manifestPath, profile.Name, issues);
     }
@@ -185,9 +212,12 @@ public static class PackageVerifier
 
         if (report.State == PackageState.NotApplied)
         {
-            output.WriteLine(report.Issues.Any(i => i.Code == "package_superseded")
-                ? "Это старая заготовка: её пути уже ведут в другой, рабочий пакет. Применять не нужно — уберите её («Обслуживание» → «Убрать заготовку»)."
-                : "Пакет цел, но на этом ПК ещё не применён — запустите Run.bat или «Сделать всё».");
+            output.WriteLine(
+                report.Issues.Any(i => i.Code == "package_superseded")
+                    ? "Это старая заготовка: её пути уже ведут в другой, рабочий пакет. Применять не нужно — уберите её («Обслуживание» → «Убрать заготовку»)."
+                : report.Issues.Any(i => i.Code == "package_empty")
+                    ? "Пакет пустой: в нём нет данных, а программы нет и на этом ПК. Применять нечего — пересоберите его."
+                    : "Пакет цел, но на этом ПК ещё не применён — запустите Run.bat или «Сделать всё».");
         }
 
         foreach (var issue in report.Issues)
@@ -494,6 +524,33 @@ public static class PackageVerifier
         return LooksLikeForeignName(packageName, leaf);
     }
 
+    // Чужие службы в ServicesPreRun.bat и запускатель, указывающий на чужую программу
+    // (2026-12-13). Служба регистрируется через sc create на каждом клиентском ПК при каждом
+    // запуске — чужой в пакете ей не место. Чужой запускатель автоматически не чиним: без
+    // него пакет не стартует вовсе, тут нужна пересборка.
+    private static void VerifyForeignServicesAndLaunchers(AppProfile profile, List<PackageVerificationIssue> issues)
+    {
+        var portableRoot = PathTokens.Expand(profile.PortableRoot, profile);
+        foreach (var (service, owner) in AutoPortableBuilder.ForeignServices(profile, portableRoot))
+        {
+            issues.Add(Error(
+                "service_foreign",
+                $"Служба другой программы ({owner}) в ServicesPreRun.bat: {service.Name}. Она регистрируется на каждом клиентском ПК — уберите («Обслуживание» → «Исправить» или --clean-package).",
+                service.BinPath));
+        }
+
+        foreach (var batch in profile.AllBatches())
+        {
+            if (ForeignSoftware.OwnerOfPath(profile.Name, batch.TargetExe) is { } owner)
+            {
+                issues.Add(Error(
+                    "launcher_foreign",
+                    $"Запускатель «{batch.Name}» указывает на другую программу ({owner}). Пакет собран не по той папке — пересоберите его по главной папке программы.",
+                    batch.TargetExe));
+            }
+        }
+    }
+
     private static void VerifyBatches(AppProfile profile, List<PackageVerificationIssue> issues, bool notApplied)
     {
         foreach (var batch in profile.AllBatches())
@@ -573,6 +630,55 @@ public static class PackageVerifier
     }
 
     // У ссылки с этим путём Windows в пакете нет данных — пакет под неё пустой.
+    internal static bool IsEmptyPackage(AppProfile profile)
+    {
+        var links = profile.AllLinks().ToList();
+        if (links.Count == 0)
+        {
+            return false;
+        }
+
+        // Файлы, а не записи: пустые подпапки от недоехавшего установщика — не данные.
+        if (links.Any(link => HasAnyFile(PathTokens.Expand(link.Target, profile))))
+        {
+            return false;
+        }
+
+        // Главный признак — запускателя нет нигде. Пара конфигов на пути Windows (живой
+        // случай: ProgramData\Blackmagic Design\…\config.bin без самого Resolve.exe) пакет
+        // рабочим не делает.
+        var launchers = profile.AllBatches()
+            .Select(batch => batch.TargetExe)
+            .Where(exe => !string.IsNullOrWhiteSpace(exe))
+            .Select(exe => PathTokens.Expand(exe, profile))
+            .ToList();
+        if (launchers.Count > 0)
+        {
+            return !launchers.Any(File.Exists);
+        }
+
+        // Запускателя в манифесте нет — судим по данным на путях Windows.
+        foreach (var link in links)
+        {
+            var source = PathTokens.Expand(link.Source, profile);
+            try
+            {
+                if (Directory.Exists(source) &&
+                    (new DirectoryInfo(source).Attributes & FileAttributes.ReparsePoint) == 0 &&
+                    HasAnyFile(source))
+                {
+                    return false;
+                }
+            }
+            catch
+            {
+                return false;   // не можем проверить — не объявляем пустым
+            }
+        }
+
+        return true;
+    }
+
     private static bool IsStubFor(AppProfile profile, string? source)
     {
         if (string.IsNullOrWhiteSpace(source))
@@ -589,6 +695,24 @@ public static class PackageVerifier
         }
 
         return false;
+    }
+
+    // Есть ли где-то внутри хоть один файл (по ссылкам не ходим).
+    internal static bool HasAnyFile(string path)
+    {
+        try
+        {
+            return Directory.Exists(path) && Directory.EnumerateFiles(path, "*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = true
+            }).Any();
+        }
+        catch
+        {
+            return true;   // не смогли заглянуть — не объявляем пустым
+        }
     }
 
     internal static bool HasContent(string path)

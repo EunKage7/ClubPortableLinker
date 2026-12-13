@@ -25,6 +25,11 @@ public sealed class LinkerSettings
     // строка видна в подвале). Запоминаем выбор оператора между запусками.
     public bool JournalOpen { get; set; }
 
+    // Отчёт смены в Telegram (кнопка «Отчёт смены», флаг --report). Пусто — только файл в Logs\.
+    // Файл настроек лежит рядом с exe на сервере клуба и в репозиторий не попадает.
+    public string ReportTelegramToken { get; set; } = "";
+    public string ReportTelegramChatId { get; set; } = "";
+
     private static string SettingsPath =>
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,

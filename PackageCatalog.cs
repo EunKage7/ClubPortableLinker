@@ -1,4 +1,4 @@
-namespace ClubPortableLinker;
+﻿namespace ClubPortableLinker;
 
 // Поиск собранных пакетов на дисках.
 //
@@ -49,10 +49,19 @@ public static class PackageCatalog
     }
 
     // Папки с .portable\manifest.json внутри указанных корней.
-    public static List<string> Find(IEnumerable<string> roots, int maxDepth = 7, int budget = 80000)
+    public static List<string> Find(IEnumerable<string> roots, int maxDepth = 7, int budgetPerRoot = 20000) =>
+        FindDetailed(roots, maxDepth, budgetPerRoot).Found;
+
+    // Единый поиск для «Библиотеки», «Обслуживания» и --serve (2026-12-13). Раньше у окна был
+    // свой поиск, и они расходились: «Библиотека» считала отложенные «*.dead-…» папки, а
+    // обслуживание не видело папок, добавленных оператором. Бюджет — СВОЙ на каждый корень:
+    // один жирный корень не должен лишать соседей скана; обрыв возвращается наружу.
+    public static (List<string> Found, bool Truncated) FindDetailed(
+        IEnumerable<string> roots, int maxDepth = 7, int budgetPerRoot = 20000)
     {
         var found = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var truncated = false;
 
         foreach (var root in roots)
         {
@@ -61,15 +70,17 @@ public static class PackageCatalog
                 continue;
             }
 
+            var budget = budgetPerRoot;
             Scan(root, 0, found, seen, ref budget, maxDepth);
-            if (budget <= 0)
-            {
-                break;
-            }
+            truncated |= budget <= 0;
         }
 
-        return found;
+        return (found, truncated);
     }
+
+    /// <summary>Корни поиска: папки оператора из настроек + типовые места.</summary>
+    public static List<string> OperatorRoots(LinkerSettings settings, IEnumerable<string>? extra = null) =>
+        DefaultRoots((extra ?? []).Concat(settings.CatalogRoots));
 
     private static void Scan(string dir, int depth, List<string> found, HashSet<string> seen, ref int budget, int maxDepth)
     {

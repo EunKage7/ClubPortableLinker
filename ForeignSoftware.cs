@@ -124,6 +124,48 @@ internal static partial class ForeignSoftware
         return common;
     }
 
+    /// <summary>
+    /// Чья программа лежит по пути exe/sys (папка или имя файла названы чужой программой).
+    /// </summary>
+    internal static string? OwnerOfPath(string packageName, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var candidates = Vendors.Where(vendor => !IsOwnName(packageName, vendor)).ToList();
+        foreach (var segment in path.Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var bare = Path.GetFileNameWithoutExtension(segment);
+            var owner = candidates.FirstOrDefault(vendor => SegmentNames(segment, vendor) || SegmentNames(bare, vendor));
+            if (owner is not null)
+            {
+                return owner;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Чужая ли служба: по отображаемому имени (первое слово) или по пути бинарника.</summary>
+    internal static string? OwnerOfService(string packageName, string name, string displayName, string imagePath)
+    {
+        var candidates = Vendors.Where(vendor => !IsOwnName(packageName, vendor)).ToList();
+        foreach (var label in new[] { displayName, name })
+        {
+            var first = label.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            var owner = first is null ? null : candidates.FirstOrDefault(vendor => SegmentNames(first, vendor));
+            if (owner is not null)
+            {
+                return owner;
+            }
+        }
+
+        var exe = ExePathRegex().Match(imagePath.Replace("\\\"", "\"")).Value;
+        return OwnerOfPath(packageName, exe.Length > 0 ? exe : imagePath);
+    }
+
     private static bool IsOwnName(string packageName, string vendor)
     {
         var name = Compact(packageName);

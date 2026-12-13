@@ -106,9 +106,23 @@ public static class PackageCleaner
         // Значение переписывается в hex(1), данные при этом не меняются.
         var repairedValues = RepairMultilineValues(profile, apply, log);
 
+        // Чужие службы в ServicesPreRun.bat: файл наш и только наш, строки просто вычёркиваем.
+        var foreignServices = AutoPortableBuilder.ForeignServices(profile, root);
+        foreach (var (service, owner) in foreignServices)
+        {
+            log($"  ЧУЖАЯ СЛУЖБА: {service.Name} ({owner})");
+        }
+
+        var servicesRemoved = apply ? AutoPortableBuilder.RemoveForeignServices(profile, root, _ => { }) : 0;
+        if (servicesRemoved > 0)
+        {
+            log($"  Убрано чужих служб из ServicesPreRun.bat: {servicesRemoved}");
+            PackageIntegrity.Write(root, log);
+        }
+
         if (foreignLinks.Count == 0 && foreignRegistry.Count == 0)
         {
-            log("  чужих записей не найдено");
+            log(foreignServices.Count > 0 ? "  чужих ссылок и веток реестра не найдено" : "  чужих записей не найдено");
             if (repairedValues > 0 && apply)
             {
                 // Файлы изменились — без пересчёта контроль целостности объявит пакет битым.

@@ -84,3 +84,42 @@ public class MergeNewestWinsTests
         }
     }
 }
+
+public class EmptyPackageTests
+{
+    [Fact]
+    public void Package_with_no_data_anywhere_is_empty()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-empty-").FullName;
+        try
+        {
+            var source = Path.Combine(root, "win", "Blackmagic Design");
+            var target = Path.Combine(root, "pkg", "ProgramFiles", "Blackmagic Design");
+            Directory.CreateDirectory(Path.Combine(source, "DaVinci Resolve", "Fusion"));   // пустые подпапки
+            Directory.CreateDirectory(target);
+            var profile = new AppProfile
+            {
+                Name = "DaVinci",
+                PortableRoot = Path.Combine(root, "pkg"),
+                Links = [new LinkRule { Name = "BMD", Source = source, Target = target }]
+            };
+
+            Assert.True(PackageVerifier.IsEmptyPackage(profile));
+
+            // Данные на пути Windows — применение их заберёт, пакет не пустой.
+            File.WriteAllText(Path.Combine(source, "Resolve.exe"), "x");
+            Assert.False(PackageVerifier.IsEmptyPackage(profile));
+
+            // С запускателем в манифесте судим по нему: конфиг без exe — всё ещё пусто.
+            var exe = Path.Combine(source, "DaVinci Resolve", "Resolve.exe");
+            profile.Batches.Add(new BatchRule { Name = "DaVinci", Path = Path.Combine(root, "pkg", "Run.bat"), TargetExe = exe });
+            Assert.True(PackageVerifier.IsEmptyPackage(profile));
+            File.WriteAllText(exe, "x");
+            Assert.False(PackageVerifier.IsEmptyPackage(profile));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+}

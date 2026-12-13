@@ -25,6 +25,48 @@ public partial class Form1
     private Button? _serveFix;
     private Control? _serveEmpty;
     private MaintenanceSnapshot? _lastServe;
+    private string? _lastShiftText;
+    private string? _lastShiftFile;
+
+    // Отчёт смены: в Telegram, если бот настроен, иначе — открыть файл отчёта.
+    private async void SendShiftReport()
+    {
+        if (_lastShiftText is null)
+        {
+            Warn("Сначала нажмите «Проверить сервер» — отчёт собирается из её итогов.");
+            return;
+        }
+
+        var settings = LinkerSettings.Load();
+        if (!ShiftReport.TelegramConfigured(settings))
+        {
+            Append("Telegram для отчёта не настроен — открываю файл. Бот: ReportTelegramToken и ReportTelegramChatId в linker.settings.json.");
+            if (_lastShiftFile is not null)
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_lastShiftFile) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    Append("Не удалось открыть отчёт: " + ex.Message);
+                }
+            }
+
+            return;
+        }
+
+        Append("⏳ Отправляю отчёт смены в Telegram…");
+        var error = await ShiftReport.SendTelegramAsync(settings, _lastShiftText);
+        if (error is null)
+        {
+            Append("✔ Отчёт смены отправлен в Telegram.");
+        }
+        else
+        {
+            Append("ОШИБКА: " + error);
+        }
+    }
     // Пакет, по которому последний раз работали на вкладке обслуживания: из него берётся
     // Stop.bat для экрана ошибки.
     private string? _lastServeFolder;
@@ -82,7 +124,13 @@ public partial class Form1
         report.Width = 140;
         report.Height = 38;
         report.Click += (_, _) => OpenFullLog();
-        actions.Controls.AddRange(new Control[] { run, report });
+        var shift = SecondaryButton("Отчёт смены");
+        shift.Width = 140;
+        shift.Height = 38;
+        shift.Click += (_, _) => SendShiftReport();
+        _tips.SetToolTip(shift, "Короткий итог проверки: в Telegram (если настроен бот в linker.settings.json) или файлом из Logs\\.");
+        actions.Width = 480;
+        actions.Controls.AddRange(new Control[] { run, shift, report });
 
         var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
         _serveVerdictTitle = new Label
@@ -420,7 +468,7 @@ public partial class Form1
             () =>
             {
                 var dangling = ServerMaintenance.FindDanglingLinks(Append);
-                var packages = PackageCatalog.Find(PackageCatalog.DefaultRoots());
+                var packages = PackageCatalog.Find(BuildCatalogRoots());
                 var conflicts = ServerMaintenance.FindPathConflicts(packages, Append);
                 var results = ServerMaintenance.Run(packages, captureNewGames: true, Append);
 
@@ -438,7 +486,7 @@ public partial class Form1
                             // проверка помечает как info — он уже переживает обновление, и
                             // карточка «сломаются после обновления: 1» была ложной тревогой.
                             if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) &&
-                                issue.Code is "link_foreign_program" or "registry_foreign_key"
+                                issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign"
                                 or "launcher_versioned_path")
                             {
                                 findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
@@ -467,7 +515,7 @@ public partial class Form1
         IReadOnlyList<PackageFinding> Findings)
     {
         public IEnumerable<PackageFinding> Foreign => Findings.Where(f =>
-            f.Issue.Code is "link_foreign_program" or "registry_foreign_key");
+            f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign");
 
         public IEnumerable<PackageFinding> Versioned =>
             Findings.Where(f => f.Issue.Code == "launcher_versioned_path");
@@ -489,31 +537,31 @@ public partial class Form1
         SetCheck(_serveVersioned, versioned, versioned == 0 ? Success : Warning);
 
         // Вердикт по самой тяжёлой находке: сначала то, из-за чего смена не начнётся вообще.
-        string title;
+        // Заголовок решает ShiftReport — тот же, что уйдёт в отчёт смены и в --serve.
+        var shiftInput = new ShiftInput(snapshot.Packages, snapshot.Dangling, snapshot.Conflicts, foreign, versioned);
+        var title = ShiftReport.Decide(shiftInput).Title;
+        _lastShiftText = ShiftReport.BuildText(shiftInput, DateTime.Now, Environment.MachineName);
+        _lastShiftFile = ShiftReport.Save(_lastShiftText, DateTime.Now);
         string detail;
         Color accent;
         if (offline > 0)
         {
             accent = Danger;
-            title = "Игровой диск не подключён";
             detail = $"Ссылок в пустоту: {offline}. Данные целы — подключите диск и проверьте снова.";
         }
         else if (broken > 0 || snapshot.Conflicts > 0)
         {
             accent = Danger;
-            title = "Клиентов пускать нельзя";
             detail = $"Пакетов с проблемами: {broken}, конфликтов путей: {snapshot.Conflicts}. Подробности — в журнале.";
         }
         else if (snapshot.Dangling.Count > 0 || foreign > 0 || versioned > 0)
         {
             accent = Warning;
-            title = "Работает, но есть что починить";
             detail = $"Висячих ссылок: {snapshot.Dangling.Count}, чужих записей: {foreign}, гниющих путей запускателей: {versioned}. Нажмите на карточку — покажу список и починю.";
         }
         else
         {
             accent = Success;
-            title = "Всё в порядке — клиентов можно пускать";
             detail = $"Проверено пакетов: {snapshot.Packages.Count}, исправных: {ok}. Висячих ссылок и конфликтов нет.";
         }
 
@@ -552,6 +600,7 @@ public partial class Form1
                 {
                     PackageState.Ok => "исправен",
                     PackageState.NotApplied when IsSuperseded(item) => "заготовка",
+                    PackageState.NotApplied when IsEmptyPackage(item) => "пустой",
                     PackageState.NotApplied => "не применён",
                     _ => $"проблем {item.Problems.Count}"
                 });
@@ -604,6 +653,9 @@ public partial class Form1
 
     private sealed record ServeRow(Color Color, PackageServiceResult Result);
 
+    private static bool IsEmptyPackage(PackageServiceResult item) =>
+        item.Problems.Any(p => p.StartsWith("package_empty", StringComparison.Ordinal));
+
     private static bool IsSuperseded(PackageServiceResult item) =>
         item.Problems.Any(p => p.StartsWith("package_superseded", StringComparison.Ordinal));
 
@@ -621,11 +673,12 @@ public partial class Form1
             .ToList() ?? [];
 
     private static bool IsForeignFinding(PackageFinding f) =>
-        f.Issue.Code is "link_foreign_program" or "registry_foreign_key";
+        f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign";
 
     private ServeFix FixFor(PackageServiceResult item)
     {
         if (IsSuperseded(item)) return ServeFix.RetireStub;
+        if (IsEmptyPackage(item)) return ServeFix.None;   // применять нечего — только пересборка
         if (FindingsFor(item, IsForeignFinding).Count > 0) return ServeFix.CleanForeign;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return ServeFix.RefreshLaunchers;
         return item.State == PackageState.Ok ? ServeFix.None : ServeFix.Apply;
@@ -644,6 +697,7 @@ public partial class Form1
         _serveFix.Text = (row?.Result, fix) switch
         {
             (null, _) => "Исправить выбранный",
+            (var r, ServeFix.None) when IsEmptyPackage(r!) => "Пустой — пересоберите",
             (_, ServeFix.RetireStub) => "Убрать заготовку",
             (_, ServeFix.CleanForeign) => "Убрать чужие записи",
             (_, ServeFix.RefreshLaunchers) => "Починить путь запуска",

@@ -166,7 +166,22 @@ public static partial class AutoPortableBuilder
     // Возвращает число служб. Файл переписывается целиком: он наш и только наш.
     internal static int WriteServicesPreRun(AppProfile profile, string portableRoot, Action<string> log)
     {
-        var services = FindProgramServices(profile);
+        // Чужую службу (NVIDIA, AnyDesk, Tailscale…) в пакет не берём: sc create регистрировал
+        // бы её на каждом клиентском ПК при каждом запуске лаунчера.
+        var services = new List<PackageService>();
+        foreach (var service in FindProgramServices(profile))
+        {
+            var owner = ForeignSoftware.OwnerOfService(profile.Name, service.Name, service.DisplayName, service.ImagePath);
+            if (owner is null)
+            {
+                services.Add(service);
+            }
+            else
+            {
+                log($"Служба пропущена: {service.Name} — принадлежит другой программе ({owner}).");
+            }
+        }
+
         var dir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName);
         var scriptPath = Path.Combine(dir, ServicesPreRunFile);
         var preRunPath = Path.Combine(dir, "PortablePreRun.bat");
@@ -207,6 +222,67 @@ public static partial class AutoPortableBuilder
         EnsureServicesCall(preRunPath);
         log($"Службы программы ({services.Count}) регистрируются на запуске: {string.Join(", ", services.Select(s => s.Name))}");
         return services.Count;
+    }
+
+    internal sealed record ServiceLine(string Name, string BinPath, string DisplayName);
+
+    private static readonly System.Text.RegularExpressions.Regex ServiceCreateRegex = new(
+        @"sc create ""(?<name>[^""]+)"".*?binPath= ""(?<bin>(?:\\""|[^""])*)"".*?DisplayName= ""(?<display>[^""]*)""",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Разбирает строку «sc query … || sc create …» из ServicesPreRun.bat.</summary>
+    internal static ServiceLine? ParseServiceLine(string line)
+    {
+        var match = ServiceCreateRegex.Match(line);
+        return match.Success
+            ? new ServiceLine(match.Groups["name"].Value, match.Groups["bin"].Value.Replace("\\\"", "\""), match.Groups["display"].Value)
+            : null;
+    }
+
+    /// <summary>Службы из ServicesPreRun.bat пакета, принадлежащие другой программе.</summary>
+    internal static List<(ServiceLine Service, string Owner)> ForeignServices(AppProfile profile, string portableRoot)
+    {
+        var result = new List<(ServiceLine, string)>();
+        var path = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, ServicesPreRunFile);
+        if (!File.Exists(path))
+        {
+            return result;
+        }
+
+        foreach (var line in File.ReadLines(path))
+        {
+            if (ParseServiceLine(line) is { } service &&
+                ForeignSoftware.OwnerOfService(profile.Name, service.Name, service.DisplayName, service.BinPath) is { } owner)
+            {
+                result.Add((service, owner));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Вычёркивает строки чужих служб из ServicesPreRun.bat. Возвращает число служб.</summary>
+    internal static int RemoveForeignServices(AppProfile profile, string portableRoot, Action<string> log)
+    {
+        var foreign = ForeignServices(profile, portableRoot);
+        if (foreign.Count == 0)
+        {
+            return 0;
+        }
+
+        var names = foreign.Select(f => f.Service.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var path = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, ServicesPreRunFile);
+        var kept = File.ReadAllLines(path)
+            .Where(line => !(line.TrimStart().StartsWith("sc ", StringComparison.OrdinalIgnoreCase) &&
+                             names.Any(name => line.Contains("\"" + name + "\"", StringComparison.OrdinalIgnoreCase))))
+            .ToList();
+        File.WriteAllLines(path, kept, new UTF8Encoding(false));
+        foreach (var (service, owner) in foreign)
+        {
+            log($"  ЧУЖАЯ СЛУЖБА убрана из ServicesPreRun.bat: {service.Name} ({owner})");
+        }
+
+        return foreign.Count;
     }
 
     private static void EnsureServicesCall(string preRunPath)

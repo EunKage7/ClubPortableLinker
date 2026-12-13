@@ -391,7 +391,7 @@ public static class Cli
                 }
 
                 var packages = string.IsNullOrWhiteSpace(single)
-                    ? PackageCatalog.Find(PackageCatalog.DefaultRoots(extraRoots))
+                    ? PackageCatalog.Find(PackageCatalog.OperatorRoots(LinkerSettings.Load(), extraRoots))
                     : [Path.GetFullPath(single)];
 
                 if (packages.Count == 0)
@@ -470,6 +470,42 @@ public static class Cli
                 if (conflicts.Count > 0)
                 {
                     output.WriteLine($"  ⚠ конфликтов путей: {conflicts.Count} — два пакета на один путь Windows");
+                }
+
+                // Отчёт смены: файл всегда, Telegram — по --report (ночная задача планировщика).
+                var foreignCount = 0;
+                var versionedCount = 0;
+                foreach (var item in results)
+                {
+                    try
+                    {
+                        foreach (var issue in PackageVerifier.Verify(item.PackagePath).Issues)
+                        {
+                            if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
+                            else if (issue.Code == "launcher_versioned_path") versionedCount++;
+                        }
+                    }
+                    catch
+                    {
+                        // недоступный пакет уже посчитан как проблемный
+                    }
+                }
+
+                var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount);
+                output.WriteLine("");
+                output.WriteLine("Вердикт: " + ShiftReport.Decide(shiftInput).Title);
+                var shiftText = ShiftReport.BuildText(shiftInput, DateTime.Now, Environment.MachineName);
+                var shiftFile = ShiftReport.Save(shiftText, DateTime.Now);
+                if (shiftFile is not null)
+                {
+                    output.WriteLine("Отчёт смены: " + shiftFile);
+                }
+
+                if (args.Contains("--report", StringComparer.OrdinalIgnoreCase))
+                {
+                    var sendError = ShiftReport.SendTelegramAsync(LinkerSettings.Load(), shiftText).GetAwaiter().GetResult();
+                    output.WriteLine(sendError ?? "Отчёт отправлен в Telegram.");
                 }
 
                 // Висячие ссылки — тоже код 2: для скрипта обслуживания это «машина сломана».
@@ -1029,7 +1065,7 @@ public static class Cli
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
         "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--refresh-profile",
         "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
-        "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--reseal",
+        "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
