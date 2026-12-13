@@ -1,4 +1,4 @@
-namespace ClubPortableLinker;
+﻿namespace ClubPortableLinker;
 
 // Каталог «изученных» платформ-лаунчеров: единый список того, что линкер умеет
 // собирать спец-правилами (AutoPortableBuilder.Add*Rules). Используется UI-вкладкой
@@ -7,7 +7,11 @@ namespace ClubPortableLinker;
 // Name ДОЛЖЕН попадать в соответствующий Is*-детектор (по подстроке), чтобы при
 // сборке сработало нужное спец-правило. DefaultDirs — типовые папки установки
 // (первая существующая считается «найденной» и подставляется как источник).
-public sealed record KnownLauncher(string Name, string Hint, string[] DefaultDirs);
+// Notes — то, что оператор должен знать ДО сборки: где программа держит аккаунт, есть ли
+// службы/античит, обновляется ли сама, проверен ли путь живьём. Показывается при выборе.
+// MarkerFile — файл, который ДОЛЖЕН лежать в папке, чтобы считать программу установленной.
+// Без него прерванная установка (папка с парой id-файлов) выдавала себя за готовый лаунчер.
+public sealed record KnownLauncher(string Name, string Hint, string[] DefaultDirs, string Notes = "", string MarkerFile = "");
 
 public sealed record LauncherStatus(KnownLauncher Launcher, string? Folder)
 {
@@ -24,6 +28,13 @@ public static class LauncherCatalog
 
     private static string PD(params string[] parts) =>
         Path.Combine(new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) }.Concat(parts).ToArray());
+
+    private static string APD(params string[] parts) =>
+        Path.Combine(new[] { Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }.Concat(parts).ToArray());
+
+    // Путь, который игрок выбирает сам при установке. Такие лаунчеры надёжно собираются только
+    // снимком: «Шаг 1 → установить → Шаг 2» ловит всё, где бы оно ни встало.
+    private const string ChosenPath = "Папку игрок выбирает при установке — если не нашлось, соберите снимком (Шаг 1 → установка → Шаг 2).";
 
     private static string LAD(params string[] parts) =>
         Path.Combine(new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) }.Concat(parts).ToArray());
@@ -43,11 +54,52 @@ public static class LauncherCatalog
         new("BlueStacks", "BlueStacks (Android-эмулятор)", [PF("BlueStacks_nxt"), PFx86("BlueStacks_nxt")]),
         new("RSI Launcher", "Star Citizen (RSI)", [PF("Roberts Space Industries", "RSI Launcher")]),
         new("RAGE MP", "RAGE Multiplayer (GTA RP)", [@"C:\RAGEMP", @"C:\RAGE MP"]),
-        new("Wargaming Game Center", "World of Tanks/Warships (wgc.exe)", [PFx86("Wargaming.net", "GameCenter"), PF("Wargaming.net", "GameCenter")]),
+        new("Wargaming Game Center", "World of Tanks/Warships (wgc.exe)", [PD("Wargaming.net", "GameCenter"), PFx86("Wargaming.net", "GameCenter"), PF("Wargaming.net", "GameCenter")],
+            "Новые версии ставятся в ProgramData\\Wargaming.net\\GameCenter, старые — в Program Files. Обновляется сам. Папка без wgc.exe = установка не завершена.",
+            MarkerFile: "wgc.exe"),
         new("Lesta Game Center", "Мир танков/кораблей (lgc.exe)", [PF("Lesta", "GameCenter"), PFx86("Lesta", "GameCenter"), PF("Lesta Games", "GameCenter")]),
         new("BattleState (Tarkov)", "Escape from Tarkov (BsgLauncher)", [@"C:\Battlestate Games\BsgLauncher", PF("Battlestate Games", "BsgLauncher")]),
         new("VK Play", "VK Play (Warface, STALCRAFT…)", [LAD("VKPlay"), LAD("GameCenter"), PF("VK", "VK Play")]),
         new("4game", "4game / Innova (L2, Aion, BDO)", [PFx86("4game"), PF("4game"), LAD("4game")]),
+        // ---- список клуба (2026-12-13). Пути «проверен» — видели живьём на этой машине. ----
+        new("Roblox", "Roblox Player (RobloxPlayerBeta.exe)", [PF("Roblox"), PFx86("Roblox"), LAD("Roblox")],
+            "Путь проверен. Плеер в Versions\\version-<hash> — Run.bat сам берёт свежую папку после обновления. Закройте Roblox перед сборкой."),
+        new("Discord", "Discord (Squirrel, Discord.exe)", [LAD("Discord")],
+            "Путь проверен. Вход в аккаунт — в %APPDATA%\\discord, едет в пакете. Обновляется сам (app-<версия>), запускается стаб Discord.exe. Где Discord режут — нужен обход блокировки отдельно."),
+        new("Arizona Games Launcher", "Arizona / Родина RP (Electron)", [LAD("Programs", "Arizona Games Launcher"), APD("arizona-launcher")],
+            "Путь проверен. Аккаунт и путь к игре — %APPDATA%\\arizona-launcher. Клиент в bin\\<проект> после распаковки не нужен (11 ГБ). Игру держите на игровом диске."),
+        new("ICCup", "ICCup Launcher (StarCraft/WarCraft III)", [PFx86("ICCup", "Launcher"), PFx86("ICCup"), PF("ICCup")],
+            "Путь проверен (Program Files (x86)\\ICCup). Пустая папка Launcher = лаунчер не доустановлен — поставьте заново."),
+        new("HoYoPlay", "HoYoverse: Genshin, HSR, ZZZ (launcher.exe)", [PF("HoYoPlay"), PFx86("HoYoPlay"), @"C:\HoYoPlay"],
+            "Ветки HKCU\\Software\\Cognosphere\\HYP, кэш %LOCALAPPDATA%\\HoYoPlay. Обновляется сам. Игры ставит отдельно — держите их на игровом диске. " + ChosenPath),
+        new("Gaijin.net", "War Thunder / Gaijin Agent (gjagent.exe)", [LAD("Gaijin", "Program Files (x86)", "NetAgent"), LAD("Gaijin")],
+            "Агент живёт в %LOCALAPPDATA%\\Gaijin и меняет место от версии к версии. War Thunder запускается launcher.exe из папки игры. " + ChosenPath),
+        new("Pearl Abyss (Black Desert)", "Black Desert (BlackDesertLauncher.exe)", [@"C:\Pearlabyss", PFx86("Black Desert Online"), PF("Pearl Abyss")],
+            "Путь не изучен живьём. Античит XIGNCODE ставится игрой на запуске. " + ChosenPath),
+        new("Astrum (Warface RU)", "Warface RU — лаунчер Astrum", [LAD("Programs", "astrum-launcher"), PF("Astrum"), PFx86("Astrum")],
+            "Путь не изучен живьём — лаунчер новый (2025). " + ChosenPath),
+        new("Delta Force", "Delta Force (TiMi/Garena)", [PF("Delta Force"), @"C:\Delta Force", PFx86("Delta Force")],
+            "Античит ACE — драйвер в System32\\drivers и ProgramData\\AntiCheatExpert, ставится из папки игры (AntiCheatExpert\\ACE-Setup64.exe) под админом. " + ChosenPath),
+        new("Arena Breakout Infinite", "Arena Breakout: Infinite (лаунчер)", [PF("Arena Breakout Infinite"), @"C:\Arena Breakout Infinite", PFx86("Arena Breakout Infinite")],
+            "Античит ACE, как у Delta Force: драйвер ставится игрой под админом. " + ChosenPath),
+        new("TLauncher", "Minecraft через TLauncher (install.bat / TLauncher.exe)", [APD(".minecraft"), APD(".tlauncher")],
+            "Мир, настройки и аккаунты — %APPDATA%\\.minecraft и .tlauncher. Если в клубе запуск через install.bat — укажите его запускателем: Run.bat умеет стартовать .bat. Нужна Java (в образ клуба)."),
+        new("NetEase (Once Human)", "Once Human Launcher (NetEase)", [PF("Once Human Launcher"), PF("Once Human"), @"C:\Once Human"],
+            "Путь не изучен живьём. Античит NetEase ставит драйвер на запуске игры. " + ChosenPath),
+        new("Kuro (Wuthering Waves)", "Wuthering Waves (launcher.exe)", [PF("Wuthering Waves"), @"C:\Wuthering Waves", PFx86("Wuthering Waves")],
+            "Игра — в подпапке «Wuthering Waves Game», держите её на игровом диске. " + ChosenPath),
+        new("Minecraft Launcher", "Официальный Minecraft Launcher (Xbox)", [PFx86("Minecraft Launcher"), PF("Minecraft Launcher"), APD(".minecraft")],
+            "Старый MSI-лаунчер (Program Files (x86)) собирается обычно. Новый из Microsoft Store/Xbox — пакет MSIX в WindowsApps: его нельзя вынести, линкер откажет. Тогда пакуйте только %APPDATA%\\.minecraft, а лаунчер — в образ."),
+        new("NextRP", "NextRP Launcher (GTA RP)", [LAD("Programs", "NextRP"), LAD("Programs", "nextrp-launcher"), LAD("Programs", "next-rp-launcher")],
+            "Путь не изучен живьём. Electron-лаунчеры RP-проектов обновляются сами — пакет это переживает (втягивает обновлённую программу). " + ChosenPath),
+        new("Majestic", "Majestic RP Launcher", [LAD("Programs", "majestic-launcher"), LAD("Programs", "Majestic Launcher"), LAD("Programs", "Majestic")],
+            "Путь не изучен живьём. Electron, обновляется сам. " + ChosenPath),
+        new("EVE Online", "EVE Online Launcher (Squirrel)", [LAD("eve-online"), LAD("CCP", "EVE")],
+            "Лаунчер — %LOCALAPPDATA%\\eve-online (app-<версия>, запускать стаб eve-online.exe), настройки — %LOCALAPPDATA%\\CCP\\EVE. Клиент игры — своя папка, держите на игровом диске."),
+        new("GameLoop", "GameLoop — PUBG Mobile, Brawl Stars (AppMarket.exe)", [PF("TxGameAssistant"), PFx86("TxGameAssistant")],
+            "Ставится в Program Files\\TxGameAssistant. Драйвер эмулятора aow_drv лежит в версионной папке UI\\<версия>, есть служба QMEmulatorService — пакет регистрирует службы сам. Нужна виртуализация (VT-x) в BIOS."),
+        new("BFME All in One", "Battle for Middle-earth — All in One Launcher", [PF("BFME All In One Launcher"), LAD("Programs", "bfme-all-in-one-launcher"), LAD("Programs", "BFME All In One Launcher")],
+            "Путь не изучен живьём. Сами игры BFME — на игровом диске, их реестр (ключи EA Games) нужен — соберите снимком. " + ChosenPath),
         new("DaVinci Resolve", "Blackmagic DaVinci Resolve (Resolve.exe)", [PF("Blackmagic Design", "DaVinci Resolve"), PFx86("Blackmagic Design", "DaVinci Resolve")]),
     ];
 
@@ -57,7 +109,8 @@ public static class LauncherCatalog
         {
             try
             {
-                if (Directory.Exists(dir))
+                if (Directory.Exists(dir) &&
+                    (string.IsNullOrEmpty(launcher.MarkerFile) || File.Exists(Path.Combine(dir, launcher.MarkerFile))))
                 {
                     return dir;
                 }

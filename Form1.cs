@@ -2831,6 +2831,7 @@ public partial class Form1 : Form
         _platformList.Dock = DockStyle.Fill;
         _platformList.View = View.Details;
         _platformList.FullRowSelect = true;
+        _platformList.ShowItemToolTips = true;  // наведение на строку — что это и в чём подвох
         _platformList.MultiSelect = false;
         _platformList.HideSelection = false;
         _platformList.GridLines = false;
@@ -2935,7 +2936,13 @@ public partial class Form1 : Form
     // собрать» молча подставляло чужой лаунчер (выбрал Ubisoft — собирается Steam).
     private static ListViewItem BuildPlatformRow(LauncherStatus s)
     {
-        var item = new ListViewItem(s.Launcher.Name) { Tag = s };
+        var item = new ListViewItem(s.Launcher.Name)
+        {
+            Tag = s,
+            ToolTipText = string.IsNullOrWhiteSpace(s.Launcher.Notes)
+                ? s.Launcher.Hint
+                : s.Launcher.Hint + Environment.NewLine + s.Launcher.Notes
+        };
         item.SubItems.Add(s.Installed ? s.Folder : "не найден на этом ПК");
         item.SubItems.Add(s.Installed ? "найден" : "нет");
         return item;
@@ -3116,6 +3123,13 @@ public partial class Form1 : Form
             _mainFolder.Clear();
             SelectTab(0);
             Append($"«{status.Launcher.Name}» не найден в типовых папках. Укажите папку программы вручную в карточке «Б · Уже установлено» и впишите название пакета.");
+        }
+
+        // Особенности лаунчера (аккаунт, службы, античит, самообновление) — до сборки, а не
+        // после того, как пакет не взлетел на клиенте.
+        if (!string.IsNullOrWhiteSpace(status.Launcher.Notes))
+        {
+            Append($"Важно про «{status.Launcher.Name}»: {status.Launcher.Notes}");
         }
     }
 

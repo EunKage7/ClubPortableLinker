@@ -1835,8 +1835,12 @@ public static partial class AutoPortableBuilder
     // Wargaming.net Game Center (WoT/WoWs/WoWp): папка лаунчера + данные + запуск wgc.exe.
     private static bool AddWargamingRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
     {
+        // Нынешний установщик WGC ставит лаунчер в ProgramData\Wargaming.net\GameCenter,
+        // Program Files — старые версии. Вложенную ссылку (GameCenter внутри Wargaming.net)
+        // схлопывает Deduplicate: переносится одна родительская папка.
         var wgcExe = FindNamedExe(profile, paths, "wgc.exe",
         [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Wargaming.net", "GameCenter"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Wargaming.net", "GameCenter"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wargaming.net", "GameCenter")
         ]);
