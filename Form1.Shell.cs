@@ -42,7 +42,7 @@ public partial class Form1
         _diskBanner = Banner(
             "drive", Danger,
             "Игровой диск не найден.",
-            "Пакеты живут на D:/E:. Проверьте, что игровой диск подключён в CCBoot, — пока его нет, собирать некуда.",
+            "Пакеты живут на D:/E:. Проверьте, что игровой диск подключён, — пока его нет, собирать некуда.",
             "Искать снова", () => { UpdateDiskPill(); Append("Игровой диск: проверено заново."); }, warnButton: false);
 
         _adminBanner.Dock = DockStyle.Top;
@@ -375,6 +375,69 @@ public partial class Form1
     {
         base.OnResize(e);
         LayoutToasts(animate: false);
+    }
+
+    // Плавный ресайз. Пока окно тянут за край, десятки вложенных панелей с градиентами
+    // перерисовываются каждая сама по себе — отсюда «рябь» и белые полосы. На время
+    // перетаскивания включаем WS_EX_COMPOSITED: Windows собирает кадр целиком в буфере и
+    // показывает готовым. Постоянно его держать нельзя — он заставляет перерисовывать всё
+    // окно на любой анимации (подложка меню, тосты), и плавность там как раз пропадает.
+    private const int GwlExStyle = -20;
+    private const int WsExComposited = 0x02000000;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    private void SetComposited(bool on)
+    {
+        if (!IsHandleCreated)
+        {
+            return;
+        }
+
+        var style = GetWindowLongPtr(Handle, GwlExStyle).ToInt64();
+        var next = on ? style | WsExComposited : style & ~(long)WsExComposited;
+        if (next != style)
+        {
+            SetWindowLongPtr(Handle, GwlExStyle, new IntPtr(next));
+        }
+    }
+
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        SetComposited(true);
+        base.OnResizeBegin(e);
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        SetComposited(false);
+        Invalidate(true);
+    }
+
+    // Развернуть/восстановить — тот же скачок размера, только мгновенный.
+    private FormWindowState _lastWindowState = FormWindowState.Normal;
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        if (WindowState != _lastWindowState)
+        {
+            _lastWindowState = WindowState;
+            SetComposited(true);
+            base.OnSizeChanged(e);
+            BeginInvoke(() =>
+            {
+                SetComposited(false);
+                Invalidate(true);
+            });
+            return;
+        }
+
+        base.OnSizeChanged(e);
     }
 
     // Итоговая строка журнала → тост. Только строки верхнего уровня с маркером итога:

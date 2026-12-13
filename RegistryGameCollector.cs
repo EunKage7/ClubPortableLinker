@@ -45,6 +45,22 @@ public static partial class RegistryGameCollector
         return snapshot;
     }
 
+    // Только имена ключей, без отпечатков значений: проверке «чистый ПК» нужно знать,
+    // какие ветки появились после снимка, а читать значения всего HKLM\SOFTWARE — минуты.
+    internal static HashSet<string> CurrentKeys()
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in RegistryRoots)
+        {
+            foreach (var key in EnumerateKeys(root, maxDepth: 7))
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys;
+    }
+
     // gameFolder (путь установки игры) добавляется в токены: reg-ключи, чьё ЗНАЧЕНИЕ
     // содержит этот путь (InstallLocation=D:\OnlineGames\<игра> и т.п.), тоже попадут
     // в захват — игра определяется и по пути папки, не только по имени.

@@ -1,0 +1,248 @@
+using System.Text;
+using Microsoft.Win32;
+
+namespace ClubPortableLinker;
+
+// Службы и драйверы программы. Ветка службы в реестре пакета ничего не даёт: диспетчер
+// служб (SCM) читает Services только при загрузке Windows, поэтому служба, импортированная
+// reg-файлом, «не существует» до перезагрузки (sc query → 1060). А бездисковый ПК при
+// перезагрузке откатывает реестр — то есть в клубе службы пакета не было бы НИКОГДА.
+//
+// Живые случаи: BlueStacks (драйвер гипервизора — эмулятор не стартует), Rockstar Games
+// Launcher («Rockstar Service» — без неё лаунчер не ставит и не запускает игры). На
+// сборочном ПК всё работало, потому что службы зарегистрировал установщик.
+//
+// Лечение общее: при сборке находим службы, чей exe/sys лежит в папках программы, и пишем
+// .portable\ServicesPreRun.bat — он регистрирует отсутствующие службы через sc create перед
+// каждым запуском. Если служба уже есть (ПК со своей установкой, повторный запуск), sc query
+// проходит и ничего не трогается.
+public static partial class AutoPortableBuilder
+{
+    internal const string ServicesPreRunFile = "ServicesPreRun.bat";
+    private const string ServicesCallLine = "call \"%~dp0ServicesPreRun.bat\"";
+
+    internal sealed record PackageService(
+        string Name, int Type, int Start, string ImagePath, string DisplayName, string ObjectName);
+
+    // Службы этой машины, чей исполняемый файл лежит внутри путей программы (источников
+    // ссылок). Общие корни (Program Files целиком, профиль) не годятся: под ними живут
+    // службы чужих программ.
+    internal static List<PackageService> FindProgramServices(AppProfile profile)
+    {
+        var roots = ServiceRoots(profile);
+        var result = new List<PackageService>();
+        if (roots.Count == 0)
+        {
+            return result;
+        }
+
+        RegistryKey? services;
+        try
+        {
+            services = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
+        }
+        catch
+        {
+            return result;
+        }
+
+        using (services)
+        {
+            foreach (var name in services?.GetSubKeyNames() ?? [])
+            {
+                try
+                {
+                    using var key = services!.OpenSubKey(name);
+                    var raw = key?.GetValue("ImagePath", "", RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
+                    if (raw.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var image = RollbackDrill.NormalizeImagePath(raw);
+                    if (!roots.Any(root => image.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    var type = Convert.ToInt32(key!.GetValue("Type", 16));
+                    // Только настоящие службы и драйверы. Type 0 — служебные ветки без SCM.
+                    if (type is not (1 or 2 or 16 or 32 or 0x110 or 0x120))
+                    {
+                        continue;
+                    }
+
+                    result.Add(new PackageService(
+                        name,
+                        type,
+                        Convert.ToInt32(key.GetValue("Start", 3)),
+                        raw,
+                        key.GetValue("DisplayName", name) as string ?? name,
+                        key.GetValue("ObjectName", "") as string ?? ""));
+                }
+                catch
+                {
+                    // ветка без прав на чтение — не наша забота
+                }
+            }
+        }
+
+        return result.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static List<string> ServiceRoots(AppProfile profile)
+    {
+        var broad = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+        }.Where(p => p.Length > 0).Select(p => p.TrimEnd('\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var roots = new List<string>();
+        foreach (var link in profile.AllLinks())
+        {
+            try
+            {
+                var source = Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\');
+                if (source.Length > 3 && !broad.Contains(source))
+                {
+                    roots.Add(source);
+                }
+            }
+            catch
+            {
+                // битый путь — его поймает verify
+            }
+        }
+
+        return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Строка «зарегистрировать, если нет». Всё, что уходит в .bat, экранируем: % удваиваем
+    // (иначе cmd раскроет переменную), кавычки внутри binPath — через \", как ждёт sc.
+    internal static string ServiceCreateLine(PackageService service)
+    {
+        static string Bat(string value) => value.Replace("%", "%%");
+
+        var type = service.Type switch
+        {
+            1 => "kernel",
+            2 => "filesys",
+            32 or 0x120 => "share",
+            _ => "own"
+        };
+        var start = service.Start switch
+        {
+            0 => "boot",
+            1 => "system",
+            2 => "auto",
+            4 => "disabled",
+            _ => "demand"
+        };
+        var name = Bat(service.Name.Replace("\"", ""));
+        var display = Bat(service.DisplayName.Replace("\"", "'"));
+        // Именная учётка (не LocalSystem/LocalService/NetworkService) на чужом ПК не
+        // существует — регистрируем под системой, иначе sc create упадёт целиком.
+        var account = service.ObjectName.Trim();
+        var obj = type is "own" or "share"
+                  && account.Length > 0
+                  && (account.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase)
+                      || account.StartsWith("NT AUTHORITY\\", StringComparison.OrdinalIgnoreCase))
+            ? $" obj= \"{Bat(account)}\""
+            : "";
+        var binPath = Bat(service.ImagePath.Replace("\"", "\\\""));
+
+        return $"sc query \"{name}\" >nul 2>nul || sc create \"{name}\" type= {type} start= {start} binPath= \"{binPath}\" DisplayName= \"{display}\"{obj} >nul 2>nul";
+    }
+
+    // Записать (или убрать) ServicesPreRun.bat и строку его вызова в PortablePreRun.bat.
+    // Возвращает число служб. Файл переписывается целиком: он наш и только наш.
+    internal static int WriteServicesPreRun(AppProfile profile, string portableRoot, Action<string> log)
+    {
+        var services = FindProgramServices(profile);
+        var dir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName);
+        var scriptPath = Path.Combine(dir, ServicesPreRunFile);
+        var preRunPath = Path.Combine(dir, "PortablePreRun.bat");
+
+        if (services.Count == 0)
+        {
+            if (File.Exists(scriptPath))
+            {
+                File.Delete(scriptPath);
+            }
+
+            RemoveServicesCall(preRunPath);
+            return 0;
+        }
+
+        Directory.CreateDirectory(dir);
+
+        // Только ASCII в теле: cmd читает .bat в OEM-кодировке до chcp, и кириллица в
+        // комментариях на чужой системе превращается в мусор, ломающий строки.
+        var script = new StringBuilder()
+            .AppendLine("@echo off")
+            .AppendLine("rem Services of this package. After reg import a service does not exist for Windows")
+            .AppendLine("rem until reboot, and a diskless PC rolls the registry back on reboot. Register the")
+            .AppendLine("rem missing ones now; existing services are left untouched.");
+        foreach (var service in services)
+        {
+            script.AppendLine(ServiceCreateLine(service));
+            if (service.Start is 0 or 1 or 2)
+            {
+                // Автостарт без перезагрузки не наступит — запускаем сами.
+                script.AppendLine($"sc start \"{service.Name.Replace("%", "%%").Replace("\"", "")}\" >nul 2>nul");
+            }
+        }
+
+        script.AppendLine("exit /b 0");
+        File.WriteAllText(scriptPath, script.ToString(), new UTF8Encoding(false));
+
+        EnsureServicesCall(preRunPath);
+        log($"Службы программы ({services.Count}) регистрируются на запуске: {string.Join(", ", services.Select(s => s.Name))}");
+        return services.Count;
+    }
+
+    private static void EnsureServicesCall(string preRunPath)
+    {
+        var lines = File.Exists(preRunPath)
+            ? File.ReadAllLines(preRunPath).ToList()
+            : ["@echo off", "exit /b 0"];
+
+        if (lines.Any(l => l.Contains(ServicesPreRunFile, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        // Сразу после «@echo off»: службы нужны раньше всего остального (BlueStacks-блок
+        // и прочие профили уже могут на них рассчитывать).
+        var echoAt = lines.FindIndex(l => l.Trim().Equals("@echo off", StringComparison.OrdinalIgnoreCase));
+        lines.Insert(echoAt >= 0 ? echoAt + 1 : 0, ServicesCallLine);
+        if (echoAt < 0)
+        {
+            lines.Insert(0, "@echo off");
+        }
+
+        File.WriteAllLines(preRunPath, lines, new UTF8Encoding(false));
+    }
+
+    private static void RemoveServicesCall(string preRunPath)
+    {
+        if (!File.Exists(preRunPath))
+        {
+            return;
+        }
+
+        var lines = File.ReadAllLines(preRunPath).ToList();
+        if (lines.RemoveAll(l => l.Contains(ServicesPreRunFile, StringComparison.OrdinalIgnoreCase)) > 0)
+        {
+            File.WriteAllLines(preRunPath, lines, new UTF8Encoding(false));
+        }
+    }
+}

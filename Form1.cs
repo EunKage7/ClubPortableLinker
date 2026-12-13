@@ -247,6 +247,7 @@ public partial class Form1 : Form
     public Form1()
     {
         InitializeComponent();
+        DoubleBuffered = true;
         BuildUi();
 
         // Поля по умолчанию пустые — без примеров-заглушек. Подсказки — в PlaceholderText.
@@ -691,7 +692,7 @@ public partial class Form1 : Form
         }, 0, 0);
         title.Controls.Add(new Label
         {
-            Text = "Portable-пакеты, junction и реестр для бездисковых CCBoot-клубов",
+            Text = "Portable-пакеты, junction и реестр для бездисковых клубов",
             Dock = DockStyle.Fill,
             Font = new Font("Segoe UI", 8.5F),
             ForeColor = TextMuted,
@@ -5141,7 +5142,7 @@ public partial class Form1 : Form
             _updatingDestination = false;
 
             // Отдельного игрового диска нет — PreferredGameDisk() отдаёт системный том. Молча
-            // собирать туда нельзя: на CCBOOT/diskless C: откатывается при перезагрузке, и вся
+            // собирать туда нельзя: на бездисковом ПК C: откатывается при перезагрузке, и вся
             // миграция обнуляется, а данные лаунчера исчезают. Спрашиваем явно.
             if (onSystemDisk)
             {
@@ -5149,7 +5150,7 @@ public partial class Form1 : Form
                 var answer = MessageBox.Show(
                     this,
                     $"Игровой диск не найден, поэтому пакет будет собран на системном диске:\n{_portableRoot.Text}\n\n" +
-                    "На бездисковых клиентах (CCBOOT) системный диск откатывается при перезагрузке — " +
+                    "На бездисковых клиентах системный диск откатывается при перезагрузке — " +
                     "пакет и данные пропадут. Так можно собирать только для теста на этой машине.\n\n" +
                     "Собрать на системном диске?",
                     "Игрового диска нет",

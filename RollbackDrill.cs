@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace ClubPortableLinker;
 
 // Репетиция отката образа C: — единственный способ проверить самолечение Run.bat, НЕ имея
-// под рукой бездискового клиента с CCBOOT. До сих пор Run.bat был проверен только тем, что
+// под рукой бездискового клиента. До сих пор Run.bat был проверен только тем, что
 // «строки в нём правильные»: живого отката C: не видел никто (риск №2 из ROADMAP).
 //
 // Что делает репетиция: воспроизводит на этой машине ровно то, что делает откат образа —
@@ -16,7 +16,7 @@ namespace ClubPortableLinker;
 // Разница с настоящим откатом одна и она названа честно: системные ветки (SOFTWARE\Microsoft
 // и подобные) репетиция НЕ удаляет — на рабочей машине это снос куска Windows. На клиенте их
 // вернёт образ, а не пакет, так что для проверки пакета они и не нужны.
-public static class RollbackDrill
+public static partial class RollbackDrill
 {
     private static readonly string RegExePath = Path.Combine(Environment.SystemDirectory, "reg.exe");
 
@@ -25,8 +25,9 @@ public static class RollbackDrill
     // оператор мог восстановить машину руками — всё нужное рядом с пакетом.
     private const string DrillFolder = "Drill";
 
-    public static DrillResult Run(string packagePath, bool apply, bool stopAfter, Action<string> log)
+    public static DrillResult Run(string packagePath, bool apply, bool stopAfter, Action<string> log, DrillOptions? options = null)
     {
+        options ??= new DrillOptions();
         var checks = new List<DrillCheck>();
         var portableRoot = ConfigStore.ResolvePortableRoot(packagePath);
         var config = ConfigStore.Load(portableRoot);
@@ -89,6 +90,50 @@ public static class RollbackDrill
             }
         }
 
+        // Чистый ПК: службы пакета и следы установщика вне пакета (по снимку до установки).
+        var programRoots = ProgramRoots(profile, portableRoot);
+        var services = new List<string>();
+        var installerKeys = new List<string>();
+        if (options.CleanPc)
+        {
+            log("");
+            log("Режим «чистый ПК»: как будто пакет принесли на ПК, где программу никогда не ставили.");
+            services = CollectPackageServices(profile, programRoots);
+            log($"Служб пакета будет удалено из системы: {services.Count}");
+            foreach (var service in services)
+            {
+                log($"  {service}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(options.RegSnapshotPath))
+            {
+                if (!File.Exists(options.RegSnapshotPath))
+                {
+                    log($"ОТКАЗ: снимок реестра не найден: {options.RegSnapshotPath}");
+                    return new DrillResult(false, [new DrillCheck("Снимок реестра", false, options.RegSnapshotPath)], 0, 0);
+                }
+
+                var snapshot = JsonSerializer.Deserialize<RegistryKeySnapshot>(File.ReadAllText(options.RegSnapshotPath))
+                    ?? new RegistryKeySnapshot();
+                log("Сверяю реестр со снимком до установки…");
+                installerKeys = InstallerKeysSinceSnapshot(snapshot, registryKeys, RegistryGameCollector.CurrentKeys());
+                log($"Веток установщика вне пакета (на чужом ПК их нет): {installerKeys.Count}");
+                foreach (var key in installerKeys.Take(40))
+                {
+                    log($"  {key}");
+                }
+
+                if (installerKeys.Count > 40)
+                {
+                    log($"  … и ещё {installerKeys.Count - 40}");
+                }
+            }
+            else
+            {
+                log("Снимка реестра до установки нет — ключи установщика вне пакета не проверяются (--snapshot).");
+            }
+        }
+
         var runBat = Path.Combine(portableRoot, "Run.bat");
         if (!File.Exists(runBat))
         {
@@ -96,7 +141,7 @@ public static class RollbackDrill
             return new DrillResult(false, [new DrillCheck("Run.bat на месте", false, runBat)], 0, 0);
         }
 
-        if (links.Count == 0 && registryKeys.Count == 0)
+        if (links.Count == 0 && registryKeys.Count == 0 && services.Count == 0 && installerKeys.Count == 0)
         {
             log("ОТКАЗ: сносить нечего — ни применённых ссылок, ни несистемных веток реестра.");
             return new DrillResult(false, [new DrillCheck("Есть что откатывать", false, "пусто")], 0, 0);
@@ -131,6 +176,14 @@ public static class RollbackDrill
         // 4. Бэкап ДО сноса. Единственная страховка: если Run.bat не справится, машину надо
         // вернуть в рабочее состояние, а прежние значения веток иначе взять неоткуда.
         var backups = BackupRegistryKeys(registryKeys, drillDir, log);
+        var installerBackups = installerKeys.Count > 0
+            ? BackupRegistryKeys(installerKeys, drillDir, log, "installer")
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var serviceStates = services
+            .Select(name => CaptureService(name, drillDir))
+            .Where(state => state is not null)
+            .Select(state => state!)
+            .ToList();
         File.WriteAllText(
             Path.Combine(drillDir, "links.json"),
             JsonSerializer.Serialize(links, new JsonSerializerOptions { WriteIndented = true }),
@@ -171,6 +224,29 @@ public static class RollbackDrill
             }
         }
 
+        var removedServices = new List<ServiceState>();
+        foreach (var service in serviceStates)
+        {
+            if (RemoveService(service.Name, log))
+            {
+                removedServices.Add(service);
+            }
+        }
+
+        var removedInstallerKeys = 0;
+        foreach (var key in installerBackups.Keys)
+        {
+            if (RunReg($"delete \"{key}\" /f") == 0)
+            {
+                removedInstallerKeys++;
+            }
+        }
+
+        if (installerBackups.Count > 0)
+        {
+            log($"  веток установщика удалено: {removedInstallerKeys} из {installerBackups.Count}");
+        }
+
         log($"Снято ссылок: {removedLinks} из {links.Count}, удалено веток: {removedKeys} из {registryKeys.Count}");
 
         // 6. Самолечение. Запускаем ровно тот файл, который запустится на клубной машине.
@@ -184,6 +260,7 @@ public static class RollbackDrill
 
         log("");
         log("=== Самолечение: Run.bat ===");
+        var pidsBefore = CurrentProcessIds();
         var runOk = RunBatch(runBat, portableRoot, log);
         checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat));
 
@@ -208,6 +285,16 @@ public static class RollbackDrill
 
         checks.Add(new DrillCheck("Пакет исправен после отката", after.State == PackageState.Ok, after.StateText));
 
+        foreach (var service in removedServices)
+        {
+            var state = QueryService(service.Name);
+            checks.Add(new DrillCheck($"Служба есть в системе: {service.Name}", state.Exists,
+                state.Exists
+                    ? $"Run.bat зарегистрировал её сам ({state.State})"
+                    : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а бездисковый ПК при перезагрузке откатит реестр"));
+        }
+
+
         foreach (var link in links)
         {
             var restored = IsLinkTo(link.Source, link.Target);
@@ -231,6 +318,17 @@ public static class RollbackDrill
                 invisible == 0 ? "невидимых нет" : $"не увидит клиент: {invisible}"));
         }
 
+        // Запуск проверяем ПОСЛЕ сверки реестра: за время ожидания окна программа вправе
+        // переписать свои ветки, и сверка после этого ловила бы поведение программы,
+        // а не дыру пакета.
+        if (options.CleanPc && profile.AllBatches().Any(b => !string.IsNullOrWhiteSpace(b.TargetExe)))
+        {
+            log("");
+            log($"=== Запуск программы (жду окно до {options.LaunchTimeoutSeconds} с) ===");
+            var probe = WaitForProgramWindow(programRoots, pidsBefore, drillDir, options.LaunchTimeoutSeconds, log);
+            checks.Add(new DrillCheck("Программа запустилась и открыла окно", probe.Alive, probe.Detail));
+        }
+
         var success = checks.All(c => c.Ok);
 
         // 8. Провал — машину не оставляем сломанной. Оператору клуба тут чинить нечем,
@@ -250,6 +348,26 @@ public static class RollbackDrill
                 log("");
                 log("Закрываю пакет (Stop.bat), чтобы папки не остались занятыми.");
                 RunBatch(stopBat, portableRoot, _ => { });
+            }
+        }
+
+        // Следы установщика и службы возвращаем ВСЕГДА, и при успехе тоже: это состояние
+        // сборочной машины, а не пакета, — после проверки она должна остаться как была.
+        if (installerBackups.Count > 0 || removedServices.Count > 0)
+        {
+            log("");
+            log("Возвращаю машину как было: ветки установщика и службы.");
+            foreach (var (key, file) in installerBackups)
+            {
+                if (RunReg($"import \"{file}\"") != 0)
+                {
+                    log($"  ВЕТКА НЕ ВОЗВРАЩЕНА: {key} (бэкап: {file})");
+                }
+            }
+
+            foreach (var service in removedServices)
+            {
+                RestoreService(service, log);
             }
         }
 
@@ -417,10 +535,10 @@ public static class RollbackDrill
             || normalized.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static Dictionary<string, string> BackupRegistryKeys(IReadOnlyList<string> keys, string drillDir, Action<string> log)
+    private static Dictionary<string, string> BackupRegistryKeys(IReadOnlyList<string> keys, string drillDir, Action<string> log, string folder = "before")
     {
         var backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var backupDir = Path.Combine(drillDir, "before");
+        var backupDir = Path.Combine(drillDir, folder);
         Directory.CreateDirectory(backupDir);
 
         for (var i = 0; i < keys.Count; i++)
@@ -827,12 +945,32 @@ public static class RollbackDrill
         // запущенный лаунчер наследует хэндлы вывода: ReadToEnd() на пайпе не возвращался,
         // пока жив Battle.net, — репетиция висела до внешнего таймаута, оставляя машину
         // с половиной снятых ссылок. Файл лаунчер тоже наследует, но чтению это не мешает.
+        //
+        // Имя файла — своё на каждый батник и каждый запуск. Лаунчер, запущенный Run.bat,
+        // держит унаследованный хэндл run-output.log открытым, и Stop.bat с тем же файлом
+        // не мог даже стартовать (cmd не открывал его на запись): репетиция писала
+        // «закрываю пакет», а программа оставалась висеть с занятыми папками.
         var outputFile = Path.Combine(Path.GetDirectoryName(batchPath) ?? workingDirectory,
-            ConfigStore.PortableDirectoryName, DrillFolder, "run-output.log");
+            ConfigStore.PortableDirectoryName, DrillFolder,
+            $"{Path.GetFileNameWithoutExtension(batchPath).ToLowerInvariant()}-output-{DateTime.Now:HHmmss}.log");
 
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(outputFile)!);
+
+            // Логи прошлых репетиций не копим. Занятый (его держит живая программа) просто
+            // пропускаем — он уйдёт в следующий раз.
+            foreach (var old in Directory.GetFiles(Path.GetDirectoryName(outputFile)!, "*-output*.log"))
+            {
+                try
+                {
+                    File.Delete(old);
+                }
+                catch
+                {
+                    // занят — не страшно
+                }
+            }
 
             var info = new ProcessStartInfo("cmd.exe", $"/c \"\"{batchPath}\" > \"{outputFile}\" 2>&1\"")
             {

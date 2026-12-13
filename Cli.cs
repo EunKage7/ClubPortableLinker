@@ -244,7 +244,14 @@ public static class Cli
                     ?? throw new InvalidOperationException("Не указан --package для --rollback-drill.");
                 var drillApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
                 var stopAfter = !args.Contains("--no-stop", StringComparer.OrdinalIgnoreCase);
-                var drill = RollbackDrill.Run(drillFolder, drillApply, stopAfter, output.WriteLine);
+                var waitText = ValueAfter(args, "--wait");
+                var drillOptions = new DrillOptions
+                {
+                    CleanPc = args.Contains("--clean-pc", StringComparer.OrdinalIgnoreCase),
+                    RegSnapshotPath = ValueAfter(args, "--snapshot"),
+                    LaunchTimeoutSeconds = int.TryParse(waitText, out var waitSeconds) && waitSeconds > 0 ? waitSeconds : 90
+                };
+                var drill = RollbackDrill.Run(drillFolder, drillApply, stopAfter, output.WriteLine, drillOptions);
                 return drill.Success ? 0 : 2;
             }
 
@@ -1026,7 +1033,7 @@ public static class Cli
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
-        "--rollback-drill", "--no-stop", "--register-games", "--portable-game", "--in-place", "--game-id",
+        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes"
     };
 
@@ -1197,6 +1204,9 @@ public static class Cli
         output.WriteLine("  Ссылки и ветки пакета сносятся (с бэкапом), затем Run.bat обязан вернуть всё сам.");
         output.WriteLine("  Провал = на клубной машине пакет не поднимется после перезагрузки. Код 2 = провал.");
         output.WriteLine("  --no-stop: не закрывать лаунчер после репетиции (посмотреть глазами).");
+        output.WriteLine("  --clean-pc: «чистый ПК» — ещё удаляет службы пакета из системы и ждёт окно программы");
+        output.WriteLine("    (снимок окна в .portable\\Drill\\launch.png). --snapshot <reg.json из --reg-snapshot ДО установки>:");
+        output.WriteLine("    ещё сносит ключи установщика вне пакета (COM и т.п.). --wait <сек>: сколько ждать окно (90).");
         output.WriteLine();
         output.WriteLine("Что пакет реально делал с этой машиной (.portable\\history.jsonl):");
         output.WriteLine("  ClubPortableLinker.exe --history --package \"E:\\Programs\\Epic\"");

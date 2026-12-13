@@ -1,4 +1,4 @@
-namespace ClubPortableLinker;
+﻿namespace ClubPortableLinker;
 
 public sealed record PackageVerificationIssue(string Severity, string Code, string Message, string? Path = null);
 
@@ -478,16 +478,29 @@ public static class PackageVerifier
             // `Ubisoft Game Launcher\patch\13225\UbisoftConnect.exe` — номер патча растёт с
             // каждым апдейтом лаунчера, и Run.bat однажды перестаёт запускать что-либо.
             // Молча: батник есть, ссылки целы, verify зелёный, а игра не стартует.
+            var followsVersion = File.Exists(batchPath) && RunBatFollowsVersion(batchPath);
             if (!string.IsNullOrWhiteSpace(batch.TargetExe) && HasVersionedSegment(batch.TargetExe))
             {
-                issues.Add(Warning(
-                    "launcher_versioned_path",
-                    $"Запускатель «{batch.Name}» указывает на версионную папку — путь сломается после " +
-                    "обновления программы. Пересоберите пакет по главной папке, чтобы взять стабильный exe.",
-                    batch.TargetExe));
+                // Run.bat новой сборки сам находит свежую версионную папку — тогда это просто
+                // справка. Старый Run.bat без поиска сломается на первом обновлении.
+                issues.Add(followsVersion
+                    ? Info(
+                        "launcher_versioned_path",
+                        $"Запускатель «{batch.Name}» лежит в версионной папке; Run.bat после обновления сам возьмёт свежую.",
+                        batch.TargetExe)
+                    : Warning(
+                        "launcher_versioned_path",
+                        $"Запускатель «{batch.Name}» указывает на версионную папку — путь сломается после " +
+                        "обновления программы. Пересоберите Run.bat (--apply-package --mode Batches): он научится брать свежую версию сам.",
+                        batch.TargetExe));
             }
 
-            if (!File.Exists(targetExe))
+            if (!File.Exists(targetExe) && followsVersion && ResolveVersionedExe(targetExe) is { } fresher)
+            {
+                issues.Add(Info("launcher_version_followed",
+                    $"Программа обновилась — Run.bat запустит свежую версию: {batch.Name}", fresher));
+            }
+            else if (!File.Exists(targetExe))
             {
                 // До применения exe лежит только в пакете, а batch.TargetExe указывает на
                 // путь Windows — искать его там бессмысленно и пугать оператора «ошибкой» тоже.
@@ -631,6 +644,15 @@ public static class PackageVerifier
 
     // Есть ли в пути сегмент, который меняется при обновлении программы: «patch\13225»,
     // «app-1.2.3», «2.7.1». Токены вида {portableRoot} пропускаем — это не папки.
+    // «version-d584fb6c717a43d9» — так Roblox называет папку каждой сборки плеера; после
+    // обновления появляется новая, старая удаляется.
+    internal static bool IsHashVersionSegment(string segment)
+    {
+        return segment.StartsWith("version-", StringComparison.OrdinalIgnoreCase)
+               && segment.Length >= 8 + 8
+               && segment[8..].All(Uri.IsHexDigit);
+    }
+
     internal static bool HasVersionedSegment(string path)
     {
         foreach (var segment in path.Split('\\', '/'))
@@ -648,6 +670,11 @@ public static class PackageVerifier
 
             if (segment.StartsWith("app-", StringComparison.OrdinalIgnoreCase) &&
                 segment.Length > 4 && char.IsDigit(segment[4]))
+            {
+                return true;
+            }
+
+            if (IsHashVersionSegment(segment))
             {
                 return true;
             }
@@ -794,12 +821,74 @@ public static class PackageVerifier
     }
 
     // «Ещё не сделано», а не «сломано»: ожидаемое состояние пакета до первого применения.
+    // Справка: не проблема, просто знать. Состояние пакета не портит.
+    private static PackageVerificationIssue Info(string code, string message, string? path = null)
+    {
+        return new PackageVerificationIssue("info", code, message, path);
+    }
+
     private static PackageVerificationIssue Pending(string code, string message, string? path = null)
     {
         return new PackageVerificationIssue("pending", code, message, path);
     }
 
     // Тот же exe, но внутри пакета: ищем по имени файла в корне пакета.
+    internal static bool RunBatFollowsVersion(string batchPath)
+    {
+        try
+        {
+            return File.ReadAllText(batchPath).Contains(":cpl_exe_ok", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Тот же поиск, что делает Run.bat: прежней версионной папки нет — самая свежая соседняя,
+    // в которой лежит тот же exe по тому же относительному пути.
+    internal static string? ResolveVersionedExe(string exePath)
+    {
+        var segments = exePath.Split('\\');
+        for (var i = segments.Length - 2; i >= 1; i--)
+        {
+            var segment = segments[i];
+            string pattern;
+            if (IsHashVersionSegment(segment))
+            {
+                pattern = "version-*";
+            }
+            else if (segment.StartsWith("app-", StringComparison.OrdinalIgnoreCase) && segment.Length > 4 && char.IsDigit(segment[4]))
+            {
+                pattern = "app-*";
+            }
+            else if (segment.Any(char.IsDigit) && segment.All(c => char.IsDigit(c) || c == '.'))
+            {
+                pattern = "*";
+            }
+            else
+            {
+                continue;
+            }
+
+            var parent = string.Join("\\", segments[..i]);
+            var rest = string.Join("\\", segments[(i + 1)..]);
+            try
+            {
+                return new DirectoryInfo(parent).EnumerateDirectories(pattern)
+                    .OrderByDescending(d => d.LastWriteTimeUtc)
+                    .Select(d => Path.Combine(d.FullName, rest))
+                    .FirstOrDefault(File.Exists);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
     private static string? FindExeInPackage(AppProfile profile, string targetExe)
     {
         try

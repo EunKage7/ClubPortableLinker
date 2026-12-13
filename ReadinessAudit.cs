@@ -284,7 +284,7 @@ public static class ReadinessAudit
     private static void DetectServices(AppProfile profile, List<ImageRequirement> imageNeeds)
     {
         // Службы, которые пакет ставит сам (sc create в Run.bat / PreRun), в образ не нужны:
-        // так делает BlueStacks — на чужом ПК и после отката CCBoot драйвер ставится на запуске.
+        // так делает BlueStacks — на чужом ПК и после отката образа драйвер ставится на запуске.
         var selfInstalled = SelfInstalledServices(profile);
         foreach (var regFile in profile.RegistryFiles ?? [])
         {

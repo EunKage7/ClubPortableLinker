@@ -46,7 +46,7 @@ public sealed class AppProfile
     public List<GameModule> Games { get; set; } = [];
 
     /// <summary>
-    /// Делать резервные копии при конфликте путей. В клубной (CCBOOT/diskless) среде
+    /// Делать резервные копии при конфликте путей. В клубной бездисковой среде
     /// система откатывается при перезагрузке, поэтому по умолчанию выключено.
     /// </summary>
     public bool KeepBackups { get; set; }

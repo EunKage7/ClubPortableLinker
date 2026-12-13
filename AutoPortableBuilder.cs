@@ -440,6 +440,8 @@ public static partial class AutoPortableBuilder
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
         Deduplicate(profile, log);
         CarryOverPreviousLinks(profile, portableRoot, log);
+        // После особых правил: те переписывают PortablePreRun.bat целиком.
+        WriteServicesPreRun(profile, portableRoot, log);
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
         // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
@@ -727,12 +729,23 @@ public static partial class AutoPortableBuilder
         clone.Batches.Clear();
 
         var confirmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var servicesAdded = 0;
         try
         {
             if (!AddSpecialAppRules(clone, paths, probeRoot, confirmed, log) || clone.Batches.Count == 0)
             {
-                log("  особый профиль не распознан — обновлять нечего");
-                return 0;
+                // Особых правил нет, но службы программы касаются любого пакета.
+                return RefreshServicesOnly(profile, root, apply, log);
+            }
+
+            if (apply)
+            {
+                // Особое правило только что переписало PortablePreRun.bat — возвращаем вызов служб.
+                servicesAdded = WriteServicesPreRun(profile, root, log);
+            }
+            else if (FindProgramServices(profile) is { Count: > 0 } planned)
+            {
+                log($"  службы программы, которые пакет будет регистрировать сам: {string.Join(", ", planned.Select(s => s.Name))}");
             }
         }
         finally
@@ -750,6 +763,22 @@ public static partial class AutoPortableBuilder
         // отвечает --refresh-launcher, который умеет искать стабильный стаб. Здесь обновляем
         // только то, что задаёт сам профиль: аргументы запуска и скрипты .portable.
         var changed = MergeProfileBatches(profile, clone.Batches);
+
+        // Run.bat зовёт PortablePreRun.bat, только если тот был при его сборке. Пакет, у
+        // которого PreRun появился сейчас (службы), без пересборки Run.bat их не увидит.
+        if (changed.Count == 0 && apply && servicesAdded > 0 && !RunBatCallsPreRun(root))
+        {
+            var rebuilt = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+            if (!rebuilt.Success)
+            {
+                log("  ВНИМАНИЕ: скрипт служб записан, а Run.bat пересобрать НЕ удалось — повторите команду.");
+                return 2;
+            }
+
+            PackageIntegrity.Write(root, log);
+            log("  Службы добавлены в запуск, Run.bat пересобран.");
+            return 1;
+        }
 
         if (changed.Count == 0)
         {
@@ -787,6 +816,50 @@ public static partial class AutoPortableBuilder
 
         PackageIntegrity.Write(root, log);
         log("  Правила обновлены, Run.bat пересобран.");
+        return 1;
+    }
+
+    private static bool RunBatCallsPreRun(string root)
+    {
+        var runBat = Path.Combine(root, "Run.bat");
+        try
+        {
+            return File.Exists(runBat)
+                   && File.ReadAllText(runBat).Contains("PortablePreRun.bat", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int RefreshServicesOnly(AppProfile profile, string root, bool apply, Action<string> log)
+    {
+        var services = FindProgramServices(profile);
+        var scriptExists = File.Exists(Path.Combine(root, ConfigStore.PortableDirectoryName, ServicesPreRunFile));
+        if (services.Count == 0 && !scriptExists)
+        {
+            log("  особый профиль не распознан, служб у программы нет — обновлять нечего");
+            return 0;
+        }
+
+        if (!apply)
+        {
+            log($"  службы программы, которые пакет должен регистрировать сам: {string.Join(", ", services.Select(s => s.Name))}");
+            log("  Это ПЛАН, добавьте --apply.");
+            return 1;
+        }
+
+        WriteServicesPreRun(profile, root, log);
+        var written = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+        if (!written.Success)
+        {
+            log("  ВНИМАНИЕ: скрипт служб записан, а Run.bat пересобрать НЕ удалось — повторите команду.");
+            return 2;
+        }
+
+        PackageIntegrity.Write(root, log);
+        log("  Службы добавлены в запуск, Run.bat пересобран.");
         return 1;
     }
 
@@ -1420,6 +1493,8 @@ public static partial class AutoPortableBuilder
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
         Deduplicate(profile, log);
         CarryOverPreviousLinks(profile, portableRoot, log);
+        // После особых правил: те переписывают PortablePreRun.bat целиком.
+        WriteServicesPreRun(profile, portableRoot, log);
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
         // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
@@ -2439,7 +2514,7 @@ if ($pick) {
         // Установщик регистрирует COM-классы движка (BstkSVC — это VirtualBox: 5 CLSID,
         // TypeLib, 224 Interface) и службу-драйвер BlueStacksDrv_nxt. В пакет это не попадает,
         // а импорт reg-ветки службы не помогает: Windows видит службу, созданную через реестр,
-        // только после перезагрузки — а на CCBoot перезагрузка откатывает реестр. Итог на
+        // только после перезагрузки — а на бездисковом ПК перезагрузка откатывает реестр. Итог на
         // чужом ПК: «Упс! BlueStacks не смог запуститься». Регистрируем сами, если чего-то нет.
         // Именно batch, а не PowerShell: без этого шага BlueStacks не стартует вообще, а
         // PowerShell на клубных ПК бывает заблокирован политикой.
@@ -4976,7 +5051,8 @@ exit /b 0
     private static bool IsVersionedSegment(string segment)
     {
         if (segment.Equals("patch", StringComparison.OrdinalIgnoreCase) ||
-            segment.Equals("patches", StringComparison.OrdinalIgnoreCase))
+            segment.Equals("patches", StringComparison.OrdinalIgnoreCase) ||
+            PackageVerifier.IsHashVersionSegment(segment))
         {
             return true;
         }

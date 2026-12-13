@@ -327,7 +327,7 @@ public static class PortableEngine
                 issues.Add(new PlanIssue(
                     "warning",
                     "target_on_image_drive",
-                    $"Данные ссылки «{link.Name}» лежат на C:. Для CCBOOT лучше держать portable на game-disk.",
+                    $"Данные ссылки «{link.Name}» лежат на C:. Для бездисковых клубов лучше держать portable на game-disk.",
                     target));
             }
 
@@ -351,7 +351,7 @@ public static class PortableEngine
         foreach (var batch in profile.AllBatches())
         {
             var exe = SafeFullPath(PathTokens.Expand(batch.TargetExe, profile));
-            if (!File.Exists(exe))
+            if (!File.Exists(exe) && PackageVerifier.ResolveVersionedExe(exe) is null)
             {
                 issues.Add(new PlanIssue(
                     "warning",
@@ -938,6 +938,68 @@ public static class PortableEngine
     // Тот же список, что уходит в apply и в глоб Run.bat. Нужен репетиции отката
     // (RollbackDrill): она обязана снести РОВНО те ветки, которые Run.bat потом вернёт,
     // иначе репетиция проверяла бы не самолечение, а собственную выдумку.
+    // Запускатель в версионной папке (Roblox: Versions\version-<hash>, Squirrel: app-1.2.3,
+    // Ubisoft: patch\13225) живёт до первого обновления: программа кладёт новую папку,
+    // старую удаляет — и Run.bat запускал пустоту. На клиенте клуба обновление случается
+    // само, без оператора, так что чинить --refresh-launcher уже поздно. Run.bat ищет exe
+    // на лету: если прежнего пути нет, берёт самую свежую соседнюю версию с тем же exe.
+    // Строка возвращается готовой для вставки; без версионного сегмента — пустая.
+    internal static string VersionedExeResolver(string batchExe, string batchWorkDir, out string launchExe, out string launchDir)
+    {
+        launchExe = batchExe;
+        launchDir = batchWorkDir;
+
+        var segments = batchExe.Split('\\');
+        var at = -1;
+        string pattern = "";
+        for (var i = segments.Length - 2; i >= 1; i--)
+        {
+            var segment = segments[i];
+            if (PackageVerifier.IsHashVersionSegment(segment))
+            {
+                pattern = "version-*";
+            }
+            else if (segment.StartsWith("app-", StringComparison.OrdinalIgnoreCase) && segment.Length > 4 && char.IsDigit(segment[4]))
+            {
+                pattern = "app-*";
+            }
+            else if (segment.Any(char.IsDigit) && segment.All(c => char.IsDigit(c) || c == '.'))
+            {
+                pattern = "*";
+            }
+            else
+            {
+                continue;
+            }
+
+            at = i;
+            break;
+        }
+
+        if (at < 0)
+        {
+            return "";
+        }
+
+        var parent = string.Join("\\", segments[..at]);
+        var rest = string.Join("\\", segments[(at + 1)..]);
+        var exeDir = Path.GetDirectoryName(batchExe) ?? "";
+        launchExe = "%CPL_EXE%";
+        if (string.Equals(batchWorkDir.TrimEnd('\\'), exeDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+        {
+            launchDir = "%CPL_EXE_DIR%";
+        }
+
+        return new StringBuilder()
+            .AppendLine("rem Версионная папка запускателя меняется при обновлении: прежней нет - берём свежую.")
+            .AppendLine($"set \"CPL_EXE={batchExe}\"")
+            .AppendLine("if exist \"%CPL_EXE%\" goto :cpl_exe_ok")
+            .AppendLine($"for /f \"delims=\" %%D in ('dir /b /ad /o-d \"{parent}\\{pattern}\" 2^>nul') do if exist \"{parent}\\%%D\\{rest}\" ( set \"CPL_EXE={parent}\\%%D\\{rest}\" & goto :cpl_exe_ok )")
+            .AppendLine(":cpl_exe_ok")
+            .Append("for %%I in (\"%CPL_EXE%\") do set \"CPL_EXE_DIR=%%~dpI\"")
+            .ToString();
+    }
+
     internal static List<string> CollectRegistryFilesForDrill(AppProfile profile)
     {
         return CollectRegistryFilesForApply(profile);
@@ -1177,9 +1239,10 @@ public static class PortableEngine
             .AppendLine()
             .AppendLine("rem --- Запуск основной программы ---")
             .AppendLine($"echo   [{++step}/{steps}] Запускаю {SafeEchoText(batch.Name)}...")
-            .AppendLine($"if not exist \"{batchExe}\" goto :no_program")
-            .AppendLine($"cd /d \"{batchWorkDir}\"")
-            .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"{batchExe}\" {SanitizeBatchArguments(batch.Arguments)}".TrimEnd())
+            .AppendLine(VersionedExeResolver(batchExe, batchWorkDir, out var launchExe, out var launchDir))
+            .AppendLine($"if not exist \"{launchExe}\" goto :no_program")
+            .AppendLine($"cd /d \"{launchDir}\"")
+            .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"{launchExe}\" {SanitizeBatchArguments(batch.Arguments)}".TrimEnd())
             .AppendLine("goto :after_start")
             .AppendLine()
             .AppendLine(":no_program")
@@ -1188,7 +1251,7 @@ public static class PortableEngine
             .AppendLine($"echo            \"{batchExe}\"")
             .AppendLine("echo.")
             .AppendLine("echo   В пакете лежат только её данные: настройки, вход в аккаунт, реестр.")
-            .AppendLine("echo   Саму программу нужно один раз поставить на этот ПК или в образ CCBoot -")
+            .AppendLine("echo   Саму программу нужно один раз поставить на этот ПК или в образ клуба -")
             .AppendLine("echo   она обновляется сама, поэтому её файлы в пакет не кладутся.")
             .AppendLine("echo.")
             .AppendLine("echo   Поставьте программу и запустите Run.bat снова.")
