@@ -1,4 +1,4 @@
-using ClubPortableLinker;
+﻿using ClubPortableLinker;
 using Xunit;
 
 // Живой случай 13.12: в пакете «EA Desktop» лежали ветки GitHub Desktop, и старая
@@ -168,4 +168,14 @@ public class AppDataVirtualizationTests
     [InlineData(@"C:\RAGEMP", false)]
     public void AppData_paths(string path, bool expected) =>
         Assert.Equal(expected, AppDataVirtualization.IsUnderAppData(path, @"C:\Users\u\AppData\Local", @"C:\Users\u\AppData\Roaming"));
+
+    [Fact]
+    public void Publisher_folder_above_own_folder_is_not_foreign()
+    {
+        Assert.Null(ForeignSoftware.OwnerOfPath("VLC", @"C:\Program Files\VideoLAN\VLC\vlc.exe"));
+        // Чужая программа ВНУТРИ своей папки — по-прежнему чужая.
+        Assert.Equal("VideoLAN", ForeignSoftware.OwnerOfPath("Steam", @"C:\Program Files (x86)\Steam\VideoLAN\vlc.exe"));
+        // Короткое имя не делает чужую папку своей: «EA» внутри «Steam».
+        Assert.NotNull(ForeignSoftware.OwnerOfPath("EA", @"C:\Program Files\VideoLAN\VLC\vlc.exe"));
+    }
 }

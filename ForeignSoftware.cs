@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 namespace ClubPortableLinker;
 
@@ -135,8 +135,23 @@ internal static partial class ForeignSoftware
         }
 
         var candidates = Vendors.Where(vendor => !IsOwnName(packageName, vendor)).ToList();
-        foreach (var segment in path.Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        var segments = path.Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
+
+        // Папка издателя НАД собственной папкой программы — не чужая: «VideoLAN\VLC\vlc.exe»
+        // у пакета VLC. Поймано автотестом Max на живой установке VLC.
+        var own = -1;
+        for (var i = segments.Length - 1; i >= 0; i--)
         {
+            if (IsOwnSegment(packageName, Path.GetFileNameWithoutExtension(segments[i])))
+            {
+                own = i;
+                break;
+            }
+        }
+
+        for (var i = own + 1; i < segments.Length; i++)
+        {
+            var segment = segments[i];
             var bare = Path.GetFileNameWithoutExtension(segment);
             var owner = candidates.FirstOrDefault(vendor => SegmentNames(segment, vendor) || SegmentNames(bare, vendor));
             if (owner is not null)
@@ -164,6 +179,17 @@ internal static partial class ForeignSoftware
 
         var exe = ExePathRegex().Match(imagePath.Replace("\\\"", "\"")).Value;
         return OwnerOfPath(packageName, exe.Length > 0 ? exe : imagePath);
+    }
+
+    // Строже IsOwnName: сегмент пути — это сама программа, а не случайная подстрока
+    // («EA» внутри «Steam» не делает папку Steam своей для пакета EA).
+    private static bool IsOwnSegment(string packageName, string segment)
+    {
+        var name = Compact(packageName);
+        var s = Compact(segment);
+        return name.Length > 0 && s.Length > 0 &&
+               (s.Equals(name, StringComparison.OrdinalIgnoreCase)
+                || (name.Length >= 4 && s.StartsWith(name, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static bool IsOwnName(string packageName, string vendor)

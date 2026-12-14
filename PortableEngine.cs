@@ -431,12 +431,14 @@ public static class PortableEngine
     {
         try
         {
-            if (!Directory.Exists(source))
+            // Не Directory.Exists: на висячей ссылке он отвечает «нет», и ссылка на пакет с
+            // отключённого диска проскакивала как «пустое место». Смотрим сам элемент.
+            var info = new DirectoryInfo(source);
+            if ((int)info.Attributes == -1 || !info.Attributes.HasFlag(FileAttributes.Directory))
             {
                 return null;
             }
 
-            var info = new DirectoryInfo(source);
             if (!info.Attributes.HasFlag(FileAttributes.ReparsePoint))
             {
                 return null;   // обычная папка — это не конфликт, а обычный перенос
@@ -459,6 +461,15 @@ public static class PortableEngine
                     StringComparison.OrdinalIgnoreCase))
             {
                 return null;   // ссылка уже ведёт туда, куда нужно нам — повторное применение
+            }
+
+            // Ссылка ведёт на диск, которого сейчас нет: её пакет живёт на отключённом игровом
+            // диске. Перебить её значит потерять пакет, когда диск вернётся. Поймано 2026-12-14:
+            // D: пропал, C:\Program Files (x86)\Ubisoft висел в пустоту.
+            var drive = Path.GetPathRoot(current);
+            if (!string.IsNullOrEmpty(drive) && !Directory.Exists(drive))
+            {
+                return $"{current} (диск {drive.TrimEnd('\\')} не подключён — подключите его или откатите тот пакет)";
             }
 
             // Поднимаемся от цели чужой ссылки, пока не найдём корень пакета.

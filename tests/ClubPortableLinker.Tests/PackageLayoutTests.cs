@@ -248,6 +248,40 @@ public class PackageLayoutTests
     }
 
     [Fact]
+    public void Link_to_a_disconnected_drive_is_not_overwritten()
+    {
+        var free = Enumerable.Range('G', 20).Select(c => $"{(char)c}:\\")
+            .FirstOrDefault(d => !Directory.Exists(d));
+        if (free is null)
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-gone-").FullName;
+        try
+        {
+            var source = Path.Combine(root, "WinApp");
+            try
+            {
+                Directory.CreateSymbolicLink(source, free + @"Programs\Pkg\Data\App");
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                return;
+            }
+
+            var owner = PortableEngine.FindConflictingPackage(source, Path.Combine(root, "Mine"));
+            Assert.NotNull(owner);
+            Assert.Contains("не подключён", owner);
+            Directory.Delete(source);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Path_rewrite_respects_name_boundary()
     {
         var text = "set A=%PORTABLE_ROOT%ProgramData\\Battle.net\r\nset B=%PORTABLE_ROOT%ProgramData\\Battle.net_components\r\nset C=\"%PORTABLE_ROOT%ProgramData\\Battle.net\\x\"";

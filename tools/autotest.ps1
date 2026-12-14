@@ -268,6 +268,32 @@ function Test-IsJunction {
     return ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
 }
 
+# Ссылка на самом пути или на любой папке выше. Test-Path на висячей ссылке (её пакет на
+# отключённом диске) отвечает «нет» — поэтому смотрим атрибуты напрямую. Поймано 2026-12-14:
+# C:\Program Files (x86)\Ubisoft вёл на пропавший D:, и установщик молча писал в никуда.
+function Get-LinkAbove {
+    param([string]$Path)
+    $p = $Path
+    while ($p -and $p.Length -gt 3) {
+        try {
+            $info = New-Object IO.DirectoryInfo $p
+            if ([int]$info.Attributes -ne -1 -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                # Test-Path на висячей ссылке в PowerShell 5.1 отвечает True — живость проверяем
+                # чтением содержимого: у висячей оно бросает исключение.
+                $alive = $true
+                try { [void][IO.Directory]::GetFileSystemEntries($p) } catch { $alive = $false }
+                $target = '?'
+                $m = cmd /c "fsutil reparsepoint query `"$p`" 2>nul" | Select-String '[A-Za-z]:\\' | Select-Object -First 1
+                if ($m) { $target = ($m.Line -replace '^.*?([A-Za-z]:\\)', '$1').Trim() }
+                return [pscustomobject]@{ Path = $p; Target = $target; Alive = $alive }
+            }
+        }
+        catch { }
+        $p = Split-Path $p -Parent
+    }
+    return $null
+}
+
 # ── Полный цикл ────────────────────────────────────────────────────────────────────
 Write-Host "`n== Полный цикл на синтетике ==" -ForegroundColor Cyan
 
@@ -371,7 +397,8 @@ Test-Case '2. пакет недоступен — Run.bat не трогает д
     $run = Join-Path $p 'Run.bat'
     if (-not (Test-Path $run)) { return 'Run.bat не создан' }
     $text = Get-Content -LiteralPath $run -Raw
-    if ($text -notmatch 'relink-errors\.log') { return 'Run.bat не пишет relink-errors.log' }
+    # Журнал Run.bat с 2026-12-14 — .portable\Logs\run.log (был relink-errors.log в корне).
+    if ($text -notmatch 'Logs\\run\.log') { return 'Run.bat не пишет журнал .portable\Logs\run.log' }
     if ($text -notmatch 'exist') { return 'Run.bat не проверяет наличие данных перед ссылками' }
     ''
 }
@@ -546,7 +573,8 @@ Test-Case '15. self-update: пакет переносится и восстан�
         $r = Invoke-Cpl @('--auto-folder', '--source', $app, '--destination', $pkg, '--name', 'cpltest-selfupd')
         if ($r.Code -ne 0) { return "пакет не собрался: $($r.Text)" }
 
-        $inPkg = Join-Path $pkg 'Local\Programs\cpltest-selfupd'
+        # Раскладка как на образе: Data\<тот же путь без C:\Users\<имя>>.
+        $inPkg = Join-Path $pkg 'Data\AppData\Local\Programs\cpltest-selfupd'
         if (-not (Test-Path (Join-Path $inPkg 'cpltest-selfupd.exe'))) {
             return 'бинари не попали в пакет — портабл не перенесётся на другую машину'
         }
@@ -939,7 +967,10 @@ if ($Level -eq 'Max') {
            Uninstaller = 'Uninstall.exe'; UninstallArgs = '/S' }
 
         @{ Key = 'gog'; Name = 'GOG Galaxy'; Heavy = $true
-           Url = @('https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe'); Silent = '/S'
+           # Веб-установщик: сам докачивает GalaxySetup (Inno) и запускает его БЕЗ наших ключей —
+           # тихо не ставится ни с «/S», ни с «/VERYSILENT» (проверено 2026-12-14, висит на
+           # окне мастера). Нужен офлайн-установщик в 04_Distributions.
+           Url = @('https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe'); Silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
            Dirs = @('C:\Program Files\GOG Galaxy', 'C:\Program Files (x86)\GOG Galaxy'); Exe = 'GalaxyClient.exe'; Console = $false
            Uninstaller = 'unins000.exe'; UninstallArgs = '/VERYSILENT'
            StopProcesses = @('GalaxyClient', 'GalaxyClientService', 'GalaxyCommunication')
@@ -1048,6 +1079,12 @@ if ($Level -eq 'Max') {
         }
 
         # ── установка ─────────────────────────────────────────────────────────────
+        $linkAbove = Get-LinkAbove $appDir
+        if ($linkAbove -and -not $linkAbove.Alive) {
+            Write-Host ("  SKIP {0} — {1} ведёт в недоступное место ({2}): пакет на отключённом диске. Установщик писал бы в никуда" -f $app.Name, $linkAbove.Path, $linkAbove.Target) -ForegroundColor Yellow
+            continue
+        }
+
         $alreadyThere = (Test-Path (Join-Path $appDir $app.Exe)) -and -not (Test-IsJunction $appDir)
         if ($alreadyThere -and -not $Live) {
             Write-Host ("  SKIP {0} — уже установлена НЕ тестом. Цикл переносил бы ваши рабочие данные; нужен -Live" -f $app.Name) -ForegroundColor Yellow
