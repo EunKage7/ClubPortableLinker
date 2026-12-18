@@ -374,7 +374,11 @@ public static class PortableEngine
         foreach (var batch in profile.AllBatches())
         {
             var exe = SafeFullPath(PathTokens.Expand(batch.TargetExe, profile));
-            if (!File.Exists(exe) && PackageVerifier.ResolveVersionedExe(exe) is null)
+            // Сразу после переезда в Data\ ссылка на C: ещё смотрит в старое место (или её нет),
+            // а exe уже лежит в пакете — это не «запускатель не найден», применение его найдёт.
+            var inPackage = MapThroughLinks(exe, profile);
+            if (!File.Exists(exe) && PackageVerifier.ResolveVersionedExe(exe) is null
+                && !File.Exists(inPackage) && PackageVerifier.ResolveVersionedExe(inPackage) is null)
             {
                 issues.Add(new PlanIssue(
                     "warning",
@@ -1301,7 +1305,7 @@ public static class PortableEngine
 
         BackupExistingBatchIfChanged(profile, path, content.ToString(), log);
         File.WriteAllText(path, content.ToString(), BatchEncoding());
-        log("  Run.bat обновлён");
+        log($"  {Path.GetFileName(path)} обновлён");
 
         // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
         // (службы + процессы), чтобы папку можно было перенести/удалить.

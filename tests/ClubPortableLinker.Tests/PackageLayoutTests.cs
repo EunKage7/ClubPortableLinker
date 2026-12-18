@@ -84,6 +84,84 @@ public class PackageLayoutTests
     }
 
     [Fact]
+    public void Busy_folder_stops_migration_before_anything_moves()
+    {
+        var (root, pkg) = LegacyPackage();
+        try
+        {
+            // Файл открыт без FILE_SHARE_DELETE — папку с ним переименовать нельзя (как Battle.net 18.12).
+            using (File.Open(Path.Combine(pkg, "ProgramFilesX86", "App", "app.exe"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var ex = Assert.Throws<InvalidOperationException>(() => PackageLayout.Migrate(pkg, apply: true, _ => { }));
+                Assert.Contains("ничего не тронуто", ex.Message);
+                Assert.Contains("ProgramFilesX86", ex.Message);
+            }
+
+            Assert.True(File.Exists(Path.Combine(pkg, "Local", "App", "save.dat")));
+            Assert.False(Directory.Exists(Path.Combine(pkg, "Data")));
+            Assert.True(PackageLayout.IsLegacy(ConfigStore.Load(pkg).Profiles[0]));
+
+            // Отпустили — переезд проходит.
+            Assert.Equal(2, PackageLayout.Migrate(pkg, apply: true, _ => { }));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Stale_generated_Run_cmd_becomes_a_forwarder_and_hand_written_stays()
+    {
+        var (root, pkg) = LegacyPackage();
+        try
+        {
+            File.WriteAllText(Path.Combine(pkg, "Run.bat"), "@echo off\r\n");
+            File.WriteAllText(Path.Combine(pkg, "Stop.bat"), "@echo off\r\n");
+            File.WriteAllText(Path.Combine(pkg, "Run.cmd"),
+                "@echo off\r\nrem  Club Portable Linker — запуск пакета: App\r\ncall :relink \"%ProgramFiles%\\App\" \"%PORTABLE_ROOT%ProgramFiles\\App\" /J\r\n");
+            File.WriteAllText(Path.Combine(pkg, "Stop.cmd"), "@echo off\r\nrem my own stop script\r\n");
+
+            var log = new List<string>();
+            Assert.Equal(1, PackageLayout.RetireStaleScripts(pkg, log.Add));
+
+            var run = File.ReadAllText(Path.Combine(pkg, "Run.cmd"));
+            Assert.Contains("call \"%~dp0Run.bat\" %*", run);
+            Assert.DoesNotContain(":relink", run);
+            Assert.Equal("@echo off\r\nrem my own stop script\r\n", File.ReadAllText(Path.Combine(pkg, "Stop.cmd")));
+            Assert.Single(Directory.GetFiles(Path.Combine(pkg, ".portable", "BatchBackups"), "Run.cmd.*.old"));
+
+            Assert.Equal(0, PackageLayout.RetireStaleScripts(pkg, log.Add));   // второй раз — уже переходник
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Run_cmd_that_is_the_current_launcher_is_not_touched()
+    {
+        var (root, pkg) = LegacyPackage();
+        try
+        {
+            var config = ConfigStore.Load(pkg);
+            config.Profiles[0].Batches[0].Path = @"{portableRoot}\Run.cmd";
+            ConfigStore.SavePackage(pkg, config);
+            File.WriteAllText(Path.Combine(pkg, "Run.bat"), "@echo off\r\n");
+            const string body = "@echo off\r\nrem Club Portable Linker — запуск пакета: App\r\n";
+            File.WriteAllText(Path.Combine(pkg, "Run.cmd"), body);
+
+            Assert.Equal(0, PackageLayout.RetireStaleScripts(pkg, _ => { }));
+            Assert.Equal(body, File.ReadAllText(Path.Combine(pkg, "Run.cmd")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Run_bat_has_one_column_of_windows_paths_and_service_below()
     {
         var (root, pkg) = LegacyPackage();

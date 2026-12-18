@@ -169,7 +169,24 @@ public static class PackageLayout
             RewriteBatchPaths(profile, moves, root);
         }
 
+        // Пробный проход: каждую папку переименовываем туда-обратно ДО первого настоящего
+        // перемещения. Живой случай (Battle.net, 18.12): ProgramData\Battle.net держал чужой
+        // процесс — две папки успевали уехать, третья падала, всё откатывалось, а в пакете
+        // оставался пустой скелет Data\. Теперь занятая папка ловится, пока ничего не тронуто.
+        foreach (var (from, _) in moves)
+        {
+            var busy = ProbeMovable(from);
+            if (busy is not null)
+            {
+                throw new InvalidOperationException(
+                    $"Переезд не начат, ничего не тронуто: папку «{Path.GetRelativePath(root, from)}» держит другой процесс " +
+                    "(не обязательно программа пакета: окно Проводника или файлового менеджера в этой папке, антивирус, " +
+                    $"индексатор). Закройте пакет через Stop.bat и окна в этой папке или перезагрузите ПК и повторите. [{busy}]");
+            }
+        }
+
         var rewrites = new List<(string File, byte[] Original)>();
+        var createdDirs = new List<string>();
 
         // Всё или ничего: если папку держит открытая программа, уже сделанные перемещения
         // возвращаются назад — иначе манифест (он сохраняется в конце) смотрел бы мимо данных.
@@ -204,6 +221,13 @@ public static class PackageLayout
                 {
                     throw new InvalidOperationException(
                         $"Не могу переложить «{from}»: на новом месте уже есть папка «{to}». Разберите вручную и повторите.");
+                }
+
+                for (var dir = Path.GetDirectoryName(to);
+                     dir is not null && dir.Length > root.Length && !Directory.Exists(dir);
+                     dir = Path.GetDirectoryName(dir))
+                {
+                    createdDirs.Add(dir);
                 }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -242,9 +266,27 @@ public static class PackageLayout
                 }
             }
 
+            // Пустой скелет Data\, созданный этим переездом, — тоже убираем (самые глубокие первыми).
+            foreach (var dir in createdDirs.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(d => d.Length))
+            {
+                try
+                {
+                    if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                    {
+                        Directory.Delete(dir);
+                    }
+                }
+                catch
+                {
+                    // пустая папка ничего не ломает
+                }
+            }
+
             throw new InvalidOperationException(
                 "Переезд отменён, всё осталось как было: " + ex.Message
-                + (ex is IOException or UnauthorizedAccessException ? " Похоже, программа пакета открыта — закройте её через Stop.bat." : ""), ex);
+                + (ex is IOException or UnauthorizedAccessException
+                    ? " Папку держит открытый процесс — закройте пакет через Stop.bat и окна Проводника в нём (или перезагрузите ПК)."
+                    : ""), ex);
         }
 
         try
@@ -292,7 +334,103 @@ public static class PackageLayout
             ok &= PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), log).Success;
         }
 
+        if (ok)
+        {
+            RetireStaleScripts(root, log);
+        }
+
         return ok;
+    }
+
+    /// <summary>
+    /// Можно ли переименовать папку прямо сейчас: переименовываем рядом и обратно.
+    /// null — можно (или папки нет); иначе — текст ошибки системы.
+    /// </summary>
+    internal static string? ProbeMovable(string dir)
+    {
+        if (!Directory.Exists(dir))
+        {
+            return null;
+        }
+
+        var probe = dir + ".cpl-probe";
+        if (Directory.Exists(probe) || File.Exists(probe))
+        {
+            return $"мешает служебная папка «{probe}» — удалите её";
+        }
+
+        try
+        {
+            Directory.Move(dir, probe);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+
+        Directory.Move(probe, dir);   // если не вернулось — пусть падает громко, это важнее тишины
+        return null;
+    }
+
+    private const string GeneratedScriptMarker = "Club Portable Linker";
+
+    /// <summary>
+    /// Старые Run.cmd/Stop.cmd от прошлых версий линкера лежат рядом с новым Run.bat и после
+    /// переезда в Data\ смотрят в несуществующие папки: запуск такого файла перепривязал бы
+    /// ссылки Windows в пустоту. Удалять нельзя — на них могут вести ярлыки клуба, — поэтому
+    /// превращаем их в переходник на актуальный файл (оригинал — в .portable\BatchBackups).
+    /// Трогаем только сгенерированные линкером файлы и только если они не текущий запускатель.
+    /// </summary>
+    internal static int RetireStaleScripts(string root, Action<string> log)
+    {
+        root = Path.GetFullPath(root).TrimEnd('\\');
+        var config = ConfigStore.Load(ConfigStore.GetManifestPath(root));
+        var current = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in config.Profiles)
+        {
+            profile.ConfigDirectory = root;
+            foreach (var batch in profile.AllBatches())
+            {
+                try
+                {
+                    current.Add(Path.GetFullPath(PathTokens.Expand(batch.Path, profile)));
+                }
+                catch
+                {
+                    // кривой путь — не наш случай
+                }
+            }
+        }
+
+        var retired = 0;
+        foreach (var (stale, fresh) in new[] { ("Run.cmd", "Run.bat"), ("Stop.cmd", "Stop.bat") })
+        {
+            var stalePath = Path.Combine(root, stale);
+            var freshPath = Path.Combine(root, fresh);
+            if (!File.Exists(stalePath) || !File.Exists(freshPath) || current.Contains(stalePath))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(stalePath);
+            if (!text.Contains(GeneratedScriptMarker, StringComparison.Ordinal)
+                || text.Contains($"call \"%~dp0{fresh}\"", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;   // написан руками или уже переходник
+            }
+
+            var backupDir = Path.Combine(root, ConfigStore.PortableDirectoryName, "BatchBackups");
+            Directory.CreateDirectory(backupDir);
+            File.Copy(stalePath, Path.Combine(backupDir, $"{stale}.{DateTime.Now:yyyyMMdd-HHmmss}.old"), overwrite: true);
+            File.WriteAllText(stalePath,
+                $"@echo off\r\nrem {GeneratedScriptMarker}: legacy {stale}, the package now runs via {fresh}.\r\n" +
+                $"call \"%~dp0{fresh}\" %*\r\n",
+                Encoding.ASCII);
+            log($"  старый {stale} теперь просто вызывает {fresh} (оригинал — в .portable\\BatchBackups)");
+            retired++;
+        }
+
+        return retired;
     }
 
     // Запускатели, рабочие папки и пути .bat-файлов, указывающие внутрь старых разделов.
