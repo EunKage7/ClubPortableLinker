@@ -1846,3 +1846,26 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - xUnit 298/298, autotest Max 28/28 (VLC живьём).
 - Известно, не трогаем: `ProgramData\Battle.net_components` в старом пакете — сирота,
   ссылку на неё линкер не делает намеренно (служба Blizzard пересоздаёт).
+
+### 18.12 (2) — список лаунчеров клуба: чистый ПК + пути к играм
+Каждый пакет: установка → сборка → `--rollback-drill --clean-pc` (сносит службы и ветки
+установщика вне пакета, снимает ссылки, Run.bat как на новом ПК, ждёт окно) → `--diff-package`.
+- **GTA V для Majestic / RAGE MP / Rockstar.** `GtaLocatorLines`: PreRun ищет GTA на D:–G:
+  (OnlineGames, Online Games, Games, Steam/SteamLibrary, Epic Games, Rockstar Games, корень;
+  Legacy и Enhanced) и пишет `HKLM\…\Rockstar Games\Grand Theft Auto V` с нужным значением:
+  `InstallFolder` / `InstallFolderSteam` (+ `GTAV\InstallFolderSteam`) / `InstallFolderEpic`
+  (по `.egstore`). Блок вставляется маркером `rem >>> GTA V`, повторная сборка его заменяет.
+  RAGE MP берёт `%GTA_DIR%`, если своих путей не нашёл. Тесты гоняют батник по-настоящему.
+- **Majestic** — новое правило: `%LOCALAPPDATA%\MajesticLauncher` + `%APPDATA%\majestic-launcher`
+  (gtaPath в prefs, создаётся при первом запуске — теперь в пакете сразу) + `HKCU\…\MAJESTIC-LAUNCHER`.
+  Живьём: репетиция OK, ключ Rockstar прописан с D:\OnlineGames. Лаунчер сверяет папку
+  по GTA5.exe + .bin + steam_api64/EOSSDK, так что без настоящей GTA просит «Выбрать папку» — норма.
+- **War Thunder** — правило: лаунчер = папка игры (`%LOCALAPPDATA%\WarThunder`, докачка ~25 ГБ
+  идёт прямо в пакет), My Games, ProgramData\Gaijin, LOCALAPPDATA\Gaijin, `HKCU\…\Gaijin`.
+  Пустые папки не линкуются. Репетиция OK, diff чистый.
+- **Minecraft (MSI)** — правило: лаунчер + `%APPDATA%\.minecraft` (игра/профили/вход), `HKCU\…\Mojang`.
+  Репетиция OK, diff чистый.
+- Репетиция OK: EVE, Wargaming, DeltaForce (миниlоадер). Arena Breakout — пакет откатан (не нужен).
+- diff-package больше не зовёт «новым» компоненты ОС (Microsoft.NET) и Battle.net_components;
+  «net» — стоп-слово токенов (Wargaming.net цеплял всё `*.net`).
+- GameLoop: NSIS-установщик игнорирует `/S` (окно TGBDownloader ждёт клика) — нужен GUI-проход.

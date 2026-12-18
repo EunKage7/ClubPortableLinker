@@ -300,6 +300,14 @@ public static class PackageVerifier
 
                 // Ссылка стоит правильно, но данных в пакете нет — вот это уже настоящая
                 // беда: программа пойдёт по ссылке в пустоту.
+                // Папки настроек, которые лаунчер наполняет при первом запуске (Majestic, Minecraft),
+                // правило кладёт в пакет заранее пустыми — так первая же игра ляжет в пакет. Пустая
+                // папка пакета для них — норма, а не «программа не найдёт файлов».
+                if (!dataInPackage && Directory.Exists(target) && AutoPortableBuilder.IsFirstRunFolder(source))
+                {
+                    continue;
+                }
+
                 if (!dataInPackage)
                 {
                     issues.Add(Error("link_target_missing",

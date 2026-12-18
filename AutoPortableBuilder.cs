@@ -87,7 +87,7 @@ public static partial class AutoPortableBuilder
     internal static readonly string[] TokenStopWords =
     [
         "program", "files", "launcher", "setup", "installer", "app", "game", "games",
-        "client", "online", "service", "services", "x64", "x86",
+        "client", "online", "service", "services", "x64", "x86", "net",
         // Родовые слова В НАЗВАНИЯХ ЛАУНЧЕРОВ. Живой случай: «Ubisoft Connect» тащил в пакет
         // COM-классы Office — `MsoTDAddin.Connect` и `MSOLAPUI140.ConnectDialog`: точка
         // считается границей слова, и «Connect» совпадал честно. Run.bat импортирует ВСЕ .reg
@@ -766,7 +766,10 @@ public static partial class AutoPortableBuilder
 
         // Run.bat зовёт PortablePreRun.bat, только если тот был при его сборке. Пакет, у
         // которого PreRun появился сейчас (службы), без пересборки Run.bat их не увидит.
-        if (changed.Count == 0 && apply && servicesAdded > 0 && !RunBatCallsPreRun(root))
+        // То же для PreRun, который записало само правило (блок GTA V у Majestic): старый
+        // Run.bat без вызова PreRun его не выполнит.
+        var preRunWritten = File.Exists(Path.Combine(root, ".portable", "PortablePreRun.bat"));
+        if (changed.Count == 0 && apply && (servicesAdded > 0 || preRunWritten) && !RunBatCallsPreRun(root))
         {
             var rebuilt = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
             if (!rebuilt.Success)
@@ -776,7 +779,7 @@ public static partial class AutoPortableBuilder
             }
 
             PackageIntegrity.Write(root, log);
-            log("  Службы добавлены в запуск, Run.bat пересобран.");
+            log("  PreRun (службы/поиск игры) подключён к запуску, Run.bat пересобран.");
             return 1;
         }
 
@@ -1001,6 +1004,14 @@ public static partial class AutoPortableBuilder
             {
                 var full = Path.GetFullPath(directory).TrimEnd('\\');
                 if (!MatchesTokens(Path.GetFileName(full), enriched))
+                {
+                    continue;
+                }
+
+                // Компоненты ОС и чужих лаунчеров «новым» не бывают. Живой случай 18.12: пакет
+                // Wargaming(.net) получал в «новое» Microsoft.NET и Battle.net_components.
+                if (IsSystemComponentFolder(Path.GetFileName(full))
+                    || Path.GetFileName(full).Equals("Battle.net_components", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -1548,6 +1559,9 @@ public static partial class AutoPortableBuilder
         if (IsRsiLauncher(profile, paths) && AddRsiLauncherRules(profile, paths, portableRoot, log)) { confirmed.Add("RSI"); }
         if (IsRageMp(profile, paths) && AddRageMpRules(profile, paths, portableRoot, log)) { confirmed.Add("RAGEMP"); }
         if (IsArizonaLauncher(profile, paths) && AddArizonaLauncherRules(profile, paths, portableRoot, log)) { confirmed.Add("Arizona"); }
+        if (IsMajestic(profile, paths) && AddMajesticRules(profile, paths, portableRoot, log)) { confirmed.Add("Majestic"); }
+        if (IsGaijin(profile, paths) && AddGaijinRules(profile, paths, log)) { confirmed.Add("Gaijin"); }
+        if (IsMinecraftLauncher(profile, paths) && AddMinecraftRules(profile, paths, log)) { confirmed.Add("Minecraft"); }
         if (IsSteam(profile, paths) && AddSteamRules(profile, paths, log)) { confirmed.Add("Steam"); }
         if (IsRiot(profile, paths) && AddRiotRules(profile, paths, log)) { confirmed.Add("Riot"); }
         if (IsFaceit(profile, paths) && AddFaceitRules(profile, paths, log)) { confirmed.Add("FACEIT"); }
@@ -2153,6 +2167,243 @@ public static partial class AutoPortableBuilder
         log($"  PortablePreRun.bat: добавлено строк {block.Count - 2}.");
     }
 
+    // Вставить/заменить именованный блок в PortablePreRun.bat (между маркерами) — повторная
+    // сборка/обновление профиля не плодит копии. Блок встаёт перед последним «exit /b 0».
+    internal static void UpsertPreRunBlock(string portableRoot, string marker, IReadOnlyList<string> lines, Action<string> log)
+    {
+        var dir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "PortablePreRun.bat");
+        var begin = $"rem >>> {marker}";
+        var end = $"rem <<< {marker}";
+
+        var existing = File.Exists(path) ? File.ReadAllLines(path).ToList() : ["@echo off", "exit /b 0"];
+        var from = existing.FindIndex(l => l.Trim() == begin);
+        var to = existing.FindIndex(l => l.Trim() == end);
+        if (from >= 0 && to >= from)
+        {
+            existing.RemoveRange(from, to - from + 1);
+        }
+
+        var block = new List<string> { begin };
+        block.AddRange(lines);
+        block.Add(end);
+
+        var exitAt = existing.FindLastIndex(l => l.Trim().Equals("exit /b 0", StringComparison.OrdinalIgnoreCase));
+        if (exitAt >= 0)
+        {
+            existing.InsertRange(exitAt, block);
+        }
+        else
+        {
+            existing.AddRange(block);
+            existing.Add("exit /b 0");
+        }
+
+        File.WriteAllLines(path, existing, new UTF8Encoding(false));
+        log($"  PortablePreRun.bat: блок «{marker}» ({lines.Count} строк).");
+    }
+
+    // Где на игровом диске клуба лежит GTA V. Магазины кладут её по-разному (Steam —
+    // steamapps\common, Epic — своя папка с .egstore, Rockstar — своя), а клубы — в свои папки
+    // (D:\OnlineGames, D:\Online Games, D:\Games). Лаунчеры RP-серверов (Majestic, RAGE MP)
+    // ищут игру в реестре Rockstar (InstallFolder / InstallFolderEpic / InstallFolderSteam);
+    // на чистом ПК этих ключей нет — и лаунчер «не видит» игру, хотя она лежит на D:.
+    internal static readonly string[] GtaCandidateFolders =
+    [
+        @"OnlineGames\Grand Theft Auto V", @"OnlineGames\GTAV", @"OnlineGames\GTA V", @"OnlineGames\GTA5",
+        @"Online Games\Grand Theft Auto V", @"Online Games\GTAV", @"Online Games\GTA V",
+        @"Games\Grand Theft Auto V", @"Games\GTAV", @"Games\GTA V", @"Games\GTA5",
+        @"Steam\steamapps\common\Grand Theft Auto V", @"SteamLibrary\steamapps\common\Grand Theft Auto V",
+        @"Steam\steamapps\common\Grand Theft Auto V Enhanced", @"SteamLibrary\steamapps\common\Grand Theft Auto V Enhanced",
+        @"Epic Games\GTAV", @"Epic Games\GTAVEnhanced",
+        @"Rockstar Games\Grand Theft Auto V", @"Rockstar Games\Grand Theft Auto V Enhanced",
+        @"Grand Theft Auto V", @"GTAV", @"GTA5"
+    ];
+
+    // Строки для PortablePreRun.bat: найти GTA V (GTA5.exe или GTA5_Enhanced.exe) на D:/E:/F:,
+    // определить магазин и прописать ключи Rockstar, по которым её находят лаунчеры. Итог —
+    // в %GTA_DIR% (пусто, если игры нет) для правил, которым путь нужен ещё куда-то.
+    internal static IReadOnlyList<string> GtaLocatorLines(IEnumerable<string>? roots = null, string rockstarKey = @"HKLM\SOFTWARE\WOW6432Node\Rockstar Games")
+    {
+        var list = string.Join(" ", GtaCandidateFolders.Select(f => $"\"{f}\""));
+        var drives = string.Join(" ", (roots ?? ["D:", "E:", "F:", "G:"]).Select(r => $"\"{r.TrimEnd('\\')}\""));
+        return
+        [
+            "rem Find GTA V on the games disk and register it for launchers (Majestic, RAGE MP, Rockstar).",
+            "set \"GTA_DIR=\"",
+            $"for %%r in ({drives}) do for %%s in ({list}) do if not defined GTA_DIR if exist \"%%~r\\%%~s\\GTA5.exe\" set \"GTA_DIR=%%~r\\%%~s\"",
+            $"for %%r in ({drives}) do for %%s in ({list}) do if not defined GTA_DIR if exist \"%%~r\\%%~s\\GTA5_Enhanced.exe\" set \"GTA_DIR=%%~r\\%%~s\"",
+            "if not defined GTA_DIR goto :gta_done",
+            $"set \"GTA_KEY={rockstarKey}\\Grand Theft Auto V\"",
+            "set \"GTA_VALUE=InstallFolder\"",
+            // Без пайпа: в «echo | find && set» set выполняется в дочернем cmd и значение теряется.
+            "if /i not \"%GTA_DIR:steamapps=%\"==\"%GTA_DIR%\" set \"GTA_VALUE=InstallFolderSteam\"",
+            "if exist \"%GTA_DIR%\\.egstore\\\" set \"GTA_VALUE=InstallFolderEpic\"",
+            "reg add \"%GTA_KEY%\" /v %GTA_VALUE% /t REG_SZ /d \"%GTA_DIR%\" /f >nul 2>nul",
+            $"if /i \"%GTA_VALUE%\"==\"InstallFolderSteam\" reg add \"{rockstarKey}\\GTAV\" /v InstallFolderSteam /t REG_SZ /d \"%GTA_DIR%\" /f >nul 2>nul",
+            ":gta_done"
+        ];
+    }
+
+    private static bool IsGaijin(AppProfile profile, IEnumerable<string> paths)
+    {
+        return MatchesAppName(profile.Name, "War Thunder", "WarThunder", "Gaijin")
+            || paths.Any(path => HasPathSegment(path, "WarThunder") || HasPathSegment(path, "War Thunder"));
+    }
+
+    // War Thunder (Gaijin). Проверено живьём 18.12: установщик кладёт лаунчер в
+    // %LOCALAPPDATA%\WarThunder, и ЭТА ЖЕ папка — папка игры (launcher.exe сразу начинает
+    // качать ~25 ГБ туда же). Настройки и сейвы — Documents\My Games\WarThunder, кэш загрузок —
+    // ProgramData\WarThunder и ProgramData\Gaijin. Если клуб поставил игру на игровой диск
+    // (D:\OnlineGames\War Thunder) — её не трогаем, переносим только настройки.
+    private static bool AddGaijinRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var exe = FindNamedExe(profile, paths, "launcher.exe", [Path.Combine(local, "WarThunder")]);
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "gaijin_downloader.exe")))
+        {
+            return false;
+        }
+
+        var gameDir = Path.GetDirectoryName(exe)!;
+        var systemDrive = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        if (gameDir.StartsWith(systemDrive, StringComparison.OrdinalIgnoreCase))
+        {
+            AddKnownDirectoryLink(profile, gameDir, log);
+        }
+        else
+        {
+            log($"War Thunder: игра уже на игровом диске ({gameDir}) — в пакет идут только настройки.");
+        }
+
+        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        foreach (var dir in new[]
+                 {
+                     Path.Combine(programData, "WarThunder"),
+                     Path.Combine(programData, "Gaijin"),
+                     Path.Combine(local, "Gaijin"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "WarThunder")
+                 })
+        {
+            // Пустую папку не линкуем: ссылка в пустую папку пакета — ошибка проверки, а лаунчер
+            // создаст её сам (живой случай 18.12: ProgramData\WarThunder 0 Б).
+            if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any())
+            {
+                AddKnownDirectoryLink(profile, dir, log);
+            }
+        }
+
+        if (!profile.AllBatches().Any())
+        {
+            profile.Batches.Add(new BatchRule
+            {
+                Name = string.IsNullOrWhiteSpace(profile.Name) ? "War Thunder" : profile.Name,
+                Path = @"{portableRoot}\Run.bat",
+                TargetExe = exe,
+                Arguments = "%*",
+                WorkingDirectory = gameDir
+            });
+        }
+
+        log("War Thunder: лаунчер/игра + настройки (My Games), кэш загрузок (ProgramData).");
+        return true;
+    }
+
+    private static bool IsMinecraftLauncher(AppProfile profile, IEnumerable<string> paths)
+    {
+        // TLauncher живёт в той же .minecraft, но это другой лаунчер: официальный по умолчанию
+        // из Program Files (x86) ему в пакет тащить нельзя.
+        if (MatchesAppName(profile.Name, "TLauncher") || paths.Any(path => path.Contains("TLauncher", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return MatchesAppName(profile.Name, "Minecraft")
+            || paths.Any(path => HasPathSegment(path, "Minecraft Launcher"));
+    }
+
+    // Официальный Minecraft Launcher (MSI, не Store-версия). Проверено живьём 18.12: сам лаунчер —
+    // Program Files (x86)\Minecraft Launcher, а ВСЁ остальное — игра, версии, профили, вход,
+    // путь к игре (launcher_profiles.json → gameDir) — в %APPDATA%\.minecraft, которая появляется
+    // при первом запуске. Без неё на чистом ПК лаунчер «как новый» и игру качает заново.
+    private static bool AddMinecraftRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
+    {
+        var x86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var exe = FindNamedExe(profile, paths, "MinecraftLauncher.exe", [Path.Combine(x86, "Minecraft Launcher")]);
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            return false;
+        }
+
+        var launcherDir = Path.GetDirectoryName(exe)!;
+        AddKnownDirectoryLink(profile, launcherDir, log);
+        var gameData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft");
+        Directory.CreateDirectory(gameData);   // ещё не запускали — первая же игра ляжет в пакет
+        AddKnownDirectoryLink(profile, gameData, log);
+
+        if (!profile.AllBatches().Any())
+        {
+            profile.Batches.Add(new BatchRule
+            {
+                Name = string.IsNullOrWhiteSpace(profile.Name) ? "Minecraft" : profile.Name,
+                Path = @"{portableRoot}\Run.bat",
+                TargetExe = exe,
+                Arguments = "%*",
+                WorkingDirectory = launcherDir
+            });
+        }
+
+        log("Minecraft: лаунчер + %APPDATA%\\.minecraft (игра, профили, вход). TLauncher живёт в той же .minecraft — двум пакетам её не делить.");
+        return true;
+    }
+
+    private static bool IsMajestic(AppProfile profile, IEnumerable<string> paths)
+    {
+        return MatchesAppName(profile.Name, "Majestic")
+            || paths.Any(path => HasPathSegment(path, "MajesticLauncher") || HasPathSegment(path, "majestic-launcher"));
+    }
+
+    // Majestic RP (Electron, GTA V RP). Проверено живьём 18.12:
+    //  • бинари — %LOCALAPPDATA%\MajesticLauncher (NSIS per-user);
+    //  • настройки и вход — %APPDATA%\majestic-launcher (prefs.latest.json: gtaPath, gtaPlatform),
+    //    папка появляется при ПЕРВОМ запуске — без неё на чистом ПК лаунчер «новый»;
+    //  • HKCU\Software\MAJESTIC-LAUNCHER — мелочи установщика;
+    //  • игру ищет сам по реестру Rockstar/Steam/Epic → перед запуском прописываем найденную
+    //    на игровом диске GTA V (GtaLocatorLines).
+    private static bool AddMajesticRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, Action<string> log)
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var binaries = Path.Combine(local, "MajesticLauncher");
+        var exe = Path.Combine(binaries, "Majestic Launcher.exe");
+        if (!File.Exists(exe))
+        {
+            return false;
+        }
+
+        AddKnownDirectoryLink(profile, binaries, log);
+        var settings = Path.Combine(roaming, "majestic-launcher");
+        Directory.CreateDirectory(settings);   // ещё не запускали — пусть первая же настройка ляжет в пакет
+        AddKnownDirectoryLink(profile, settings, log);
+
+        if (!profile.AllBatches().Any())
+        {
+            profile.Batches.Add(new BatchRule
+            {
+                Name = string.IsNullOrWhiteSpace(profile.Name) ? "Majestic" : profile.Name,
+                Path = @"{portableRoot}\Run.bat",
+                TargetExe = exe,
+                Arguments = "%*",
+                WorkingDirectory = binaries
+            });
+        }
+
+        UpsertPreRunBlock(portableRoot, "GTA V", GtaLocatorLines(), log);
+        log("Majestic: бинари + настройки (%APPDATA%\\majestic-launcher), GTA V на игровом диске прописывается в реестр Rockstar перед запуском.");
+        return true;
+    }
+
     private static bool AddBlueStacksRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, Action<string> log)
     {
         var programFiles = FindBlueStacksProgramFiles(profile, paths);
@@ -2559,6 +2810,7 @@ exit /b 0
 
         shareRoot = NormalizeShareRoot(shareRoot);
         var preRunPath = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
+        var gtaLocatorBlock = string.Join("\r\n", GtaLocatorLines());
         var batch = $$"""
 @echo off
 setlocal EnableExtensions
@@ -2596,6 +2848,8 @@ for %%a in (%*) do (
 if not defined gamepath if exist "%gtasteam%\GTA5.exe" set "gamepath=%gtasteam%"
 if not defined gamepath if exist "%gtaepic%\GTA5.exe" set "gamepath=%gtaepic%"
 if not defined gamepath if exist "%gtarockstar%\GTA5.exe" set "gamepath=%gtarockstar%"
+{{gtaLocatorBlock}}
+if not defined gamepath if defined GTA_DIR set "gamepath=%GTA_DIR%"
 
 if defined gamepath (
   reg add "HKCU\SOFTWARE\RAGE-MP" /v game_v_path /t REG_SZ /d "%gamepath%" /f >nul 2>nul
@@ -3305,6 +3559,16 @@ exit /b 0
         }
     }
 
+    // Папки, которые лаунчер создаёт и наполняет при первом запуске; правила берут их в пакет
+    // заранее (пустыми), поэтому проверка не считает пустую папку пакета ошибкой.
+    internal static readonly string[] FirstRunFolders = ["majestic-launcher", ".minecraft"];
+
+    internal static bool IsFirstRunFolder(string path)
+    {
+        var name = Path.GetFileName(path.TrimEnd('\\'));
+        return FirstRunFolders.Contains(name, StringComparer.OrdinalIgnoreCase);
+    }
+
     internal static bool IsSelfHealingFolder(string path)
     {
         var name = Path.GetFileName(path.TrimEnd('\\'));
@@ -3554,6 +3818,21 @@ exit /b 0
             {
                 ExportRegistryKey(profile, portableRoot, key, log);
             }
+        }
+
+        if (confirmed.Contains("Gaijin"))
+        {
+            ExportRegistryKey(profile, portableRoot, @"HKEY_CURRENT_USER\SOFTWARE\Gaijin", log);
+        }
+
+        if (confirmed.Contains("Minecraft"))
+        {
+            ExportRegistryKey(profile, portableRoot, @"HKEY_CURRENT_USER\SOFTWARE\Mojang", log);
+        }
+
+        if (confirmed.Contains("Majestic"))
+        {
+            ExportRegistryKey(profile, portableRoot, @"HKEY_CURRENT_USER\SOFTWARE\MAJESTIC-LAUNCHER", log);
         }
 
         if (confirmed.Contains("DaVinci"))
