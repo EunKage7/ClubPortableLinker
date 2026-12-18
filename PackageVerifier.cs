@@ -112,6 +112,26 @@ public static class PackageVerifier
             issues.Add(Warning("integrity_unavailable", "Не удалось проверить целостность: " + ex.Message, fullPackagePath));
         }
 
+        // Ссылки-сироты: junction в системной папке ведёт внутрь этого пакета, но в манифесте его
+        // нет — остался от прежней сборки. Живой случай 18.12: C:\Program Files\EA Games смотрел
+        // в D:\Programs\EA\ProgramFiles\EA Games (старая раскладка, папки уже нет), и EA app
+        // ставил игры по умолчанию в никуда.
+        try
+        {
+            foreach (var (orphan, target) in FindOrphanLinks(ConfigStore.Load(fullPackagePath).Profiles, ConfigStore.ResolvePortableRoot(fullPackagePath)))
+            {
+                issues.Add(Warning("link_orphan",
+                    Directory.Exists(target)
+                        ? $"Ссылка ведёт в пакет, но в манифесте её нет (осталась от прежней сборки): {orphan} -> {target}"
+                        : $"Ссылка-сирота ведёт в несуществующую папку пакета: {orphan} -> {target}. Программа, которая пишет туда, упадёт. Снять: rmdir \"{orphan}\" (удаляет только ссылку).",
+                    orphan));
+            }
+        }
+        catch
+        {
+            // проверка-подсказка; без прав на чтение системных папок просто молчим
+        }
+
         // Пустой пакет — не «исправный». Профиль без единой ссылки, .reg и запуска не делает
         // на клиенте ничего, но проверка называла его OK: раздать такой пакет по клубу можно,
         // а работать он не будет. Отдельно ловим профиль без имени — с ним вердикт печатался
@@ -749,6 +769,90 @@ public static class PackageVerifier
     private static bool IsReparsePoint(string path)
     {
         return PathExists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    }
+
+    // Верхний уровень системных корней, куда пакеты ставят ссылки.
+    private static IEnumerable<string> OrphanScanRoots()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            local,
+            Path.Combine(local, "Programs"),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\"
+        }.Where(r => r.Length > 0 && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Ссылки всех сборок пакета (в пакете их может быть несколько) — не сироты.
+    internal static List<(string Source, string Target)> FindOrphanLinks(IEnumerable<AppProfile> profiles, string portableRoot)
+    {
+        var root = Path.GetFullPath(portableRoot).TrimEnd('\\') + "\\";
+        var known = profiles.SelectMany(profile => profile.AllLinks()
+            .Select(link => { try { return Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\'); } catch { return ""; } }))
+            .Where(p => p.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = new List<(string, string)>();
+        foreach (var scanRoot in OrphanScanRoots())
+        {
+            IEnumerable<string> dirs;
+            try { dirs = Directory.EnumerateDirectories(scanRoot).ToList(); }
+            catch { continue; }
+
+            foreach (var dir in dirs)
+            {
+                try
+                {
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0 || known.Contains(dir.TrimEnd('\\')))
+                    {
+                        continue;
+                    }
+
+                    var target = ResolveLinkTarget(dir);
+                    if (target is null)
+                    {
+                        continue;
+                    }
+
+                    var full = Path.GetFullPath(target).TrimEnd('\\') + "\\";
+                    // Ссылка на сам корень пакета — способ его открыть, а не данные программы.
+                    // Цель внутри вложенного пакета (у него свой .portable) — не наша сирота.
+                    if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                        && !full.Equals(root, StringComparison.OrdinalIgnoreCase)
+                        && !InsideNestedPackage(full, root))
+                    {
+                        result.Add((dir, target));
+                    }
+                }
+                catch
+                {
+                    // недоступная папка — не наша
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static bool InsideNestedPackage(string target, string root)
+    {
+        var dir = Path.GetDirectoryName(target.TrimEnd('\\'));
+        while (!string.IsNullOrEmpty(dir) && (dir.TrimEnd('\\') + "\\").Length > root.Length)
+        {
+            if (File.Exists(Path.Combine(dir, ConfigStore.PortableDirectoryName, "manifest.json")))
+            {
+                return true;
+            }
+
+            dir = Path.GetDirectoryName(dir);
+        }
+
+        return false;
     }
 
     internal static string? ResolveLinkTarget(string path)

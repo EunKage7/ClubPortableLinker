@@ -272,6 +272,15 @@ public static class Cli
                 return PackageLayout.MigrateAndApply(layoutFolder, force, output.WriteLine) ? 0 : 2;
             }
 
+            // Ссылки в пакет, которых нет в манифесте (хвосты прежней сборки): живые — в манифест,
+            // мёртвые — снять. Без --apply только показывает; код 2 = есть что делать.
+            if (args.Contains("--adopt-orphans", StringComparer.OrdinalIgnoreCase))
+            {
+                var orphanFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --adopt-orphans.");
+                return OrphanLinks.Adopt(orphanFolder, args.Contains("--apply", StringComparer.OrdinalIgnoreCase), output.WriteLine) == 2 ? 2 : 0;
+            }
+
             // Починить запускатели, указывающие в версионную папку (patch\13225, 1.2.3).
             // Без --apply только показывает; код 2 = есть что чинить.
             if (args.Contains("--refresh-launcher", StringComparer.OrdinalIgnoreCase))
@@ -1080,7 +1089,7 @@ public static class Cli
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
-        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--relayout", "--refresh-profile",
+        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
         "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
@@ -1215,6 +1224,7 @@ public static class Cli
         output.WriteLine("Игры внутри платформы (Ubisoft/EA/Battle.net помнят их в РЕЕСТРЕ — на клиенте он откатывается):");
         output.WriteLine(@"  ClubPortableLinker.exe --reseal --package ""D:\Programs\EA""   (пересчитать целостность после ручной правки)");
         output.WriteLine(@"  ClubPortableLinker.exe --refresh-profile --package ""D:\Programs\BlueStacks"" --apply   (обновить правила запуска старого пакета)");
+        output.WriteLine(@"  ClubPortableLinker.exe --adopt-orphans --package ""D:\Programs\Epic"" --apply   (ссылки в пакет, которых нет в манифесте: живые взять, мёртвые снять)");
         output.WriteLine(@"  ClubPortableLinker.exe --audit-ready --package ""D:\Programs\RAGEMP""   (хватит ли пакету библиотек на ЧИСТОМ ПК; код 2 = не хватит)");
         output.WriteLine(@"  ClubPortableLinker.exe --profiles                                       (профили-файлы из папки profiles рядом с exe)");
         output.WriteLine(@"  ClubPortableLinker.exe --export-profile --package ""D:\Programs\MyApp""  (выгрузить рецепт пакета в файл — правится без пересборки)");

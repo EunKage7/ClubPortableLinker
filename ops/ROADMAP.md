@@ -1869,3 +1869,33 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - diff-package больше не зовёт «новым» компоненты ОС (Microsoft.NET) и Battle.net_components;
   «net» — стоп-слово токенов (Wargaming.net цеплял всё `*.net`).
 - GameLoop: NSIS-установщик игнорирует `/S` (окно TGBDownloader ждёт клика) — нужен GUI-проход.
+
+### 18.12 (3) — у каждого лаунчера свой путь к играм; службы в Common Files; сироты
+- **Библиотека игр на игровом диске.** `AutoPortableBuilder.Libraries.cs`: PreRun находит
+  библиотеку (своя папка лаунчера → OnlineGames / Online Games / Games на D:–G:) и зовёт
+  маленький `.portable\Library-<id>.ps1`, который правит конфиг лаунчера в его же формате.
+  Меняется только путь, который пустой / на C: / ведёт в несуществующую папку. Проверено
+  живьём на этом ПК (игры клуба лежат в `D:\Games`):
+  - EA `machine.ini` downloadinplacedir: `C:\Program Files\EA Games\` (висящая ссылка) → `D:\Games\`;
+  - Epic `GameUserSettings.ini` [Launcher] DefaultAppInstallLocation: не было → `D:\Games`;
+  - EVE `launcher-data.json` shared-cache: `C:\Fenris Creations\EVE` → `D:\Games\EVE`;
+  - Ubisoft `settings.yaml` и Battle.net `Battle.net.config` уже стояли на `D:/Games` — не тронуты.
+- **LoadingBay (NetEase, Once Human)** — новое правило: Program Files\LoadingBay + служба из
+  Common Files\LoadingBay (ServicesPreRun регистрирует) + ProgramData\LoadingBayService +
+  LOCALAPPDATA\LoadingBay; PreRun ставит `HKCU\…\LoadingBayInstaller\setting\defaultGamePath`
+  (по умолчанию `C:/Loading Bay Games`) и `game\23\InstallPath`, если Once Human уже в библиотеке.
+- **Common Files** теперь в снимке: новые папки вендоров (службы, EOS) берутся как в Program Files
+  (снимок старой версии без этого корня не даёт ложных «новых»).
+- **Репетиция** не сравнивает с .reg значения, которые PreRun сам пишет `reg add`-ом (путь
+  библиотеки, ключи GTA) — они намеренно под диск этого ПК.
+- **Сироты:** verify предупреждает `link_orphan` (junction в пакет, которого нет в манифесте);
+  `--adopt-orphans --apply`: живые — в манифест (потом `--relayout`), мёртвые — снять. Живьём:
+  EA `C:\Program Files\EA Games` (в никуда) снята; Epic `Program Files (x86)\Epic Games`
+  (Epic Online Services, 1,4 ГБ) взята и переложена в Data\. Обе VERIFY OK.
+- Minecraft: + `%LOCALAPPDATA%\Mojang` (productLibraryDir). Rockstar: блок GTA V в PreRun.
+- refresh пересобирает Run.bat, если PreRun появился, а старый Run.bat его не зовёт (EVE).
+- Ложная тревога, записать: bash/PowerShell этого приложения видят AppData через MSIX-копию;
+  настоящие ссылки проверять только процессом, запущенным через explorer.
+- В пакете EPIC остался мёртвый `Local\Epic Games` (120 МБ, ни к чему не привязан) — не трогал.
+- Не установлены и ждут установщиков/GUI: HoYoPlay, Kuro, GameLoop (TGBDownloader ждёт клика),
+  4game, TLauncher, BDO, ICCup, Astrum, NextRP, BFME.

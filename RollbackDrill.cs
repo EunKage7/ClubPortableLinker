@@ -309,7 +309,7 @@ public static partial class RollbackDrill
         // лаунчер находит игру. Живой случай ровно такой: игра «установлена», но невидима.
         foreach (var key in registryKeys)
         {
-            var (ok, detail) = VerifyKeyMatchesPackage(key, profile, drillDir);
+            var (ok, detail) = VerifyKeyMatchesPackage(key, profile, drillDir, PreRunManagedValues(portableRoot));
             checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail));
         }
 
@@ -564,7 +564,67 @@ public static partial class RollbackDrill
     // Сверяем ветку в реестре с тем, что лежит в .reg пакета: каждое значение из пакета
     // должно присутствовать в системе с тем же содержимым. Лишнее в системе не мешает —
     // лаунчер дописывает своё, и требовать побайтного равенства значило бы ложные провалы.
-    private static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir)
+    // Значения, которые PortablePreRun.bat сам пишет через «reg add» (путь библиотеки игр,
+    // ключи Rockstar для GTA и т.п.). Они НАМЕРЕННО отличаются от снимка сборочного ПК —
+    // PreRun подставляет игровой диск этого ПК, поэтому сверять их с .reg нельзя.
+    // Имя значения через переменную (%GTA_VALUE%) — под управлением вся ветка («*»).
+    internal static HashSet<string> PreRunManagedValues(string portableRoot)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var path = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
+        string text;
+        try
+        {
+            text = File.Exists(path) ? File.ReadAllText(path) : "";
+        }
+        catch
+        {
+            return result;
+        }
+
+        foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
+                     text, "^[ \\t]*(?:if [^\\r\\n]*?)?reg\\s+add\\s+\"([^\"]+)\"\\s+/v\\s+(\"[^\"]*\"|\\S+)",
+                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline))
+        {
+            var key = ExpandHive(SubstituteSetVariables(match.Groups[1].Value, text).TrimEnd('\\'));
+            if (key.Contains('%'))
+            {
+                continue;   // ключ не вычислить без запуска — не гадаем
+            }
+
+            var name = match.Groups[2].Value.Trim('"');
+            result.Add(key + "|" + (name.Contains('%') ? "*" : name));
+        }
+
+        return result;
+    }
+
+    // %VAR% в ключе — из строк «set "VAR=значение"» того же PreRun (значение без переменных).
+    private static string SubstituteSetVariables(string value, string script)
+    {
+        return System.Text.RegularExpressions.Regex.Replace(value, "%([A-Za-z_][A-Za-z0-9_]*)%", m =>
+        {
+            var set = System.Text.RegularExpressions.Regex.Matches(
+                    script, "set\\s+\"" + m.Groups[1].Value + "=([^\"%]*)\"", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                .LastOrDefault();
+            return set is null ? m.Value : set.Groups[1].Value;
+        });
+    }
+
+    private static string ExpandHive(string key)
+    {
+        foreach (var (shortName, longName) in new[] { ("HKCU", "HKEY_CURRENT_USER"), ("HKLM", "HKEY_LOCAL_MACHINE"), ("HKCR", "HKEY_CLASSES_ROOT"), ("HKU", "HKEY_USERS") })
+        {
+            if (key.StartsWith(shortName + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                return longName + key[shortName.Length..];
+            }
+        }
+
+        return key;
+    }
+
+    private static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir, ISet<string>? managed = null)
     {
         var expected = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
@@ -622,6 +682,11 @@ public static partial class RollbackDrill
 
             foreach (var (name, value) in expectedValues)
             {
+                if (managed is not null && (managed.Contains(expectedKey + "|" + name) || managed.Contains(expectedKey + "|*")))
+                {
+                    continue;   // это значение ставит PreRun под диск этого ПК
+                }
+
                 if (!actualValues.TryGetValue(name, out var current))
                 {
                     return (false, $"нет значения «{name}» в {expectedKey}");

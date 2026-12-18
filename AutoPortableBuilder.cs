@@ -840,7 +840,10 @@ public static partial class AutoPortableBuilder
     {
         var services = FindProgramServices(profile);
         var scriptExists = File.Exists(Path.Combine(root, ConfigStore.PortableDirectoryName, ServicesPreRunFile));
-        if (services.Count == 0 && !scriptExists)
+        // PreRun мог появиться только что (блок библиотеки игр у EVE и др. без особого правила),
+        // а старый Run.bat его не зовёт — тогда Run.bat надо пересобрать и без служб.
+        var preRunNotCalled = File.Exists(Path.Combine(root, ConfigStore.PortableDirectoryName, "PortablePreRun.bat")) && !RunBatCallsPreRun(root);
+        if (services.Count == 0 && !scriptExists && !preRunNotCalled)
         {
             log("  особый профиль не распознан, служб у программы нет — обновлять нечего");
             return 0;
@@ -853,7 +856,11 @@ public static partial class AutoPortableBuilder
             return 1;
         }
 
-        WriteServicesPreRun(profile, root, log);
+        if (services.Count > 0 || scriptExists)
+        {
+            WriteServicesPreRun(profile, root, log);
+        }
+
         var written = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
         if (!written.Success)
         {
@@ -862,7 +869,7 @@ public static partial class AutoPortableBuilder
         }
 
         PackageIntegrity.Write(root, log);
-        log("  Службы добавлены в запуск, Run.bat пересобран.");
+        log("  PreRun (службы/библиотека игр) подключён к запуску, Run.bat пересобран.");
         return 1;
     }
 
@@ -1167,12 +1174,13 @@ public static partial class AutoPortableBuilder
         };
 
         var beforeMap = before.Directories.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
+        var deltaBeforeRoots = before.Directories.Select(e => e.Root).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidates = new List<string>();
         foreach (var entry in CaptureDirectories())
         {
-            if (beforeMap.ContainsKey(entry.Path))
+            if (beforeMap.ContainsKey(entry.Path) || SkipCommonFilesEntry(entry, deltaBeforeRoots))
             {
-                continue; // папка уже была до установки
+                continue; // папка уже была до установки (или Common Files, которого снимок не знал)
             }
 
             var full = Path.GetFullPath(entry.Path).TrimEnd('\\');
@@ -1561,6 +1569,7 @@ public static partial class AutoPortableBuilder
         if (IsArizonaLauncher(profile, paths) && AddArizonaLauncherRules(profile, paths, portableRoot, log)) { confirmed.Add("Arizona"); }
         if (IsMajestic(profile, paths) && AddMajesticRules(profile, paths, portableRoot, log)) { confirmed.Add("Majestic"); }
         if (IsGaijin(profile, paths) && AddGaijinRules(profile, paths, log)) { confirmed.Add("Gaijin"); }
+        if (IsLoadingBay(profile, paths) && AddLoadingBayRules(profile, paths, portableRoot, log)) { confirmed.Add("LoadingBay"); }
         if (IsMinecraftLauncher(profile, paths) && AddMinecraftRules(profile, paths, log)) { confirmed.Add("Minecraft"); }
         if (IsSteam(profile, paths) && AddSteamRules(profile, paths, log)) { confirmed.Add("Steam"); }
         if (IsRiot(profile, paths) && AddRiotRules(profile, paths, log)) { confirmed.Add("Riot"); }
@@ -1577,6 +1586,9 @@ public static partial class AutoPortableBuilder
         if (IsBattleState(profile, paths) && AddBattleStateRules(profile, paths, log)) { confirmed.Add("BattleState"); }
         if (IsVkPlay(profile, paths) && AddVkPlayRules(profile, paths, log)) { confirmed.Add("VKPlay"); }
         if (IsFourGame(profile, paths) && AddFourGameRules(profile, paths, log)) { confirmed.Add("4game"); }
+
+        // После всех правил: те могут переписать PortablePreRun.bat целиком.
+        AddLibraryPathBlocks(profile, paths, portableRoot, confirmed, log);
         return confirmed.Count > 0;
     }
 
@@ -2246,6 +2258,145 @@ public static partial class AutoPortableBuilder
         ];
     }
 
+    // Игровые диски клуба, на которых PreRun ищет библиотеки игр.
+    internal static readonly string[] GameDiskRoots = ["D:", "E:", "F:", "G:"];
+
+    // Общий поиск библиотеки игр на игровом диске: первая существующая папка из списка
+    // (если задан marker — только та, где он лежит). Итог — в %{variable}%, пусто, если
+    // ничего нет; тогда блок прыгает на :{label}_done и лаунчер остаётся при своём.
+    // Списки — константы кода, поэтому & ) % ! в пути не попадут.
+    internal static List<string> LibraryLocatorLines(
+        string label, string variable, IEnumerable<string> candidates, string? marker = null, IEnumerable<string>? roots = null)
+    {
+        var list = string.Join(" ", candidates.Select(f => $"\"{f}\""));
+        var drives = string.Join(" ", (roots ?? GameDiskRoots).Select(r => $"\"{r.TrimEnd('\\')}\""));
+        var probe = string.IsNullOrEmpty(marker) ? "\"%%~r\\%%~s\\\"" : $"\"%%~r\\%%~s\\{marker}\"";
+        return
+        [
+            $"set \"{variable}=\"",
+            // Папки — внешний цикл: своя папка лаунчера на E: важнее общей D:\Games.
+            $"for %%s in ({list}) do for %%r in ({drives}) do if not defined {variable} if exist {probe} set \"{variable}=%%~r\\%%~s\"",
+            $"if not defined {variable} goto :{label}_done"
+        ];
+    }
+
+    private static bool IsLoadingBay(AppProfile profile, IEnumerable<string> paths)
+    {
+        return MatchesAppName(profile.Name, "LoadingBay", "Loading Bay", "Once Human", "OnceHuman")
+            || paths.Any(path => HasPathSegment(path, "LoadingBay"));
+    }
+
+    // Папки, где клуб держит игры LoadingBay (NetEase: Once Human и др.). Своё имя лаунчера
+    // первым — потом общие клубные папки.
+    internal static readonly string[] LoadingBayLibraryFolders =
+    [
+        "Loading Bay Games", @"OnlineGames\Loading Bay Games", @"Online Games\Loading Bay Games",
+        "OnlineGames", "Online Games", "Games"
+    ];
+
+    // Игры LoadingBay, которым PreRun сразу прописывает папку, если она лежит в библиотеке.
+    // gameId из реестра лаунчера (live 18.12: Once Human = 23).
+    internal static readonly (int Id, string[] Folders)[] LoadingBayGames =
+    [
+        (23, ["Once Human", "OnceHuman", "ONCE HUMAN"])
+    ];
+
+    // Строки PreRun для LoadingBay: путь библиотеки (setting\defaultGamePath, по умолчанию
+    // C:/Loading Bay Games — на бездиске C: откатывается, и игра «пропадает») и папки
+    // известных игр (game\<id>\InstallPath). Лаунчер пишет пути через «/».
+    internal static IReadOnlyList<string> LoadingBayLibraryLines(
+        IEnumerable<string>? roots = null, string regRoot = @"HKCU\Software\LoadingBay\LoadingBayInstaller")
+    {
+        // Путь, выбранный клубом осознанно (не пустой, не на системном диске, папка есть), не
+        // трогаем — как у остальных лаунчеров. «tokens=2,*»: имя, тип, остальное — значение
+        // (в нём бывают пробелы).
+        var lines = new List<string>
+        {
+            "rem Point LoadingBay at the games disk (default is C:/Loading Bay Games), keep a deliberate choice.",
+            "set \"LB_LIB=\"",
+            "set \"LB_CUR=\"",
+            // Без пайпа в find: в PATH бывает GNU find (Git). Пустые строки for /f пропускает сам,
+            // skip=1 — строка с именем ветки, дальше — «имя тип значение».
+            $"for /f \"skip=1 tokens=2,*\" %%a in ('reg query \"{regRoot}\\setting\" /v defaultGamePath 2^>nul') do set \"LB_CUR=%%b\"",
+            // Подстановка %X:/=\% над НЕопределённой переменной ломает разбор всей строки (cmd
+            // обрывает батник) — поэтому сначала goto, подстановка только над определённой.
+            "if not defined LB_CUR goto :lb_find",
+            "set \"LB_CURW=%LB_CUR:/=\\%\"",
+            "if exist \"%LB_CURW%\\\" if /i not \"%LB_CUR:~0,2%\"==\"%SystemDrive%\" set \"LB_LIB=%LB_CURW%\"",
+            ":lb_find",
+            "if defined LB_LIB goto :lb_games"
+        };
+        lines.AddRange(LibraryLocatorLines("lb", "LB_LIB", LoadingBayLibraryFolders, roots: roots).Skip(1));
+        lines.Add("set \"LB_LIBF=%LB_LIB:\\=/%\"");
+        lines.Add($"reg add \"{regRoot}\\setting\" /v defaultGamePath /t REG_SZ /d \"%LB_LIBF%\" /f >nul 2>nul");
+        lines.Add(":lb_games");
+        lines.Add("set \"LB_LIBF=%LB_LIB:\\=/%\"");
+        foreach (var (id, folders) in LoadingBayGames)
+        {
+            var names = string.Join(" ", folders.Select(f => $"\"{f}\""));
+            var gameKey = $"{regRoot}\\game\\{id}";
+            lines.Add("set \"LB_GCUR=\"");
+            lines.Add($"for /f \"skip=1 tokens=2,*\" %%a in ('reg query \"{gameKey}\" /v InstallPath 2^>nul') do set \"LB_GCUR=%%b\"");
+            lines.Add("set \"LB_GAME=\"");
+            // Первое совпадение: ФС без учёта регистра, и «Once Human»/«ONCE HUMAN» — одна папка.
+            lines.Add($"for %%g in ({names}) do if not defined LB_GAME if exist \"%LB_LIB%\\%%~g\\\" set \"LB_GAME=%%~g\"");
+            lines.Add($"if not defined LB_GCUR goto :lb_g{id}");
+            lines.Add("set \"LB_GCURW=%LB_GCUR:/=\\%\"");
+            lines.Add("if exist \"%LB_GCURW%\\\" if /i not \"%LB_GCUR:~0,2%\"==\"%SystemDrive%\" set \"LB_GAME=\"");
+            lines.Add($":lb_g{id}");
+            lines.Add($"if defined LB_GAME reg add \"{gameKey}\" /v InstallPath /t REG_SZ /d \"%LB_LIBF%/%LB_GAME%\" /f >nul 2>nul");
+        }
+
+        lines.Add(":lb_done");
+        return lines;
+    }
+
+    // LoadingBay — лаунчер NetEase (Once Human). Проверено живьём 18.12: Inno-установщик
+    // ставит Program Files\LoadingBay (лаунчер, Qt+CEF), службу LoadingBayService в
+    // Program Files\Common Files\LoadingBay (AUTO_START — линкер её регистрирует сам через
+    // ServicesPreRun), при первом запуске — ProgramData\LoadingBayService и
+    // %LOCALAPPDATA%\LoadingBay. Настройки и пути игр — HKCU\Software\LoadingBay.
+    private static bool AddLoadingBayRules(AppProfile profile, IReadOnlyCollection<string> paths, string portableRoot, Action<string> log)
+    {
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var exe = FindNamedExe(profile, paths, "LoadingBayLauncher.exe", [Path.Combine(programFiles, "LoadingBay")]);
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            return false;
+        }
+
+        var launcherDir = Path.GetDirectoryName(exe)!;
+        AddKnownDirectoryLink(profile, launcherDir, log);
+        foreach (var dir in new[]
+                 {
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "LoadingBay"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LoadingBayService"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LoadingBay")
+                 })
+        {
+            if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any())
+            {
+                AddKnownDirectoryLink(profile, dir, log);
+            }
+        }
+
+        if (!profile.AllBatches().Any())
+        {
+            profile.Batches.Add(new BatchRule
+            {
+                Name = string.IsNullOrWhiteSpace(profile.Name) ? "LoadingBay" : profile.Name,
+                Path = @"{portableRoot}\Run.bat",
+                TargetExe = exe,
+                Arguments = "%*",
+                WorkingDirectory = launcherDir
+            });
+        }
+
+        UpsertPreRunBlock(portableRoot, "Game library", LoadingBayLibraryLines(), log);
+        log("LoadingBay: лаунчер + служба (Common Files) + данные, PreRun направляет библиотеку игр на игровой диск.");
+        return true;
+    }
+
     private static bool IsGaijin(AppProfile profile, IEnumerable<string> paths)
     {
         return MatchesAppName(profile.Name, "War Thunder", "WarThunder", "Gaijin")
@@ -2341,6 +2492,12 @@ public static partial class AutoPortableBuilder
         var gameData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft");
         Directory.CreateDirectory(gameData);   // ещё не запускали — первая же игра ляжет в пакет
         AddKnownDirectoryLink(profile, gameData, log);
+        // launcher_settings.json → productLibraryDir = %LOCALAPPDATA%\Mojang\products: туда лаунчер
+        // качает сами продукты (Java Edition, рантайм). Вне пакета — на бездиске качал бы заново
+        // после каждой перезагрузки (live 18.12: путь записан, папка ещё не создана).
+        var products = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mojang");
+        Directory.CreateDirectory(products);
+        AddKnownDirectoryLink(profile, products, log);
 
         if (!profile.AllBatches().Any())
         {
@@ -3561,7 +3718,7 @@ exit /b 0
 
     // Папки, которые лаунчер создаёт и наполняет при первом запуске; правила берут их в пакет
     // заранее (пустыми), поэтому проверка не считает пустую папку пакета ошибкой.
-    internal static readonly string[] FirstRunFolders = ["majestic-launcher", ".minecraft"];
+    internal static readonly string[] FirstRunFolders = ["majestic-launcher", ".minecraft", "Mojang"];
 
     internal static bool IsFirstRunFolder(string path)
     {
@@ -3818,6 +3975,11 @@ exit /b 0
             {
                 ExportRegistryKey(profile, portableRoot, key, log);
             }
+        }
+
+        if (confirmed.Contains("LoadingBay"))
+        {
+            ExportRegistryKey(profile, portableRoot, @"HKEY_CURRENT_USER\SOFTWARE\LoadingBay", log);
         }
 
         if (confirmed.Contains("Gaijin"))
@@ -4871,6 +5033,9 @@ exit /b 0
         var beforeMap = before.Directories.ToDictionary(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
         var changed = new List<string>();
         var after = CaptureDirectories();
+        // Снимок «до», снятый старой версией, Common Files не содержит — тогда все его папки
+        // показались бы новыми. Корень сравниваем, только если он был в снимке «до».
+        var beforeRoots = before.Directories.Select(entry => entry.Root).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in after)
         {
@@ -4900,8 +5065,14 @@ exit /b 0
             // системную папку (деструктивно на бездиске).
             if (!beforeMap.TryGetValue(entry.Path, out var old))
             {
-                var inProgramFiles =
-                    SamePath(entry.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))
+                var inCommonFiles = IsCommonFilesRoot(entry.Root);
+                if (SkipCommonFilesEntry(entry, beforeRoots))
+                {
+                    continue;
+                }
+
+                var inProgramFiles = inCommonFiles
+                    || SamePath(entry.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))
                     || SamePath(entry.Root, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
                 if (inProgramFiles || MatchesTokens(name, tokens))
                 {
@@ -5025,12 +5196,44 @@ exit /b 0
         return result;
     }
 
+    // Общие компоненты, которые ставятся «заодно» с разными играми: если отдать их одному
+    // пакету, второй пакет начнёт драться за тот же путь.
+    internal static readonly string[] CommonFilesShared =
+    [
+        "BattlEye", "EasyAntiCheat", "InstallShield", "Java", "Oracle", "Steam", "Designer",
+        "System", "Services", "SpeechEngines", "VMware", "Adobe", "Intel", "Realtek", "NVIDIA Corporation"
+    ];
+
+    private static bool IsCommonFilesRoot(string root) =>
+        SamePath(root, Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles))
+        || SamePath(root, Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86));
+
+    // Папку Common Files пропускаем, если снимок «до» этого корня не знал (снят старой версией —
+    // тогда все его папки показались бы новыми), или это компонент ОС / общий компонент.
+    private static bool SkipCommonFilesEntry(DirectoryProbe entry, ISet<string> beforeRoots)
+    {
+        if (!IsCommonFilesRoot(entry.Root))
+        {
+            return false;
+        }
+
+        var name = Path.GetFileName(entry.Path.TrimEnd('\\'));
+        return !beforeRoots.Contains(entry.Root)
+               || IsSystemComponentFolder(name)
+               || CommonFilesShared.Contains(name, StringComparer.OrdinalIgnoreCase);
+    }
+
     private static IEnumerable<string> WatchRoots()
     {
         yield return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         yield return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         yield return Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         yield return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        // Program Files\Common Files — сюда вендоры кладут службы и общие компоненты (служба
+        // LoadingBay, Epic Online Services, Rockstar). Сам Common Files — системный и пропускается
+        // целиком, поэтому служба лаунчера на чистом ПК пропадала (live 18.12, Once Human).
+        yield return Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
+        yield return Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86);
 
         // %LOCALAPPDATA%\Programs — стандартное место установки electron-builder: там живут
         // Obsidian, Discord, GitHub Desktop, Sirus и игровые RP-лаунчеры. Сама папка
