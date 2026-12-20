@@ -31,7 +31,7 @@ public sealed class MaintenanceView : UserControl
     private readonly TextBlock _verdictTitle = new() { FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _verdictText = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock _busyText = new() { Foreground = (Brush)Application.Current.FindResource("Violet"), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
-    private readonly (TextBlock Number, TextBlock Note, Border Card)[] _counters = new (TextBlock, TextBlock, Border)[3];
+    private readonly (TextBlock Number, TextBlock Note, Button Card)[] _counters = new (TextBlock, TextBlock, Button)[3];
     private readonly StackPanel _rows = new();
     private readonly TextBlock _rowsEmpty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 0, 0) };
     private readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
@@ -1073,7 +1073,7 @@ public sealed class MaintenanceView : UserControl
         };
     }
 
-    private static Border CounterCard(string title, string note, string tip, Action click, out TextBlock number, out TextBlock noteText)
+    private static Button CounterCard(string title, string note, string tip, Action click, out TextBlock number, out TextBlock noteText)
     {
         number = new TextBlock { Text = "—", FontSize = 34, FontWeight = FontWeights.Bold, Foreground = Res<Brush>("Ash"), Margin = new Thickness(0, 4, 0, 0) };
         noteText = new TextBlock { Text = note, Style = Res<Style>("MutedText") };
@@ -1082,18 +1082,19 @@ public sealed class MaintenanceView : UserControl
         DockPanel.SetDock(more, Dock.Right);
         head.Children.Add(more);
         head.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        // Кнопка (а не просто рамка): нажимается с клавиатуры и видна автоматизации.
         var card = new Border
         {
             Background = Res<Brush>("Panel"), BorderBrush = Res<Brush>("LineSoft"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 14, 18, 14), Cursor = Cursors.Hand, ToolTip = tip,
-            Child = new StackPanel { Children = { head, number, noteText } }, Focusable = true
+            CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 14, 18, 14),
+            Child = new StackPanel { Children = { head, number, noteText } }
         };
-        System.Windows.Automation.AutomationProperties.SetName(card, title);
-        card.MouseEnter += (_, _) => { card.BorderBrush = Res<Brush>("Line"); more.Foreground = Res<Brush>("Text"); };
-        card.MouseLeave += (_, _) => { card.BorderBrush = Res<Brush>("LineSoft"); more.Foreground = Res<Brush>("Ash"); };
-        card.MouseLeftButtonUp += (_, _) => click();
-        card.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) { click(); e.Handled = true; } };
-        return card;
+        var button = new Button { Style = Res<Style>("Bare"), Content = card, ToolTip = tip, Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        System.Windows.Automation.AutomationProperties.SetName(button, title);
+        button.MouseEnter += (_, _) => { card.BorderBrush = Res<Brush>("Line"); more.Foreground = Res<Brush>("Text"); };
+        button.MouseLeave += (_, _) => { card.BorderBrush = Res<Brush>("LineSoft"); more.Foreground = Res<Brush>("Ash"); };
+        button.Click += (_, _) => click();
+        return button;
     }
 
     private static T Res<T>(string key) where T : class => (T)Application.Current.FindResource(key);

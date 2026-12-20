@@ -66,6 +66,7 @@ public sealed class JournalView : UserControl
             var chip = new Button { Style = Res<Style>("Ghost"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Content = row };
             var kk = kind;
             chip.Click += (_, _) => { _filter = kk; PaintChips(); _view.Refresh(); ScrollToEnd(); };
+            System.Windows.Automation.AutomationProperties.SetName(chip, label);
             chips.Children.Add(chip);
             _chips.Add((kind, chip, count));
         }
@@ -182,7 +183,7 @@ public sealed class JournalView : UserControl
         {
             return new TextBlock
             {
-                Text = e.Text.ToUpperInvariant(), FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = Res<Brush>("Amber"),
+                Text = e.Text, FontSize = 12.5, FontWeight = FontWeights.Bold, Foreground = Res<Brush>("Amber"),
                 Margin = new Thickness(86, 12, 0, 4), TextWrapping = TextWrapping.Wrap
             };
         }
