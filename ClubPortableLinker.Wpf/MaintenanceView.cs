@@ -1059,6 +1059,7 @@ public sealed class MaintenanceView : UserControl
             body.Children.Add(status);
         }
 
+        System.Windows.Automation.AutomationProperties.SetName(toggle, title);
         var dock = new DockPanel();
         toggle.VerticalAlignment = VerticalAlignment.Top;
         toggle.Margin = new Thickness(0, 2, 0, 0);
@@ -1116,7 +1117,6 @@ public sealed class MaintenanceView : UserControl
             MouseLeftButtonUp += (_, _) => Flip();
             KeyDown += (_, e) => { if (e.Key is Key.Space or Key.Enter) { Flip(); e.Handled = true; } };
             IsEnabledChanged += (_, _) => Opacity = IsEnabled ? 1 : 0.45;
-            System.Windows.Automation.AutomationProperties.SetName(this, "Переключатель");
         }
 
         public bool IsOn { get; private set; }
@@ -1129,7 +1129,10 @@ public sealed class MaintenanceView : UserControl
             Paint();
         }
 
-        private void Flip()
+        // Переключатель виден автоматизации как «флажок»: экранный диктор и UI-тесты могут его нажать.
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+        internal void Flip()
         {
             if (!IsEnabled) return;
             IsOn = !IsOn;
@@ -1143,6 +1146,18 @@ public sealed class MaintenanceView : UserControl
             BorderBrush = IsOn ? Brushes.Transparent : Res<Brush>("Line");
             _knob.Background = IsOn ? new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x12)) : Res<Brush>("Muted");
             _knob.HorizontalAlignment = IsOn ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        }
+
+        private sealed class Peer(Switch owner) : System.Windows.Automation.Peers.FrameworkElementAutomationPeer(owner), System.Windows.Automation.Provider.IToggleProvider
+        {
+            public System.Windows.Automation.ToggleState ToggleState => owner.IsOn ? System.Windows.Automation.ToggleState.On : System.Windows.Automation.ToggleState.Off;
+
+            public void Toggle() => owner.Flip();
+
+            protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() => System.Windows.Automation.Peers.AutomationControlType.CheckBox;
+
+            public override object? GetPattern(System.Windows.Automation.Peers.PatternInterface pattern) =>
+                pattern == System.Windows.Automation.Peers.PatternInterface.Toggle ? this : base.GetPattern(pattern);
         }
     }
 }

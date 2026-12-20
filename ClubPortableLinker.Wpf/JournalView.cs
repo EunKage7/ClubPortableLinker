@@ -60,7 +60,7 @@ public sealed class JournalView : UserControl
         {
             var count = new TextBlock { Foreground = Res<Brush>("Muted"), Margin = new Thickness(8, 0, 0, 0) };
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            if (kind is { } k) row.Children.Add(new TextBlock { Text = IconFor(k), Foreground = BrushFor(k), Margin = new Thickness(0, 0, 7, 0) });
+            if (kind is { } k) row.Children.Add(new TextBlock { Text = IconFor(k), FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = BrushFor(k), Margin = new Thickness(0, 0, 7, 0) });
             row.Children.Add(new TextBlock { Text = label });
             row.Children.Add(count);
             var chip = new Button { Style = Res<Style>("Ghost"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Content = row };
