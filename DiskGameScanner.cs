@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Microsoft.Win32;
 
 namespace ClubPortableLinker;
 
@@ -11,7 +10,9 @@ public sealed record DiscoveredGame(
     string InstallDir,
     string? GameId,
     string Evidence,
-    IReadOnlyList<RegistryValue> RegistryPlan)
+    IReadOnlyList<RegistryValue> RegistryPlan,
+    // Рецепт платформы (recipes/<id>.json); null — платформа без рецепта или игра без платформы.
+    string? RecipeId = null)
 {
     // Платформу опознать не удалось: игра из репака, портабл-сборки или просто скопированная
     // папка. Такую линкер всё равно умеет упаковать — только регистрировать её не в чем.
@@ -143,89 +144,26 @@ public static class DiskGameScanner
 
     // Опознание по файлам-маркерам. Порядок важен: платформенные маркеры проверяем раньше
     // общего случая, иначе любая папка с exe объявлялась бы игрой без платформы.
-    public static DiscoveredGame? Identify(string folder)
+    //
+    // Платформы с рецептом (Ubisoft, EA, Battle.net, Epic…) опознаются по Games.OnDisk рецепта
+    // (RecipeGameScanner): маркер, хук номера, шаблон записи. GOG и Steam рецепта пока не имеют.
+    public static DiscoveredGame? Identify(string folder) =>
+        Identify(folder, RecipeStore.All, WindowsRegistryView.Instance, null);
+
+    internal static DiscoveredGame? Identify(
+        string folder, IEnumerable<LauncherRecipe> recipes, IRegistryView registry, Action<string>? log)
     {
         try
         {
-            return IdentifyUbisoft(folder)
-                ?? IdentifyEa(folder)
-                ?? IdentifyBattleNet(folder)
+            return RecipeGameScanner.Identify(folder, recipes, registry, log)
                 ?? IdentifyGog(folder)
                 ?? IdentifySteam(folder)
-                ?? IdentifyEpic(folder)
                 ?? IdentifyStandalone(folder);
         }
         catch
         {
             return null;
         }
-    }
-
-    // ── Ubisoft ───────────────────────────────────────────────────────────────────
-    // Маркер: uplay_install.state в корне игры. Внутри — имя игры, нужные ей ветки реестра
-    // и числовой идентификатор, которым лаунчер помнит установку.
-    private static DiscoveredGame? IdentifyUbisoft(string folder)
-    {
-        var state = Path.Combine(folder, "uplay_install.state");
-        if (!File.Exists(state))
-        {
-            return null;
-        }
-
-        var name = Path.GetFileName(folder);
-        var id = UbisoftIdFromRegistry(folder) ?? UbisoftIdFromState(state);
-
-        var plan = new List<RegistryValue>();
-        if (id is not null)
-        {
-            // Путь лаунчер хранит с прямыми слешами и завершающим слешем — ровно так,
-            // как его пишет сам Ubisoft Connect: «D:/Games/Assassin's Creed Syndicate/».
-            // С обратными слешами лаунчер игру не подхватывает.
-            plan.Add(new RegistryValue(
-                $@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\{id}",
-                "InstallDir",
-                folder.Replace('\\', '/').TrimEnd('/') + "/"));
-        }
-
-        return new DiscoveredGame(
-            "Ubisoft Connect",
-            name,
-            folder,
-            id,
-            id is null ? "uplay_install.state (ID не определён)" : $"uplay_install.state, ID {id}",
-            plan);
-    }
-
-    // Самый надёжный источник ID — сам лаунчер: если он когда-то знал эту папку, номер
-    // установки лежит в его ветке. Это покрывает главный случай — «игра была видна, потом
-    // реестр откатился вместе с образом».
-    private static string? UbisoftIdFromRegistry(string folder)
-    {
-        try
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs");
-            if (key is null)
-            {
-                return null;
-            }
-
-            foreach (var id in key.GetSubKeyNames())
-            {
-                using var sub = key.OpenSubKey(id);
-                var dir = (sub?.GetValue("InstallDir") as string)?.Replace('/', '\\').TrimEnd('\\');
-                if (!string.IsNullOrWhiteSpace(dir) &&
-                    string.Equals(dir, folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-                {
-                    return id;
-                }
-            }
-        }
-        catch
-        {
-            // реестр недоступен — попробуем достать ID из файла игры
-        }
-
-        return null;
     }
 
     // uplay_install.state — protobuf. Номер установки лежит в нём отдельным числовым полем.
@@ -237,7 +175,10 @@ public static class DiskGameScanner
     // ничего: в лаунчере появится установка с чужим номером.
     //
     // Поэтому разбираем формат честно — поле за полем — и берём числовые поля целиком.
-    internal static string? UbisoftIdFromState(string statePath)
+    //
+    // isKnown — «помнит ли машина установку с таким номером» (ветки лаунчера и Uninstall из
+    // рецепта Ubisoft). null — не проверять, только структура файла.
+    internal static string? UbisoftIdFromState(string statePath, Func<long, bool>? isKnown = null)
     {
         try
         {
@@ -256,7 +197,7 @@ public static class DiskGameScanner
             // из независимого источника, лучше не бывает.
             foreach (var field in candidates)
             {
-                if (UbisoftInstallKnown(field.Value))
+                if (isKnown?.Invoke(field.Value) == true)
                 {
                     return field.Value.ToString();
                 }
@@ -283,29 +224,6 @@ public static class DiskGameScanner
         }
 
         return null;
-    }
-
-    // Ветки, которыми Windows и лаунчер помнят установку с этим номером. Наличие любой —
-    // подтверждение, что число действительно идентификатор, а не кусок метки времени.
-    private static bool UbisoftInstallKnown(long id)
-    {
-        try
-        {
-            using var installs = Registry.LocalMachine.OpenSubKey(
-                $@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\{id}");
-            if (installs is not null)
-            {
-                return true;
-            }
-
-            using var uninstall = Registry.LocalMachine.OpenSubKey(
-                $@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {id}");
-            return uninstall is not null;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     internal sealed record ProtoField(int Number, long Value);
@@ -387,113 +305,6 @@ public static class DiskGameScanner
         return null;
     }
 
-    // ── EA App ────────────────────────────────────────────────────────────────────
-    // Маркер: __Installer\installerdata.xml. Этот файл сам перечисляет ветки реестра,
-    // которыми игра прописывается, — гадать не нужно. Проверено на Apex Legends:
-    // «[HKEY_LOCAL_MACHINE\SOFTWARE\Respawn\Apex\Install Dir]», то есть ВЕНДОРСКАЯ ветка,
-    // а вовсе не «EA Games», куда смотрел сканер реестра.
-    private static DiscoveredGame? IdentifyEa(string folder)
-    {
-        var installerData = Path.Combine(folder, "__Installer", "installerdata.xml");
-        if (!File.Exists(installerData))
-        {
-            return null;
-        }
-
-        string xml;
-        try
-        {
-            xml = File.ReadAllText(installerData);
-        }
-        catch
-        {
-            return null;
-        }
-
-        var contentId = FirstGroup(xml, @"<contentID>\s*([^<\s]+)\s*</contentID>");
-        var title = FirstGroup(xml, @"<gameTitle\s+locale=""en_US"">\s*([^<]+)</gameTitle>")
-            ?? Path.GetFileName(folder);
-
-        var plan = new List<RegistryValue>();
-        var installDirKey = FirstGroup(xml, @"\[(HKEY_[^\]]*?)\\Install Dir\]");
-        if (installDirKey is not null)
-        {
-            // Путь EA хранит с завершающим обратным слешем: «D:\Games\Apex\».
-            plan.Add(new RegistryValue(installDirKey, "Install Dir", folder.TrimEnd('\\') + "\\"));
-            plan.Add(new RegistryValue(installDirKey, "DisplayName", title));
-
-            var guid = FirstGroup(xml, @"Uninstall\\(\{[0-9A-Fa-f-]+\})");
-            if (guid is not null)
-            {
-                plan.Add(new RegistryValue(installDirKey, "Product GUID", guid));
-            }
-        }
-
-        return new DiscoveredGame(
-            "EA App",
-            title.Trim(),
-            folder,
-            contentId,
-            contentId is null ? "__Installer\\installerdata.xml" : $"installerdata.xml, contentID {contentId}",
-            plan);
-    }
-
-    // ── Battle.net ────────────────────────────────────────────────────────────────
-    // Маркер: .build.info в корне. Код продукта лежит в колонке «CDN Path» («tpr/sc2»),
-    // а ветку реестра лаунчер заводит по человеческому имени игры.
-    private static DiscoveredGame? IdentifyBattleNet(string folder)
-    {
-        var buildInfo = Path.Combine(folder, ".build.info");
-        if (!File.Exists(buildInfo))
-        {
-            return null;
-        }
-
-        var product = BattleNetProduct(buildInfo);
-        var name = product is not null && BlizzardProductNames.TryGetValue(product, out var known)
-            ? known
-            : Path.GetFileName(folder);
-
-        var plan = new List<RegistryValue>
-        {
-            new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Blizzard Entertainment\{name}",
-                "InstallPath",
-                folder.TrimEnd('\\'))
-        };
-
-        return new DiscoveredGame(
-            "Battle.net",
-            name,
-            folder,
-            product,
-            product is null ? ".build.info" : $".build.info, продукт {product}",
-            plan);
-    }
-
-    // Коды продуктов Blizzard: в файлах игры лежит короткий код, а лаунчер помнит игру по
-    // полному имени. Без этой таблицы ветка называлась бы «sc2» и лаунчер её не увидел бы.
-    private static readonly Dictionary<string, string> BlizzardProductNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["sc2"] = "StarCraft II",
-        ["s2"] = "StarCraft II",
-        ["s1"] = "StarCraft",
-        ["war3"] = "Warcraft III",
-        ["w3"] = "Warcraft III",
-        ["wow"] = "World of Warcraft",
-        ["wow_classic"] = "World of Warcraft Classic",
-        ["d3"] = "Diablo III",
-        ["d2r"] = "Diablo II Resurrected",
-        ["fenris"] = "Diablo IV",
-        ["hero"] = "Heroes of the Storm",
-        ["hsb"] = "Hearthstone",
-        ["pro"] = "Overwatch",
-        ["prometheus"] = "Overwatch",
-        ["odin"] = "Call of Duty Modern Warfare",
-        ["viper"] = "Call of Duty Black Ops 4"
-    };
-
-    // .build.info — таблица с «|» в качестве разделителя: первая строка описывает колонки
-    // («CDN Path!STRING:0»), вторая и далее — значения. Продукт достаём из «tpr/<код>».
     internal static string? BattleNetProduct(string buildInfoPath)
     {
         try
@@ -643,52 +454,6 @@ public static class DiskGameScanner
             []);
     }
 
-    // ── Epic ──────────────────────────────────────────────────────────────────────
-    // Epic тоже держит установки файлами — манифестами .item. В самой игре лежит папка
-    // .egstore с .mancpn, откуда берутся идентификаторы каталога.
-    private static DiscoveredGame? IdentifyEpic(string folder)
-    {
-        var store = Path.Combine(folder, ".egstore");
-        if (!Directory.Exists(store))
-        {
-            return null;
-        }
-
-        string? appName = null;
-        string? catalogItemId = null;
-
-        try
-        {
-            foreach (var file in Directory.GetFiles(store, "*.mancpn"))
-            {
-                using var document = JsonDocument.Parse(File.ReadAllText(file));
-                if (document.RootElement.TryGetProperty("AppName", out var appNode))
-                {
-                    appName = appNode.GetString();
-                }
-
-                if (document.RootElement.TryGetProperty("CatalogItemId", out var catalogNode))
-                {
-                    catalogItemId = catalogNode.GetString();
-                }
-
-                break;
-            }
-        }
-        catch
-        {
-            // .mancpn не прочитался — останется имя папки
-        }
-
-        return new DiscoveredGame(
-            "Epic Games",
-            Path.GetFileName(folder),
-            folder,
-            appName ?? catalogItemId,
-            appName is null ? ".egstore" : $".egstore, AppName {appName}",
-            []);
-    }
-
     // ── Игра без платформы ────────────────────────────────────────────────────────
     // Репак, портабл-сборка, просто скопированная папка. Регистрировать её не в чем, но
     // упаковать линкер обязан: в клубе таких игр не меньше, чем лицензионных.
@@ -756,12 +521,5 @@ public static class DiskGameScanner
         {
             return false;
         }
-    }
-
-    private static string? FirstGroup(string input, string pattern)
-    {
-        var match = System.Text.RegularExpressions.Regex.Match(
-            input, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return match.Success && match.Groups.Count > 1 ? match.Groups[1].Value.Trim() : null;
     }
 }

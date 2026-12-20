@@ -192,9 +192,29 @@ public sealed class RecipeGamesRegistry
     public string? Root { get; set; }
     public string Id { get; set; } = "subkey";
     public string? InstallDirValue { get; set; }
+    // Запасные имена значения с путём, по порядку (EA: «Install Dir», потом «InstallDir»).
+    public List<string> InstallDirValues { get; set; } = [];
     public RecipePathStyle? PathStyle { get; set; }
     public List<string> ConfirmKeys { get; set; } = [];
     public string? Hook { get; set; }
+    // Имя игры: «subkey» (имя подключа), «folder» (последняя папка пути), «value:<Имя>».
+    public string Name { get; set; } = "subkey";
+    // Имя, если из папки его не достать. {id} — имя подключа.
+    public string? NameFallback { get; set; }
+    // Подключи, которые не игры (Battle.net: сам клиент «Battle.net» и «Agent»).
+    public List<string> SkipSubkeys { get; set; } = [];
+    // Без пути запись не игра (Ubisoft). Иначе игра показывается с «папка неизвестна».
+    public bool RequireInstallDir { get; set; }
+    // Откуда сведения — для журнала (--list-games, --sync-games).
+    public string? Source { get; set; }
+
+    [JsonIgnore]
+    public IEnumerable<string> AllRoots =>
+        (Root is { Length: > 0 } ? [Root] : Array.Empty<string>()).Concat(Roots);
+
+    [JsonIgnore]
+    public IEnumerable<string> AllInstallDirValues =>
+        (InstallDirValue is { Length: > 0 } ? [InstallDirValue] : Array.Empty<string>()).Concat(InstallDirValues);
 }
 
 public sealed class RecipeGamesFiles
@@ -203,6 +223,8 @@ public sealed class RecipeGamesFiles
     public string Pattern { get; set; } = "";
     public string? Format { get; set; }
     public string? InstallDirKey { get; set; }
+    // Свойство с именем игры (Epic: DisplayName). Нет имени — манифест пропускается.
+    public string? NameKey { get; set; }
 }
 
 public sealed class RecipeGamesDiskScan
@@ -214,8 +236,14 @@ public sealed class RecipeGamesDiskScan
 
 public sealed class RecipeGamesOnDisk
 {
+    // Файл или папка в корне игры (uplay_install.state, .build.info, .egstore).
     public string? Marker { get; set; }
     public string? IdHook { get; set; }
+    // Код из файлов игры → имя, под которым её помнит лаунчер (Blizzard: «sc2» → «StarCraft II»).
+    public Dictionary<string, string> IdNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    // Какие значения вправе прописать хук, если ветку назвал сам файл игры (EA installerdata.xml).
+    // Пусто — такие записи не пишутся вовсе. Проверяет GameWriteGuard.
+    public List<string> HookValues { get; set; } = [];
 }
 
 public sealed class RecipeRegistryWrite

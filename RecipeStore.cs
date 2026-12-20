@@ -20,16 +20,8 @@ public static class RecipeStore
 
     public static readonly string[] Modes = ["none", "reg", "full"];
 
-    // Обработчики того, что в данные не ложится. Реализации пока живут в сканерах игр
-    // (DiskGameScanner/PlatformGameScanner); здесь — имена, которые рецепт вправе называть.
-    public static readonly HashSet<string> KnownHooks = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "ubisoft.state-protobuf",
-        "blizzard.build-info",
-        "epic.item",
-        "blizzard.uninstall",
-        "ea.installerdata"
-    };
+    // Обработчики того, что в данные не ложится. Реализации — RecipeHooks.cs.
+    public static HashSet<string> KnownHooks => RecipeHooks.Names;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -245,7 +237,58 @@ public static class RecipeStore
             }
         }
 
+        if (recipe.Games is { } games)
+        {
+            errors.AddRange(ValidateGames(recipe, games));
+        }
+
         return errors;
+    }
+
+    // Секция Games: корни реестра игр тоже уходят в пакет (--sync-games берёт подключи целиком),
+    // поэтому они под тем же правилом Owns, что и Export.
+    private static IEnumerable<string> ValidateGames(LauncherRecipe recipe, RecipeGames games)
+    {
+        if (!RecipeGameScanner.Discoveries.Contains(games.Discovery, StringComparer.OrdinalIgnoreCase))
+        {
+            yield return $"Games.Discovery «{games.Discovery}» — допустимо {string.Join(", ", RecipeGameScanner.Discoveries)}";
+        }
+
+        if (games.Discovery.Equals("registry", StringComparison.OrdinalIgnoreCase))
+        {
+            var roots = games.Registry?.AllRoots.ToList() ?? [];
+            if (roots.Count == 0)
+            {
+                yield return "Games.Discovery = registry, но нет Games.Registry.Root/Roots";
+            }
+
+            foreach (var root in roots.Where(root => !IsOwnedKey(recipe, root)))
+            {
+                yield return $"Games.Registry: корень «{root}» не лежит под Registry.Owns.Prefixes";
+            }
+        }
+
+        if (games.Discovery.Equals("files", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(games.Files?.Dir) || string.IsNullOrWhiteSpace(games.Files?.Pattern)))
+        {
+            yield return "Games.Discovery = files, но нет Games.Files.Dir/Pattern";
+        }
+
+        foreach (var key in games.Registry?.ConfirmKeys ?? [])
+        {
+            if (GameWriteGuard.CheckCapture(recipe, key.Replace("{id}", "0", StringComparison.OrdinalIgnoreCase)) is not null)
+            {
+                yield return $"Games.Registry.ConfirmKeys: «{key}» — только свои ветки или одна запись Uninstall";
+            }
+        }
+
+        foreach (var name in games.OnDisk?.HookValues ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl) || name.Contains('"'))
+            {
+                yield return $"Games.OnDisk.HookValues: недопустимое имя «{name}»";
+            }
+        }
     }
 
     /// <summary>Лежит ли полный ключ (HKEY_…\…) под вендорными ветками рецепта.</summary>

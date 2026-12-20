@@ -68,6 +68,10 @@
       "Root": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs",
       "Id": "subkey",
       "InstallDirValue": "InstallDir",
+      "Name": "folder",
+      "NameFallback": "Ubisoft-игра {id}",
+      "RequireInstallDir": true,
+      "Source": "реестр Ubisoft Launcher\\Installs",
       "PathStyle": { "Slash": "/", "Trailing": true },
       "ConfirmKeys": ["HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Uplay Install {id}"]
     },

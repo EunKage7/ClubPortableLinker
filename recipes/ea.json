@@ -75,8 +75,14 @@
       "Roots": ["HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\EA Games", "HKEY_LOCAL_MACHINE\\SOFTWARE\\EA Games"],
       "Id": "subkey",
       "InstallDirValue": "Install Dir",
+      "InstallDirValues": ["InstallDir"],
+      "Source": "реестр EA Games",
       "PathStyle": { "Slash": "\\", "Trailing": true }
     },
-    "OnDisk": { "Marker": "__Installer\\installerdata.xml", "IdHook": "ea.installerdata" }
+    "OnDisk": {
+      "Marker": "__Installer\\installerdata.xml",
+      "IdHook": "ea.installerdata",
+      "HookValues": ["Install Dir", "DisplayName", "Product GUID"]
+    }
   }
 }
