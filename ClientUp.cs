@@ -83,12 +83,9 @@ public static class ClientUp
         return script.ToString();
     }
 
-    // Отложенные копии: «Club\_old», «Backup», «Архив». Поиск пакетов видит и их (оператору в
-    // «Библиотеке» они нужны), но подключать их на каждом клиенте при загрузке — шум в журнале
-    // и лишние секунды, а то и два пакета на один путь.
-    private static readonly string[] RetiredSegments =
-        ["old", "_old", "backup", "_backup", "backups", "archive", "_archive", "архив", "старое"];
-
+    // Отложенные копии («Club\_old», «Backup», «Архив») поиск пакетов уже пропускает, но
+    // список могли передать руками (--roots, старый ClientUp) — проверяем ещё раз тем же
+    // правилом: подключать их на каждом клиенте — шум и два пакета на один путь.
     /// <summary>
     /// Какие из найденных пакетов годятся для автоподключения. Отсекаем пакеты на системном
     /// диске (рабочий стол, папка exe: на клиенте C: — образ, этих папок там нет) и отложенные
@@ -116,10 +113,7 @@ public static class ClientUp
                 continue;
             }
 
-            var retired = full.Split('\\').Skip(1).FirstOrDefault(segment =>
-                RetiredSegments.Contains(segment, StringComparer.OrdinalIgnoreCase)
-                || segment.EndsWith("_old", StringComparison.OrdinalIgnoreCase)
-                || segment.EndsWith("-old", StringComparison.OrdinalIgnoreCase));
+            var retired = full.Split('\\').Skip(1).FirstOrDefault(PackageCatalog.IsRetiredName);
             if (retired is not null)
             {
                 skipped?.Add($"{full} — отложенная копия («{retired}»)");

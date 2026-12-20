@@ -48,6 +48,17 @@ public static class PackageCatalog
             .ToList();
     }
 
+    // Отложенные копии: «Club\_old», «Backup», «Архив», «Steam_old». Живой --serve 20.12:
+    // пять заготовок из D:\Programs\Club\_old давали две «сломанных» строки, и вердикт смены
+    // был «клиентов пускать нельзя» при исправных рабочих пакетах.
+    private static readonly string[] RetiredNames =
+        ["old", "_old", "backup", "_backup", "backups", "archive", "_archive", "архив", "старое"];
+
+    internal static bool IsRetiredName(string name) =>
+        RetiredNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+        || name.EndsWith("_old", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith("-old", StringComparison.OrdinalIgnoreCase);
+
     // Папки с .portable\manifest.json внутри указанных корней.
     public static List<string> Find(IEnumerable<string> roots, int maxDepth = 7, int budgetPerRoot = 20000) =>
         FindDetailed(roots, maxDepth, budgetPerRoot).Found;
@@ -136,7 +147,8 @@ public static class PackageCatalog
             // берём: они специально отложены и будут вечно портить сводку своими ошибками.
             if (name.Contains(".dead", StringComparison.OrdinalIgnoreCase)
                 || name.Contains(".bak", StringComparison.OrdinalIgnoreCase)
-                || name.Contains(".old", StringComparison.OrdinalIgnoreCase))
+                || name.Contains(".old", StringComparison.OrdinalIgnoreCase)
+                || IsRetiredName(name))
             {
                 continue;
             }

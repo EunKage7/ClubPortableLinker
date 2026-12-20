@@ -270,3 +270,19 @@ public class DeletedGameCaptureTests
         Assert.False(GameSync.FolderGone(Game(dir), @"Z:\"));
     }
 }
+
+public class RetiredFolderTests
+{
+    [Theory]
+    [InlineData("_old", true)]
+    [InlineData("Backup", true)]
+    [InlineData("Архив", true)]
+    [InlineData("Steam_old", true)]
+    [InlineData("Minecraft-old", true)]
+    [InlineData("Oldenburg", false)]
+    [InlineData("Club", false)]
+    public void Retired_copies_are_recognised(string name, bool retired)
+    {
+        Assert.Equal(retired, PackageCatalog.IsRetiredName(name));
+    }
+}
