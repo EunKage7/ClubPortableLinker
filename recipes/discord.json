@@ -4,14 +4,14 @@
   "Name": "Discord",
   "Hint": "Discord (Squirrel, Discord.exe)",
   "Mode": "full",
-  "ModeReason": "Ставится в профиль (%LOCALAPPDATA%\\Discord, app-<версия>) — после отката его нет. В РФ без обхода блокировки (zapret) не подключается.",
+  "ModeReason": "Ставится в профиль (%LOCALAPPDATA%\\Discord, app-<версия>) — после отката его нет.",
   "AllowedModes": [
     "full"
   ],
   "Verified": {
     "Mode": null,
     "Facts": [],
-    "ToVerify": "Откат C:, Run.bat → Discord открывается разлогиненным, zapret поднялся, голос работает."
+    "ToVerify": "Откат C:, Run.bat → Discord открывается разлогиненным, голос работает."
   },
   "Detect": {
     "Match": [
@@ -84,21 +84,5 @@
       "Why": "куки (старые версии)"
     }
   ],
-  "Requires": [
-    {
-      "Id": "zapret",
-      "Name": "zapret",
-      "Why": "Discord в РФ заблокирован — без обхода не подключится",
-      "Process": "winws.exe",
-      "Service": "zapret",
-      "Start": [
-        "Programs\\zapret-discord-youtube\\general.bat",
-        "Programs\\zapret\\general.bat",
-        "zapret-discord-youtube\\general.bat",
-        "zapret\\general.bat"
-      ],
-      "Hint": "Положите zapret (github.com/Flowseal/zapret-discord-youtube) в <игровой диск>\\Programs\\zapret или поставьте службой (service.bat) в образ."
-    }
-  ],
-  "Notes": "Путь проверен (13.12). Сессия в пакете не живёт: Run.bat стирает вход перед каждым запуском — клиенты входят сами. Обход блокировки: Run.bat запускает zapret с игрового диска, если он не работает службой."
+  "Notes": "Путь проверен (13.12). Сессия в пакете не живёт: Run.bat стирает вход перед каждым запуском — клиенты входят сами."
 }

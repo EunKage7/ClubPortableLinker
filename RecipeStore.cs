@@ -252,22 +252,6 @@ public static class RecipeStore
             }
         }
 
-        foreach (var req in recipe.Requires)
-        {
-            if (!Regex.IsMatch(req.Id ?? "", "^[a-z0-9][a-z0-9-]*$"))
-            {
-                errors.Add($"Requires: Id «{req.Id}» — строчная латиница, цифры, дефис");
-            }
-
-            foreach (var value in req.Start.Append(req.Process ?? "").Append(req.Service ?? ""))
-            {
-                if (value.IndexOfAny(['%', '"', '&', '|', '<', '>', '^', '!']) >= 0 || value.Contains(".."))
-                {
-                    errors.Add($"Requires «{req.Id}»: недопустимые символы в «{value}»");
-                }
-            }
-        }
-
         return errors;
     }
 

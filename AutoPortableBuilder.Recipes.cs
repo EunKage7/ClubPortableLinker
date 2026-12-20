@@ -226,12 +226,6 @@ public static partial class AutoPortableBuilder
                 UpsertPreRunBlock(portableRoot, $"cpl-secrets {recipe.Id}", secrets, log);
                 log($"{recipe.Name}: сессия аккаунта в пакете не живёт — Run.bat стирает её перед запуском ({string.Join(", ", recipe.Secrets.Select(x => x.Why))}).");
             }
-
-            foreach (var req in recipe.Requires)
-            {
-                UpsertPreRunBlock(portableRoot, $"cpl-requires {req.Id}", RequirementLines(req), log);
-                log($"{recipe.Name}: нужен {req.Name} ({req.Why}) — Run.bat проверит и запустит его с игрового диска.");
-            }
         }
     }
 
@@ -263,43 +257,6 @@ public static partial class AutoPortableBuilder
         lines.Insert(0, $"if /i \"%CPL_PHASE%\"==\"machine\" goto :cpl_sec_{Label(recipe.Id)}_done");
         lines.Insert(0, "rem Account session must not live in a shared club package: wiped before every start.");
         lines.Add($":cpl_sec_{Label(recipe.Id)}_done");
-        return lines;
-    }
-
-    // Спутник: уже работает (процесс/служба) — ничего; иначе ищем запускатель на игровых дисках
-    // (сначала диск самого пакета) и стартуем свёрнутым. Нужен админ — только машинная часть.
-    internal static List<string> RequirementLines(RecipeRequirement req)
-    {
-        var label = Label(req.Id);
-        var lines = new List<string>
-        {
-            $"rem Requirement {req.Id}: {req.Why}",
-            $"if /i \"%CPL_PHASE%\"==\"user\" goto :cpl_req_{label}_done"
-        };
-        if (!string.IsNullOrWhiteSpace(req.Service))
-        {
-            lines.Add($"sc query \"{req.Service}\" 2>nul | find \"RUNNING\" >nul && goto :cpl_req_{label}_done");
-        }
-
-        if (!string.IsNullOrWhiteSpace(req.Process))
-        {
-            lines.Add($"tasklist /fi \"imagename eq {req.Process}\" 2>nul | find /i \"{req.Process}\" >nul && goto :cpl_req_{label}_done");
-        }
-
-        if (req.Start.Count > 0)
-        {
-            var drives = string.Join(" ", new[] { "%~d0" }.Concat(GameDiskRoots).Select(d => $"\"{d}\""));
-            var list = string.Join(" ", req.Start.Select(x => $"\"{x}\""));
-            lines.Add("set \"CPL_REQ=\"");
-            lines.Add($"for %%r in ({drives}) do for %%s in ({list}) do if not defined CPL_REQ if exist \"%%~r\\%%~s\" set \"CPL_REQ=%%~r\\%%~s\"");
-            lines.Add($"if defined CPL_REQ (start \"{req.Name}\" /min /d \"%CPL_REQ%\\..\" cmd /c \"%CPL_REQ%\") else echo   [!] {req.Name} не найден на игровом диске. {req.Hint}");
-        }
-        else if (!string.IsNullOrWhiteSpace(req.Hint))
-        {
-            lines.Add($"echo   [!] {req.Name} не запущен. {req.Hint}");
-        }
-
-        lines.Add($":cpl_req_{label}_done");
         return lines;
     }
 
