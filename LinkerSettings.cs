@@ -30,6 +30,11 @@ public sealed class LinkerSettings
     public string ReportTelegramToken { get; set; } = "";
     public string ReportTelegramChatId { get; set; } = "";
 
+    // Стоят ли лаунчеры в образе C: клуба (yes|no|unknown). От этого зависит вердикт режима:
+    // в образе — режим рецепта (none/reg), не в образе — полный портабл. Окно спрашивает один раз,
+    // CLI берёт --in-image, без ответа собирается полный с предупреждением.
+    public string LaunchersInImage { get; set; } = "unknown";
+
     private static string SettingsPath =>
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,

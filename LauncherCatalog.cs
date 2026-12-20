@@ -11,7 +11,14 @@
 // службы/античит, обновляется ли сама, проверен ли путь живьём. Показывается при выборе.
 // MarkerFile — файл, который ДОЛЖЕН лежать в папке, чтобы считать программу установленной.
 // Без него прерванная установка (папка с парой id-файлов) выдавала себя за готовый лаунчер.
-public sealed record KnownLauncher(string Name, string Hint, string[] DefaultDirs, string Notes = "", string MarkerFile = "");
+// Slug — Id рецепта recipes/<id>.json (схема v2). Не задан — берётся из имени (латиница и цифры).
+public sealed record KnownLauncher(string Name, string Hint, string[] DefaultDirs, string Notes = "", string MarkerFile = "", string? Slug = null)
+{
+    public string Id => Slug ?? MakeSlug(Name);
+
+    internal static string MakeSlug(string name) =>
+        new string(name.ToLowerInvariant().Where(c => c is >= 'a' and <= 'z' or >= '0' and <= '9').ToArray());
+}
 
 public sealed record LauncherStatus(KnownLauncher Launcher, string? Folder)
 {
@@ -43,10 +50,10 @@ public static class LauncherCatalog
     public static IReadOnlyList<KnownLauncher> All { get; } =
     [
         new("Steam", "Valve Steam (steam.exe)", [PFx86("Steam"), PF("Steam")]),
-        new("Epic", "Epic Games Launcher", [PF("Epic Games"), PFx86("Epic Games")]),
-        new("Battle.net", "Blizzard Battle.net", [PFx86("Battle.net"), PF("Battle.net")]),
-        new("EA App", "EA Desktop (бывш. Origin)", [PF("Electronic Arts", "EA Desktop"), PFx86("Electronic Arts", "EA Desktop")]),
-        new("Ubisoft Connect", "Ubisoft Connect (Uplay)", [PFx86("Ubisoft", "Ubisoft Game Launcher"), PF("Ubisoft", "Ubisoft Game Launcher")]),
+        new("Epic", "Epic Games Launcher", [PF("Epic Games"), PFx86("Epic Games")], Slug: "epic"),
+        new("Battle.net", "Blizzard Battle.net", [PFx86("Battle.net"), PF("Battle.net")], Slug: "battlenet"),
+        new("EA App", "EA Desktop (бывш. Origin)", [PF("Electronic Arts", "EA Desktop"), PFx86("Electronic Arts", "EA Desktop")], Slug: "ea"),
+        new("Ubisoft Connect", "Ubisoft Connect (Uplay)", [PFx86("Ubisoft", "Ubisoft Game Launcher"), PF("Ubisoft", "Ubisoft Game Launcher")], Slug: "ubisoft"),
         new("GOG Galaxy", "GOG Galaxy (GalaxyClient.exe)", [PFx86("GOG Galaxy"), PF("GOG Galaxy")]),
         new("Rockstar Games", "Rockstar Games Launcher", [PF("Rockstar Games", "Launcher"), PFx86("Rockstar Games", "Launcher")]),
         new("Riot Client", "Riot Games (Valorant/LoL)", [PF("Riot Games"), PFx86("Riot Games")]),
@@ -56,8 +63,8 @@ public static class LauncherCatalog
         new("RAGE MP", "RAGE Multiplayer (GTA RP)", [@"C:\RAGEMP", @"C:\RAGE MP"]),
         new("Wargaming Game Center", "World of Tanks/Warships (wgc.exe)", [PD("Wargaming.net", "GameCenter"), PFx86("Wargaming.net", "GameCenter"), PF("Wargaming.net", "GameCenter")],
             "Новые версии ставятся в ProgramData\\Wargaming.net\\GameCenter, старые — в Program Files. Обновляется сам. Папка без wgc.exe = установка не завершена.",
-            MarkerFile: "wgc.exe"),
-        new("Lesta Game Center", "Мир танков/кораблей (lgc.exe)", [PF("Lesta", "GameCenter"), PFx86("Lesta", "GameCenter"), PF("Lesta Games", "GameCenter")]),
+            MarkerFile: "wgc.exe", Slug: "wargaming"),
+        new("Lesta Game Center", "Мир танков/кораблей (lgc.exe)", [PF("Lesta", "GameCenter"), PFx86("Lesta", "GameCenter"), PF("Lesta Games", "GameCenter")], Slug: "lesta"),
         new("BattleState (Tarkov)", "Escape from Tarkov (BsgLauncher)", [@"C:\Battlestate Games\BsgLauncher", PF("Battlestate Games", "BsgLauncher")]),
         new("VK Play", "VK Play (Warface, STALCRAFT…)", [LAD("VKPlay"), LAD("GameCenter"), PF("VK", "VK Play")]),
         new("4game", "4game / Innova (L2, Aion, BDO)", [PFx86("4game"), PF("4game"), LAD("4game")]),

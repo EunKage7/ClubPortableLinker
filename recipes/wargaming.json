@@ -1,0 +1,70 @@
+{
+  "SchemaVersion": 2,
+  "Id": "wargaming",
+  "Name": "Wargaming Game Center",
+  "Hint": "World of Tanks / Warships (wgc.exe)",
+  "Aliases": ["Wargaming", "WGC"],
+
+  "Mode": "none",
+  "ModeReason": "ГИПОТЕЗА. По доке WG «Game Center автоматически находит игры Wargaming, уже лежащие на компьютере» и умеет «Импорт установленных игр» по папке. Если это работает после отката — линкер не нужен: WGC в образе, игры на D:\\Games, хватит ярлыка.",
+  "AllowedModes": ["none", "full"],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      { "Date": "2026-12-13", "What": "новый WGC ставится в ProgramData\\Wargaming.net\\GameCenter, старый — в Program Files", "How": "живая установка" },
+      { "Date": "2026-12-18", "What": "full-пакет проходит --rollback-drill --clean-pc", "How": "rollback-drill" }
+    ],
+    "ToVerify": "WGC в образе, WoT на D:\\Games, откат C:. WGC видит WoT сам? Если просит импорт — где он хранит список игр (preferences.xml в ProgramData\\Wargaming.net\\GameCenter? ветки HKCU Uninstall?) → режим reg/files, рецепт переписать."
+  },
+
+  "Detect": {
+    "Match": [
+      { "On": "name", "Kind": "contains", "Any": ["Wargaming"] },
+      { "On": "path", "Kind": "contains", "Any": ["Wargaming.net"] },
+      { "On": "link", "Kind": "contains", "Any": ["Wargaming.net"] }
+    ],
+    "Exclude": [
+      { "On": "name", "Kind": "word", "Any": ["Lesta"] }
+    ],
+    "Install": [
+      { "Dir": "%ProgramData%\\Wargaming.net\\GameCenter", "Marker": "wgc.exe" },
+      { "Dir": "%ProgramFiles(x86)%\\Wargaming.net\\GameCenter", "Marker": "wgc.exe" },
+      { "Dir": "%ProgramFiles%\\Wargaming.net\\GameCenter", "Marker": "wgc.exe" }
+    ]
+  },
+
+  "Launcher": {
+    "Exe": ["wgc.exe"],
+    "Root": { "ExeDir": true },
+    "Batch": { "Name": "Wargaming Game Center", "Args": "%*", "WorkDir": "root" }
+  },
+
+  "Folders": [
+    { "Path": "{root}", "Why": "сам лаунчер (только для full)" },
+    { "Path": "%ProgramData%\\Wargaming.net", "Why": "данные WGC (только для full)" },
+    { "Path": "%APPDATA%\\Wargaming.net", "Why": "профиль WGC (только для full)" }
+  ],
+
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Wargaming.net",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Wargaming.net",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Wargaming.net"
+    ],
+    "Owns": { "Prefixes": ["SOFTWARE\\Wargaming.net"], "Markers": ["Wargaming"] }
+  },
+
+  "Library": null,
+
+  "Games": {
+    "Discovery": "disk-scan",
+    "DiskScan": {
+      "Marker": "game_info.xml",
+      "Trigger": "auto",
+      "Fallback": "Справка → «Импорт установленных игр» → «Выбрать папку»"
+    }
+  },
+
+  "Noise": { "Tokens": ["net"], "Folders": [] },
+  "Notes": "Обновляется сам. Папка без wgc.exe = установка не завершена. Не путать с Lesta Game Center (lgc.exe) — отдельный рецепт."
+}

@@ -165,6 +165,10 @@ public partial class Form1 : Form
     // путь и состояние сливались, а длинные пути уезжали за горизонтальный скролл.
     private readonly ListView _platformList = new DarkListView();
     private List<LauncherStatus> _platformsBound = new();
+    // Вердикт режима по каждому лаунчеру (ключ — Name), считается вместе со сканом платформ.
+    private Dictionary<string, LauncherVerdict> _platformVerdicts = new(StringComparer.OrdinalIgnoreCase);
+    private Button? _inImageBtnRef;
+    private bool _inImageAsked;
     private readonly LinkerSettings _settings = LinkerSettings.Load();
     private Label? _statusLabel;
     // Таблица игр пакета (макет v3): «Вкл · Игра · Папка · Reg-файл».
@@ -2842,6 +2846,8 @@ public partial class Form1 : Form
         // Колонки как в макете. «Путь» моноширинным делаем через OwnerDraw ниже.
         _platformList.Columns.Add("ЛАУНЧЕР", 170);
         _platformList.Columns.Add("ПУТЬ НА ЭТОМ ПК", 520);
+        // Вердикт режима: не нужен / только reg / полный — ДО сборки, причина в подсказке строки.
+        _platformList.Columns.Add("РЕЖИМ", 130);
         _platformList.Columns.Add("СОСТОЯНИЕ", 95, HorizontalAlignment.Right);
         // Средняя колонка тянется на всю свободную ширину: при фиксированной третья колонка
         // уезжала за правый край и «состояние» не было видно вовсе.
@@ -2867,7 +2873,7 @@ public partial class Form1 : Form
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             AutoSize = false,
-            Width = 620,
+            Width = 790,
             BackColor = Surface
         };
         _platformFilter.Width = 260;
@@ -2896,7 +2902,15 @@ public partial class Form1 : Form
         // Вкладки «Сборка» в окне нет — есть «① Создать пакет» с карточками «Что и куда
         // собираем» и «Б · Уже установлено». Оператор искал обещанную вкладку и не находил.
         _tips.SetToolTip(buildBtn, "Подставить найденную папку выбранного лаунчера в карточку «Б · Уже установлено» — там укажи «Куда собрать» и нажми сборку.");
-        actions.Controls.AddRange(new Control[] { _platformFilter, scanBtn, buildBtn });
+        // Стоят ли лаунчеры в образе C: — от ответа зависит режим (в образе — reg/none, нет — полный).
+        // Окно спрашивает само при первой сборке, кнопка — чтобы поменять ответ.
+        var inImage = SecondaryButton(InImageCaption());
+        inImage.Width = 160;
+        inImage.Height = 32;
+        inImage.Click += (_, _) => AskLaunchersInImage();
+        _tips.SetToolTip(inImage, "Стоят ли лаунчеры в образе C: клуба. В образе — Ubisoft/EA/Battle.net хватит reg, Wargaming — ярлыка; не в образе — нужен полный портабл.");
+        _inImageBtnRef = inImage;
+        actions.Controls.AddRange(new Control[] { _platformFilter, inImage, scanBtn, buildBtn });
 
         // Действия и описание — в ОДНОЙ ячейке через контейнер. Класть два контрола прямо
         // в одну ячейку TableLayoutPanel нельзя: он схлопывает строку и таблица платформ
@@ -2928,7 +2942,7 @@ public partial class Form1 : Form
                 continue;
             }
 
-            _platformList.Items.Add(BuildPlatformRow(status));
+            _platformList.Items.Add(BuildPlatformRow(status, _platformVerdicts.GetValueOrDefault(status.Launcher.Name)));
         }
 
         _platformList.EndUpdate();
@@ -2939,16 +2953,29 @@ public partial class Form1 : Form
     // сопоставить с элементом списка, и SelectedPlatform брал элемент по НОМЕРУ строки — при
     // включённом фильтре таблица показывает подмножество, номера разъезжаются, и «Найти и
     // собрать» молча подставляло чужой лаунчер (выбрал Ubisoft — собирается Steam).
-    private static ListViewItem BuildPlatformRow(LauncherStatus s)
+    private static ListViewItem BuildPlatformRow(LauncherStatus s, LauncherVerdict? verdict)
     {
-        var item = new ListViewItem(s.Launcher.Name)
+        var tip = string.IsNullOrWhiteSpace(s.Launcher.Notes)
+            ? s.Launcher.Hint
+            : s.Launcher.Hint + Environment.NewLine + s.Launcher.Notes;
+        if (verdict is not null)
         {
-            Tag = s,
-            ToolTipText = string.IsNullOrWhiteSpace(s.Launcher.Notes)
-                ? s.Launcher.Hint
-                : s.Launcher.Hint + Environment.NewLine + s.Launcher.Notes
-        };
+            // Почему такой режим и оба варианта «в образе / не в образе» — до сборки, а не после.
+            tip += Environment.NewLine + Environment.NewLine + "Режим: " + verdict.Pill + " — " + verdict.Reason;
+            if (verdict.Recommended != LauncherMode.Full)
+            {
+                tip += Environment.NewLine + verdict.IfInImage + Environment.NewLine + verdict.IfNotInImage;
+            }
+
+            if (!verdict.Verified && verdict.Recommended != LauncherMode.Full)
+            {
+                tip += Environment.NewLine + "Режим не проверен на откате — гипотеза.";
+            }
+        }
+
+        var item = new ListViewItem(s.Launcher.Name) { Tag = s, ToolTipText = tip };
         item.SubItems.Add(s.Installed ? s.Folder : "—");
+        item.SubItems.Add(verdict?.Pill ?? "—");
         item.SubItems.Add(s.Installed ? "найден" : "нет");
         return item;
     }
@@ -2991,7 +3018,7 @@ public partial class Form1 : Form
         using var format = new StringFormat
         {
             LineAlignment = StringAlignment.Center,
-            Alignment = e.ColumnIndex == 2 ? StringAlignment.Far : StringAlignment.Near,
+            Alignment = e.ColumnIndex == 3 ? StringAlignment.Far : StringAlignment.Near,
             Trimming = StringTrimming.EllipsisPath,
             FormatFlags = StringFormatFlags.NoWrap
         };
@@ -3018,6 +3045,43 @@ public partial class Form1 : Form
                 using var path = new SolidBrush(installed ? TextMuted : TextFaint);
                 using var mono = new Font("Consolas", 9F);
                 e.Graphics.DrawString(e.SubItem?.Text, mono, path, box, format);
+                break;
+            }
+
+            case 2:
+            {
+                // Режим: серый «не нужен», синий «только reg», акцентный «полный», жёлтый «сейчас портабл».
+                // «?» в конце — режим не проверен на откате. У ненайденных — тихим текстом.
+                var text = e.SubItem?.Text ?? "";
+                var verdict = e.Item?.Tag is LauncherStatus ls ? _platformVerdicts.GetValueOrDefault(ls.Launcher.Name) : null;
+                using var bold = new Font("Segoe UI Semibold", 8.5F);
+                if (verdict is null || !installed)
+                {
+                    using var faint = new SolidBrush(TextFaint);
+                    e.Graphics.DrawString(text, bold, faint, box, format);
+                    break;
+                }
+
+                var color = verdict.IsPortableNow ? Warning : verdict.Effective switch
+                {
+                    LauncherMode.None => TextMuted,
+                    LauncherMode.Reg => Color.FromArgb(110, 168, 255),
+                    _ => Accent
+                };
+                var size = e.Graphics.MeasureString(text, bold);
+                var pill = new RectangleF(box.Left, e.Bounds.Top + (e.Bounds.Height - 20) / 2f, size.Width + 14, 20);
+                var smooth = e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var shape = DesignKit.RoundedRect(pill, 10))
+                using (var fill = new SolidBrush(DesignKit.Blend(color, RowBackColor(_platformList, selected, e.ItemIndex), 0.16)))
+                {
+                    e.Graphics.FillPath(fill, shape);
+                }
+
+                e.Graphics.SmoothingMode = smooth;
+                using var fore = new SolidBrush(color);
+                using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                e.Graphics.DrawString(text, bold, fore, pill, center);
                 break;
             }
 
@@ -3053,9 +3117,100 @@ public partial class Form1 : Form
         }
     }
 
+    private InImageAnswer LaunchersInImage => ModeDecider.ParseInImage(_settings.LaunchersInImage);
+
+    private string InImageCaption() => LaunchersInImage switch
+    {
+        InImageAnswer.Yes => "Образ C:: да",
+        InImageAnswer.No => "Образ C:: нет",
+        _ => "Образ C:: ?"
+    };
+
+    // Один вопрос на клуб, ответ живёт в linker.settings.json. Отмена = «не знаю»:
+    // тогда вердикт берёт полный — он работает и в образе, и без него.
+    private bool AskLaunchersInImage()
+    {
+        var answer = DarkDialog.Show(this,
+            "Лаунчеры (Ubisoft, EA, Battle.net, Wargaming…) у вас стоят в образе C: клуба?\n\n" +
+            "Да — в образе: им хватит reg игр или ярлыка, пакет не нужен.\n" +
+            "Нет — ставятся отдельно: нужен полный портабл, иначе гибнут при откате.\n" +
+            "Отмена — не знаю: соберу полный, он работает в обоих случаях.",
+            "Лаунчеры в образе?", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        var value = answer switch
+        {
+            DialogResult.Yes => InImageAnswer.Yes,
+            DialogResult.No => InImageAnswer.No,
+            _ => InImageAnswer.Unknown
+        };
+        _settings.LaunchersInImage = ModeDecider.InImageText(value);
+        _settings.Save();
+        if (_settings.LastSaveError is not null)
+        {
+            Append("Ответ про образ не сохранён: " + _settings.LastSaveError);
+        }
+
+        if (_inImageBtnRef is not null)
+        {
+            _inImageBtnRef.Text = InImageCaption();
+        }
+
+        RecomputeVerdicts();
+        return value != InImageAnswer.Unknown;
+    }
+
+    // Вердикты по уже найденным папкам — без повторного скана диска.
+    private void RecomputeVerdicts()
+    {
+        _platformVerdicts = ComputeVerdicts(_platformsBound, LaunchersInImage);
+        var selectedName = SelectedPlatform()?.Launcher.Name;
+        ApplyPlatformFilter();
+        ReselectPlatform(selectedName);
+    }
+
+    private static Dictionary<string, LauncherVerdict> ComputeVerdicts(IEnumerable<LauncherStatus> statuses, InImageAnswer inImage)
+    {
+        var result = new Dictionary<string, LauncherVerdict>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var recipes = ModeDecider.LoadRecipes();
+            foreach (var s in statuses)
+            {
+                result[s.Launcher.Name] = ModeDecider.Decide(s.Launcher, inImage, recipes, s.Folder);
+            }
+        }
+        catch
+        {
+            // Вердикт — подсказка: его поломка не должна прятать таблицу лаунчеров.
+        }
+
+        return result;
+    }
+
+    private void ReselectPlatform(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        foreach (ListViewItem row in _platformList.Items)
+        {
+            if (row.Tag is LauncherStatus s && string.Equals(s.Launcher.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                row.Selected = true;
+                break;
+            }
+        }
+    }
+
     private void ScanPlatforms()
     {
-        Task.Run(LauncherCatalog.DetectAll).ContinueWith(task =>
+        var inImage = LaunchersInImage;
+        Task.Run(() =>
+        {
+            var statuses = LauncherCatalog.DetectAll();
+            return (statuses, verdicts: ComputeVerdicts(statuses, inImage));
+        }).ContinueWith(task =>
         {
             if (IsDisposed || !IsHandleCreated)
             {
@@ -3072,7 +3227,8 @@ public partial class Form1 : Form
 
                 BeginInvoke(() =>
                 {
-                    _platformsBound = task.Result.ToList();
+                    _platformsBound = task.Result.statuses.ToList();
+                    _platformVerdicts = task.Result.verdicts;
 
                     // Запоминаем ИМЯ выбранного лаунчера, а не номер строки: после
                     // пересборки списка номер указывает на другой лаунчер. И перестраиваем
@@ -3132,6 +3288,54 @@ public partial class Form1 : Form
         {
             Warn("Выберите платформу в списке.");
             return;
+        }
+
+        // Вердикт режима ДО сборки. Пакет не нужен (none) — в сборку не подставляем, а говорим,
+        // что делать: ярлык и путь библиотеки. Режим зависит от того, стоят ли лаунчеры в образе,
+        // поэтому, если ответа ещё нет и от него что-то меняется, спрашиваем один раз.
+        var verdict = _platformVerdicts.GetValueOrDefault(status.Launcher.Name);
+        if (verdict is not null && verdict.Recommended != LauncherMode.Full && !verdict.IsPortableNow &&
+            verdict.Placement != LauncherPlacement.GameDisk && LaunchersInImage == InImageAnswer.Unknown &&
+            !_inImageAsked)
+        {
+            // «Не знаю» не переспрашиваем на каждый клик: один раз за запуск, дальше — кнопка «Образ C:».
+            _inImageAsked = true;
+            AskLaunchersInImage();
+            verdict = _platformVerdicts.GetValueOrDefault(status.Launcher.Name) ?? verdict;
+        }
+
+        if (verdict is not null && (verdict.Recommended != LauncherMode.Full || verdict.IsPortableNow))
+        {
+            foreach (var line in ModeDecider.Describe(verdict))
+            {
+                Append(line);
+            }
+        }
+
+        if (verdict is { Effective: LauncherMode.None })
+        {
+            var skip = true;
+            if (verdict.NeedsConfirm)
+            {
+                // Правило «сначала проверь откат»: непроверенный none молча не принимаем —
+                // первый же клиент может увидеть пустую библиотеку.
+                skip = DarkDialog.Show(this,
+                    $"«{status.Launcher.Name}»: режим «пакет не нужен» не проверен на откате — это гипотеза.\n\n" +
+                    verdict.Reason + "\n\n" +
+                    "Да — пакет не собирать, сделать ярлык (проверьте откат на одном ПК).\n" +
+                    "Нет — собрать полный портабл, как раньше.",
+                    "Пакет не нужен?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+            }
+
+            if (skip)
+            {
+                _mainFolder.Clear();
+                Append($"«{status.Launcher.Name}»: пакет не собираем. " + string.Join(" ", verdict.Advice));
+                Toast(ToastKind.Info, $"{status.Launcher.Name}: пакет не нужен", "Ярлык и путь библиотеки — в журнале.");
+                return;
+            }
+
+            Append($"«{status.Launcher.Name}»: оператор выбрал полный портабл вместо непроверенного «не нужен».");
         }
 
         if (status.Installed)

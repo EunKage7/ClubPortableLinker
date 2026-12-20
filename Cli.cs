@@ -30,6 +30,13 @@ public static class Cli
                 return 0;
             }
 
+            // Вердикт режима ДО сборки: нужен ли линкер лаунчеру и какой режим (none/reg/full).
+            // Ничего не меняет на ПК — только читает рецепты, каталог и где лежит папка.
+            if (args.Contains("--decide", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunDecide(args, output);
+            }
+
             if (args.Contains("--auto-folder", StringComparer.OrdinalIgnoreCase))
             {
                 var sourceFolder = ValueAfter(args, "--source")
@@ -51,6 +58,17 @@ public static class Cli
 
                 var autoApply = !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase)
                     && !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
+
+                // Вердикт режима перед сборкой. Только точное совпадение имени с каталогом/рецептом:
+                // подстрока «VLC» или «App» не должна приписать программе чужой режим. По умолчанию
+                // только предупреждаем (пересборка уже собранных пакетов и автотест живут как раньше);
+                // --strict не даёт собрать пакет, которому вердикт говорит «не нужен».
+                if (DecideForBuild(name, sourceFolder, args, output) is { Effective: LauncherMode.None } noneVerdict &&
+                    args.Contains("--strict", StringComparer.OrdinalIgnoreCase))
+                {
+                    output.WriteLine($"Сборка остановлена (--strict): «{noneVerdict.Name}» пакет не нужен. Уберите --strict, если всё же нужен полный.");
+                    return 2;
+                }
 
                 AutoPortableBuilder.BuildFromInstalledFolder(new AutoBuildRequest
                 {
@@ -1096,7 +1114,8 @@ public static class Cli
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
         "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
-        "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes"
+        "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
+        "--decide", "--all", "--in-image", "--strict"
     };
 
     private static void ValidateKnownFlags(string[] args)
@@ -1120,6 +1139,148 @@ public static class Cli
             {
                 throw new InvalidOperationException($"Неизвестный аргумент: {token}. Список — в --help.");
             }
+        }
+    }
+
+    private static InImageAnswer InImageFrom(string[] args)
+    {
+        var raw = ValueAfter(args, "--in-image");
+        if (args.Contains("--in-image", StringComparer.OrdinalIgnoreCase))
+        {
+            var parsed = ModeDecider.ParseInImage(raw);
+            if (parsed == InImageAnswer.Unknown && !string.Equals(raw, "unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"--in-image ждёт yes|no|unknown, получено: {raw ?? "(пусто)"}.");
+            }
+
+            return parsed;
+        }
+
+        // Ответ, который оператор уже дал в окне (linker.settings.json рядом с exe).
+        return ModeDecider.ParseInImage(LinkerSettings.Load().LaunchersInImage);
+    }
+
+    // --decide <имя|id> | --decide --all [--in-image yes|no] [--json]
+    private static int RunDecide(string[] args, TextWriter output)
+    {
+        var inImage = InImageFrom(args);
+        var recipes = ModeDecider.LoadRecipes(output.WriteLine);
+        var query = ValueAfter(args, "--decide");
+        var verdicts = new List<LauncherVerdict>();
+
+        if (query is null || args.Contains("--all", StringComparer.OrdinalIgnoreCase))
+        {
+            verdicts.AddRange(LauncherCatalog.All.Select(l => ModeDecider.Decide(l, inImage, recipes)));
+            // Рецепты оператора на лаунчеры, которых нет в каталоге, — тоже в таблицу.
+            verdicts.AddRange(recipes
+                .Where(r => !LauncherCatalog.All.Any(l => ModeDecider.RecipeFor(l, [r]) is not null))
+                .Select(r => ModeDecider.Decide(r, inImage)));
+        }
+        else
+        {
+            var (launcher, recipe, candidates) = ModeDecider.Resolve(query, LauncherCatalog.All, recipes);
+            if (launcher is not null)
+            {
+                verdicts.Add(ModeDecider.Decide(launcher, inImage, recipes));
+            }
+            else if (recipe is not null)
+            {
+                verdicts.Add(ModeDecider.Decide(recipe, inImage));
+            }
+            else if (candidates.Count > 0)
+            {
+                output.WriteLine($"«{query}» подходит к нескольким лаунчерам: {string.Join(", ", candidates)}. Уточните имя.");
+                return 2;
+            }
+            else
+            {
+                verdicts.Add(ModeDecider.Unknown(query, inImage));
+            }
+        }
+
+        if (args.Contains("--json", StringComparer.OrdinalIgnoreCase))
+        {
+            output.WriteLine(JsonSerializer.Serialize(verdicts.Select(v => new
+            {
+                v.Name,
+                v.Id,
+                Mode = v.Effective.ToString().ToLowerInvariant(),
+                Recommended = v.Recommended.ToString().ToLowerInvariant(),
+                PortableNow = v.IsPortableNow,
+                v.Verified,
+                v.NeedsConfirm,
+                v.UnknownVersion,
+                v.Reason,
+                v.Source,
+                v.Folder,
+                Placement = v.Placement.ToString(),
+                InImage = ModeDecider.InImageText(v.InImage),
+                v.Warnings,
+                v.Advice
+            }), new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return 0;
+        }
+
+        if (verdicts.Count == 1)
+        {
+            foreach (var line in ModeDecider.Describe(verdicts[0]))
+            {
+                output.WriteLine(line);
+            }
+
+            return 0;
+        }
+
+        // Таблица: найденные сверху, как в окне.
+        output.WriteLine($"Лаунчеры в образе C:: {ModeDecider.InImageText(inImage)}  (--in-image yes|no)");
+        foreach (var v in verdicts.OrderByDescending(v => v.Placement != LauncherPlacement.NotFound).ThenBy(v => v.Name))
+        {
+            var found = v.Placement == LauncherPlacement.NotFound ? "нет на ПК" : "найден";
+            output.WriteLine($"  {v.Name,-30} {v.Pill,-16} {found,-10} {v.Reason}");
+        }
+
+        output.WriteLine("Подробно по одному: --decide <имя>.");
+        return 0;
+    }
+
+    // Вердикт для сборки по имени пакета (точное совпадение) — печатаем, если он не «полный».
+    private static LauncherVerdict? DecideForBuild(string name, string sourceFolder, string[] args, TextWriter output)
+    {
+        try
+        {
+            var recipes = ModeDecider.LoadRecipes();
+            var known = LauncherCatalog.All.FirstOrDefault(l =>
+                string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(l.Id, name, StringComparison.OrdinalIgnoreCase));
+            var recipe = known is null
+                ? recipes.FirstOrDefault(r => string.Equals(r.Id, name, StringComparison.OrdinalIgnoreCase) ||
+                                              string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                                              r.Aliases.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase)))
+                : null;
+            if (known is null && recipe is null)
+            {
+                return null;
+            }
+
+            var verdict = known is not null
+                ? ModeDecider.Decide(known, InImageFrom(args), recipes, sourceFolder)
+                : ModeDecider.Decide(recipe!, InImageFrom(args), sourceFolder);
+            if (verdict.Effective != LauncherMode.Full || verdict.Recommended != LauncherMode.Full)
+            {
+                output.WriteLine("Вердикт режима:");
+                foreach (var line in ModeDecider.Describe(verdict))
+                {
+                    output.WriteLine(line);
+                }
+            }
+
+            return verdict;
+        }
+        catch (Exception ex)
+        {
+            // Вердикт — подсказка, а не условие сборки: его поломка не должна ронять сборку.
+            output.WriteLine($"Вердикт режима не посчитан: {ex.Message}");
+            return null;
         }
     }
 
@@ -1220,6 +1381,14 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe --apply --config profiles.json --profile BlueStacks --mode All");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --safe");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --plan   (показать план, ничего не менять)");
+        output.WriteLine();
+        output.WriteLine("Нужен ли линкер лаунчеру и какой режим — ДО сборки (ничего не меняет):");
+        output.WriteLine("  ClubPortableLinker.exe --decide Ubisoft                (не нужен / только reg / полный + почему и что делать)");
+        output.WriteLine("  ClubPortableLinker.exe --decide --all                  (таблица по всем известным лаунчерам)");
+        output.WriteLine("  ClubPortableLinker.exe --decide Wargaming --in-image yes   (лаунчеры стоят в образе C: клуба; no — не стоят)");
+        output.WriteLine("  Без ответа про образ вердикт берёт полный: он работает в обоих случаях. Знания — recipes\\<id>.json");
+        output.WriteLine("  (свои кладите в папку recipes рядом с exe). --auto-folder печатает вердикт, если он не «полный»;");
+        output.WriteLine("  с --strict не собирает пакет, которому вердикт говорит «не нужен» (код 2).");
         output.WriteLine();
         output.WriteLine("Игры внутри платформы (Ubisoft/EA/Battle.net помнят их в РЕЕСТРЕ — на клиенте он откатывается):");
         output.WriteLine(@"  ClubPortableLinker.exe --reseal --package ""D:\Programs\EA""   (пересчитать целостность после ручной правки)");
