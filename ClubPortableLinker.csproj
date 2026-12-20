@@ -23,6 +23,12 @@
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
+    <!-- Новый интерфейс (WPF, .NET 10) — отдельный проект в своей папке; сам подключает
+         исходники движка отсюда. Старому exe его файлы не нужны. -->
+    <Compile Remove="ClubPortableLinker.Wpf\**" />
+    <None Remove="ClubPortableLinker.Wpf\**" />
+    <Page Remove="ClubPortableLinker.Wpf\**" />
+    <EmbeddedResource Remove="ClubPortableLinker.Wpf\**" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Новый интерфейс (WPF, .NET 10). Движок НЕ копируется и не переносится: исходники
+       старого проекта подключаются ссылками (..\*.cs), поэтому открытые ветки с правками
+       движка мержатся без конфликтов, а CLI и старое окно остаются в той же сборке.
+       Старое окно (Form1) живёт тут же: разделы, которые ещё не перенесены, открываются в нём. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>ClubPortableLinker.Wpf</RootNamespace>
+    <AssemblyName>ClubPortableLinker.Wpf</AssemblyName>
+    <ApplicationManifest>..\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Assets\ClubPortableLinker.ico</ApplicationIcon>
+    <StartupObject>ClubPortableLinker.Wpf.WpfProgram</StartupObject>
+    <!-- App.xaml — обычная страница: Main пишем сами (CLI-режим, журнал падений). -->
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <!-- Движок писался под net8: новые анализаторы не должны ронять сборку (WFO1000 — сериализация свойств своих WinForms-контролов в дизайнере; дизайнером старое окно не пользуется). -->
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0014;CS8981;WFO1000</NoWarn>
+  </PropertyGroup>
+
+  <!-- Глобальные using WinForms (System.Windows.Forms, System.Drawing) нужны старому окну.
+       В файлах нового интерфейса using WPF стоят ВНУТРИ namespace: внутренние директивы
+       перекрывают глобальные, и Application/Button/Color однозначно берутся из WPF. -->
+
+  <ItemGroup>
+    <!-- WPF-SDK убирает глобальные using System.IO и System.Net.Http (конфликт Path с Shapes.Path), а движок на них рассчитывает. -->
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Движок и старое окно: только верхний уровень ..\*.cs (без tests\, без этой папки). -->
+    <Compile Include="..\*.cs" Link="Engine\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\GUIDE.md" LogicalName="ClubPortableLinker.GUIDE.md" />
+    <None Include="..\cpl.cmd" Link="cpl.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Шрифты (OFL): Onest — текст, Didact Gothic — заголовки и «Z A K A T». Если файла нет,
+         тема падает обратно на Segoe UI / Century Gothic, сборка не ломается. -->
+    <Resource Include="Assets\Fonts\*.ttf" />
+  </ItemGroup>
+
+</Project>

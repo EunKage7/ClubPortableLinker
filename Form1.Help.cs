@@ -70,7 +70,7 @@ public partial class Form1
     }
 
     /// <summary>Открыть справку, при необходимости — на разделе (по началу заголовка).</summary>
-    private void OpenGuide(string? section = null)
+    internal void OpenGuide(string? section = null)
     {
         try
         {
