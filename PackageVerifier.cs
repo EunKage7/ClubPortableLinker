@@ -470,6 +470,7 @@ public static class PackageVerifier
     //  • registry_forbidden_key — .reg с автозапуском, перехватом exe, политиками (PackageTrust).
     //    Смотрим ВСЕ .reg, которые импортирует Run.bat (глоб), а не только манифест: подложенный
     //    файл в манифест не попадает. Новый Run.bat такой файл не импортирует, старый — да.
+    //  • registry_delete_key — в .reg есть «[-HKEY…]» или «"имя"=-»: предупреждение, Run.bat не блокирует.
     //  • package_acl_weak — юзеры клуба могут менять служебные файлы или exe служб (PackageAcl).
     private static void VerifyTrust(AppProfile profile, string fullPackagePath, List<PackageVerificationIssue> issues)
     {
@@ -497,6 +498,17 @@ public static class PackageVerifier
                     $"В reg-файле запрещённая ветка ({string.Join(", ", hits)}): {Path.GetFileName(file)}. " +
                     "Это автозапуск или системная ветка — лаунчеру она не нужна никогда, а подложить её мог кто угодно. " +
                     "Уберите файл: «Обслуживание» → «Исправить» или --clean-package --apply.",
+                    file));
+            }
+
+            var deletions = PackageTrust.FindDeletions(file);
+            if (deletions.Count > 0)
+            {
+                issues.Add(Warning(
+                    "registry_delete_key",
+                    $"В reg-файле есть удаление ключей или значений ({deletions.Count}), первое: {deletions[0]} — {Path.GetFileName(file)}. " +
+                    "reg export такого не пишет: файл правили руками или подложили, а Run.bat на каждом ПК сотрёт эти ключи. " +
+                    "Если удаление не нужно, уберите строки с «[-…]» и «=-» из файла.",
                     file));
             }
         }

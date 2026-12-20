@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using ClubPortableLinker;
 
 namespace ClubPortableLinker.Tests;
@@ -139,8 +139,11 @@ public class GameStalenessTests
         {
             File.WriteAllText(path, "Windows Registry Editor Version 5.00\r\n", new UnicodeEncoding(false, true));
             Assert.IsType<UnicodeEncoding>(GameStalenessCheck.DetectEncoding(path));
-            File.WriteAllText(path, "REGEDIT4\r\n", new UTF8Encoding(false));
+            File.WriteAllText(path, "Windows Registry Editor Version 5.00\r\n", new UTF8Encoding(false));
             Assert.IsType<UTF8Encoding>(GameStalenessCheck.DetectEncoding(path));
+            // REGEDIT4 — ANSI-формат: кириллица в нём в cp1251, не в UTF-8.
+            File.WriteAllText(path, "REGEDIT4\r\n", new UTF8Encoding(false));
+            Assert.Equal(1251, GameStalenessCheck.DetectEncoding(path).CodePage);
         }
         finally
         {

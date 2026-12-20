@@ -2013,13 +2013,16 @@ public static partial class AutoPortableBuilder
 
     // Дописать строки профиля в PortablePreRun.bat, не затирая то, что туда положил другой
     // профиль: вставляем ПЕРЕД завершающим «exit /b 0», иначе строки оказались бы в мёртвом коде.
-    private static void AppendPreRunLines(string portableRoot, IEnumerable<string> lines, string profileName, Action<string> log)
+    internal static void AppendPreRunLines(string portableRoot, IEnumerable<string> lines, string profileName, Action<string> log)
     {
         var dir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName);
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "PortablePreRun.bat");
 
-        var block = new List<string> { "", $"rem --- {profileName} (профиль из файла) ---" };
+        // Имя профиля из файла — недоверенный ввод: перевод строки в нём дал бы новую
+        // команду PortablePreRun.bat (он идёт под админом), «^» в конце склеил бы rem со
+        // следующей строкой. Чистим той же функцией, что и echo в Run.bat.
+        var block = new List<string> { "", $"rem --- {PortableEngine.SafeEchoText(profileName)} (профиль из файла) ---" };
         block.AddRange(lines.Where(l => l is not null).Select(l => l.TrimEnd()));
 
         var existing = File.Exists(path)
