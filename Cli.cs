@@ -118,6 +118,21 @@ public static class Cli
                 return cleanResult.Total > 0 && !cleanApply ? 2 : 0;
             }
 
+            // Автоподключение пакетов при загрузке клиента (ClientUp): задача планировщика от
+            // SYSTEM делает машинную часть каждого пакета до входа юзера — лаунчер, запущенный
+            // с ярлыка игры или по протоколу, находит свои данные и без Run.bat.
+            if (args.Contains("--client-up-install", StringComparer.OrdinalIgnoreCase))
+            {
+                var upRoots = (ValueAfter(args, "--roots") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
+                var upPackages = PackageCatalog.Find(PackageCatalog.OperatorRoots(LinkerSettings.Load(), upRoots));
+                return ClientUp.Install(upPackages, output.WriteLine) ? 0 : 2;
+            }
+
+            if (args.Contains("--client-up-remove", StringComparer.OrdinalIgnoreCase))
+            {
+                return ClientUp.Remove(output.WriteLine) ? 0 : 2;
+            }
+
             // Закрыть пакет от записи юзерами клуба: служебные файлы, .reg, скрипты запуска и
             // папки exe служб — только чтение; данные программы — как были (PackageAcl).
             if (args.Contains("--harden-package", StringComparer.OrdinalIgnoreCase))
@@ -474,6 +489,21 @@ public static class Cli
                 }
 
                 var results = ServerMaintenance.Run(packages, capture, output.WriteLine);
+
+                // Автоподключение на клиентах: если включено — держим список пакетов свежим
+                // (новый пакет иначе не подключится при загрузке, пока не вспомнят про команду).
+                if (string.IsNullOrWhiteSpace(single))
+                {
+                    output.WriteLine("");
+                    if (!ClientUp.IsInstalled())
+                    {
+                        output.WriteLine("Автоподключение при загрузке выключено: лаунчер с ярлыка игры или по протоколу стартует без данных пакета. Включить: --client-up-install");
+                    }
+                    else if (capture)
+                    {
+                        ClientUp.RefreshIfInstalled(packages, output.WriteLine);
+                    }
+                }
 
                 var broken = results.Where(r => r.State == PackageState.Broken).ToList();
                 var notApplied = results.Where(r => r.State == PackageState.NotApplied).ToList();
@@ -1118,7 +1148,7 @@ public static class Cli
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
-        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
+        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
         "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
@@ -1265,6 +1295,10 @@ public static class Cli
         output.WriteLine(@"  ClubPortableLinker.exe --serve --roots ""D:\Programs;E:\Programs""");
         output.WriteLine("  ClubPortableLinker.exe --serve --no-capture         (только отчёт, ничего не менять)");
         output.WriteLine("  код 2 = есть проблемы, конфликты путей или игры, которых клиент не увидит");
+        output.WriteLine();
+        output.WriteLine("Автоподключение на клиентах (задача при загрузке ПК, от SYSTEM; потом сохранить образ C:):");
+        output.WriteLine(@"  ClubPortableLinker.exe --client-up-install [--roots ""D:\Programs""]   (ярлыки игр и протоколы лаунчеров работают и без Run.bat)");
+        output.WriteLine("  ClubPortableLinker.exe --client-up-remove");
         output.WriteLine();
         output.WriteLine("  ClubPortableLinker.exe --list-games   (что вообще установлено на этом ПК и где)");
         output.WriteLine(@"  ClubPortableLinker.exe --scan-games --package ""D:\Programs\Ubisoft""   (что стоит и увидит ли клиент; код 2 = есть невидимые)");

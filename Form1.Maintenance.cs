@@ -23,6 +23,7 @@ public partial class Form1
     private Label? _serveVersioned;
     private ListView? _serveList;
     private Button? _serveFix;
+    private Button? _clientUp;
     private Control? _serveEmpty;
     private MaintenanceSnapshot? _lastServe;
     private string? _lastShiftText;
@@ -129,8 +130,15 @@ public partial class Form1
         shift.Height = 38;
         shift.Click += (_, _) => SendShiftReport();
         _tips.SetToolTip(shift, "Короткий итог проверки: в Telegram (если настроен бот в linker.settings.json) или файлом из Logs\\.");
-        actions.Width = 480;
-        actions.Controls.AddRange(new Control[] { run, shift, report });
+        // Автоподключение при загрузке (ClientUp): задача планировщика от SYSTEM подключает
+        // пакеты до входа юзера — лаунчер с ярлыка игры или по протоколу находит свои данные.
+        _clientUp = SecondaryButton("Автоподключение");
+        _clientUp.Width = 160;
+        _clientUp.Height = 38;
+        _clientUp.Click += (_, _) => ToggleClientUp();
+        actions.Width = 640;
+        actions.Controls.AddRange(new Control[] { run, shift, report, _clientUp });
+        RefreshClientUpButton();
 
         var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
         _serveVerdictTitle = new Label
@@ -472,6 +480,9 @@ public partial class Form1
                 var conflicts = ServerMaintenance.FindPathConflicts(packages, Append);
                 var results = ServerMaintenance.Run(packages, captureNewGames: true, Append);
 
+                // Автоподключение включено — держим список пакетов в задаче свежим.
+                ClientUp.RefreshIfInstalled(packages, Append);
+
                 // Чужие записи и версионные пути видит проверка пакета — считаем по её кодам,
                 // чтобы карточки показывали ровно то же, что и `--verify-package`.
                 var findings = new List<PackageFinding>();
@@ -525,6 +536,7 @@ public partial class Form1
     private void ApplyMaintenanceSnapshot(MaintenanceSnapshot snapshot)
     {
         _lastServe = snapshot;
+        RefreshClientUpButton();
         _lastServeFolder = snapshot.Packages.FirstOrDefault(p => p.State == PackageState.Ok)?.PackagePath
                            ?? snapshot.Packages.FirstOrDefault()?.PackagePath;
         var broken = snapshot.Packages.Count(p => p.State == PackageState.Broken);
@@ -787,6 +799,97 @@ public partial class Form1
 
                 BeginInvoke(RunMaintenance);
             });
+    }
+
+    // Автоподключение при загрузке: включить (или обновить список) / выключить.
+    private void ToggleClientUp()
+    {
+        if (_busy)
+        {
+            Warn("Операция уже выполняется. Дождитесь «Готово» и повторите.");
+            return;
+        }
+
+        var installed = ClientUp.IsInstalled();
+        var answer = DarkDialog.Show(this,
+            installed
+                ? "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты, "
+                  + "и лаунчер с ярлыка игры или по протоколу находит свои данные без Run.bat.\n\n"
+                  + "«Да» — обновить список пакетов, «Нет» — выключить автоподключение."
+                : "При запуске ПК задача планировщика (от SYSTEM) подключит ссылки, реестр и службы "
+                  + "всех пакетов — до входа юзера. Тогда лаунчер, запущенный с ярлыка игры, из автозапуска "
+                  + "или по ссылке из браузера, находит свои данные, а Run.bat запускает его без запроса прав.\n\n"
+                  + "Задача и скрипт лягут на C: в %ProgramData% — сохраните образ C: после включения.\n\nВключить?",
+            "Автоподключение при загрузке",
+            installed ? MessageBoxButtons.YesNoCancel : MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (answer == DialogResult.Cancel || (!installed && answer != DialogResult.Yes))
+        {
+            return;
+        }
+
+        var turnOff = installed && answer == DialogResult.No;
+        var roots = BuildCatalogRoots();
+        Append(turnOff ? "⏳ Выключаю автоподключение…" : "⏳ Включаю автоподключение…");
+        RunBusy(
+            () => turnOff ? ClientUp.Remove(Append) : ClientUp.Install(PackageCatalog.Find(roots), Append),
+            ok =>
+            {
+                if (!ok)
+                {
+                    Warn(turnOff ? "Выключить автоподключение не вышло — см. журнал." : "Автоподключение включено не полностью — см. журнал.");
+                }
+
+                RefreshClientUpButton();
+            });
+    }
+
+    private void RefreshClientUpButton()
+    {
+        if (_clientUp is null)
+        {
+            return;
+        }
+
+        // Окно строится до появления хэндла — тогда проверим, когда он появится.
+        if (!IsHandleCreated)
+        {
+            HandleCreated += OnHandleCreatedRefreshClientUp;
+            return;
+        }
+
+        var button = _clientUp;
+        Task.Run(ClientUp.IsInstalled).ContinueWith(task =>
+        {
+            if (button.IsDisposed || IsDisposed)
+            {
+                return;
+            }
+
+            var on = task.Status == TaskStatus.RanToCompletion && task.Result;
+            void Apply()
+            {
+                button.Text = on ? "Автоподключение ✓" : "Автоподключение";
+                _tips.SetToolTip(button, on
+                    ? $"Включено: при запуске ПК задача «{ClientUp.TaskName}» подключает пакеты. Журнал на клиенте: {ClientUp.LogPath}. Нажмите, чтобы обновить список или выключить."
+                    : "Выключено: лаунчер с ярлыка игры или по протоколу стартует без данных пакета. Нажмите, чтобы включить (то же, что --client-up-install).");
+            }
+
+            try
+            {
+                BeginInvoke(Apply);
+            }
+            catch (InvalidOperationException)
+            {
+                // форма ещё без хэндла — подпись по умолчанию тоже верная
+            }
+        });
+    }
+
+    private void OnHandleCreatedRefreshClientUp(object? sender, EventArgs e)
+    {
+        HandleCreated -= OnHandleCreatedRefreshClientUp;
+        RefreshClientUpButton();
     }
 
     // Старая раскладка → как на образе: Data\<путь как на C:>, короткий Run.bat.
