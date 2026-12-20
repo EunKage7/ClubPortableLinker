@@ -458,11 +458,14 @@ public sealed class MaintenanceView : UserControl
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var open = new Button { Content = "Открыть папку", Style = Res<Style>("Ghost"), Padding = new Thickness(12, 6, 12, 6), ToolTip = "Открыть папку пакета в Проводнике" };
         open.Click += (_, _) => OpenFolder(item.PackagePath);
+        // Имя для экранного диктора и UI-тестов: какая кнопка какого пакета.
+        System.Windows.Automation.AutomationProperties.SetName(open, "Открыть папку: " + item.ProfileName);
         buttons.Children.Add(open);
         if (fix != Fix.None)
         {
             var act = new Button { Content = FixLabel(item, fix), Style = Res<Style>(tone == "Rose" ? "Primary" : "Ghost"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0), ToolTip = FixTip(fix) };
             act.Click += (_, _) => FixPackage(item, fix);
+            System.Windows.Automation.AutomationProperties.SetName(act, FixLabel(item, fix) + ": " + item.ProfileName);
             _actions.Add(act);
             act.IsEnabled = !_busy;
             buttons.Children.Add(act);
