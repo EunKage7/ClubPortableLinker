@@ -1920,3 +1920,27 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Не закрыто: лаунчер стартует из Run.bat повышенным, его exe в данных (юзеру на запись) — это
   эпик 2 (запуск без повышения, client-up). Подписи пакета ключом сервера нет — нужна для пакетов
   из чужих рук, после эпика 2.
+
+### 20.12 — Клиентский старт: лаунчер без админа, автоподключение при загрузке (эпик 2 аудита)
+- Run.bat из двух частей. Машинная (ссылки вне %USERPROFILE%, .reg с HKLM/HKCR/HKU, PreRun) и
+  пользовательская (ссылки в профиле, HKCU-only .reg, PreRun с %*, запуск). Столбец ссылок стал
+  подпрограммой `:links`; каждая часть берёт свои строки в `:link` по CPL_PHASE. Отпечаток и
+  RunBatLinks.Read не изменились.
+- Под админом — CPL_PHASE=all, один проход как раньше. Юзером — `:up_check`: метка
+  HKLM\SOFTWARE\ClubPortableLinker\Up\<UpMarkName> + все машинные ссылки на месте (атрибут l) →
+  без UAC; иначе `Start-Process -Verb RunAs '/cpl-machine' -Wait`, а запуск остаётся в окне юзера.
+  UpMarkName = имя + SHA256(ссылки, список .reg, PreRun) — меняется при пересборке, от времени не
+  зависит.
+- ClientUp.cs: задача `ClubPortableLinker\ClientUp` ONSTART от SYSTEM, %ProgramData%\ClubPortableLinker\
+  ClientUp.bat (icacls: юзерам RX) ждёт диски и зовёт `Run.bat /cpl-machine` у каждого пакета.
+  Старые Run.bat без /cpl-machine пропускает (иначе лаунчер стартовал бы от SYSTEM). Install
+  предупреждает о пакетах с package_acl_weak. CLI --client-up-install/--client-up-remove, --serve
+  обновляет список (и подсказывает, если выключено), GUI «Обслуживание» → «Автоподключение».
+- Проверено: ClientUpTests (5, включая настоящий `/cpl-machine` под админом: машинная ссылка и
+  метка есть, профильной нет, затем полный прогон её ставит), всего 356/356, smoke OK, autotest
+  24/24. Стенд без прав (runas /trustlevel:0x20000, net session = отказ): при метке UAC не было,
+  ссылка в профиле и HKCU встали, HKLM пользовательская часть не трогала. Ubisoft: apply, drill
+  (все OK), verify OK; `Run.bat /cpl-machine` лаунчер не запускает.
+- Не проверено вживую: сама задача планировщика (установку задачи от SYSTEM в сессии зарезал
+  авто-режим — запускает юзер). Остаток: смешанный HKLM+HKCU .reg идёт в машинную часть; HKCU из
+  PreRun/Library при ClientUp уходит в профиль SYSTEM (пользовательская часть повторяет).
