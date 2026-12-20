@@ -131,7 +131,9 @@ public sealed class JournalView : UserControl
     {
         if (_filter is { } f && e.Kind != f) return false;
         var q = _search.Text.Trim();
-        return q.Length == 0 || e.Text.Contains(q, StringComparison.CurrentCultureIgnoreCase) || (e.Hint?.Contains(q, StringComparison.CurrentCultureIgnoreCase) ?? false);
+        return q.Length == 0 || e.Text.Contains(q, StringComparison.CurrentCultureIgnoreCase) ||
+               (e.Hint?.Contains(q, StringComparison.CurrentCultureIgnoreCase) ?? false) ||
+               (e.Context?.Contains(q, StringComparison.CurrentCultureIgnoreCase) ?? false);
     }
 
     private void Refresh()
@@ -203,11 +205,15 @@ public sealed class JournalView : UserControl
         }
 
         var body = new StackPanel();
-        body.Children.Add(new TextBlock
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = e.Depth == 0 ? 13.5 : 12.5 };
+        // Под фильтром заголовки секций скрыты — пишем пакет прямо в строке.
+        if ((_filter is not null || _search.Text.Trim().Length > 0) && e.Context is { } context)
         {
-            Text = e.Text, TextWrapping = TextWrapping.Wrap, FontSize = e.Depth == 0 ? 13.5 : 12.5,
-            Foreground = color ?? Res<Brush>(e.Depth == 0 && e.Kind == JournalKind.Info ? "Text" : "Muted")
-        });
+            text.Inlines.Add(new Run(context + "  ·  ") { Foreground = Res<Brush>("Ash") });
+        }
+
+        text.Inlines.Add(new Run(e.Text) { Foreground = color ?? Res<Brush>(e.Depth == 0 && e.Kind == JournalKind.Info ? "Text" : "Muted") });
+        body.Children.Add(text);
         if (e.Hint is { } hint)
         {
             var line = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Margin = new Thickness(0, 3, 0, 2) };

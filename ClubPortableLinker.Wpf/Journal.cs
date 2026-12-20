@@ -24,6 +24,10 @@ public sealed class JournalEntry
     public string? Hint { get; init; }
     public string? HintSection { get; init; }
 
+    // Последний заголовок «=== … ===» над вложенным шагом (обычно пакет): под фильтром
+    // «Ошибки» строка «  ✖ link_data_lost…» без него не говорит, о каком пакете речь.
+    public string? Context { get; init; }
+
     public string Line => Time.Length > 0 ? $"[{Time}] {Text}" : new string(' ', 2 + Depth * 2) + Text;
 }
 
@@ -43,6 +47,7 @@ public sealed class Journal
     private readonly Dictionary<string, int> _hintShownAt = new(StringComparer.Ordinal);
     private readonly object _fileLock = new();
     private int _entryNo;
+    private string? _section;
 
     public Journal(Dispatcher ui)
     {
@@ -135,7 +140,8 @@ public sealed class Journal
         if (section.Success && section.Groups[1].Value.Length > 0)
         {
             _entryNo++;
-            return new JournalEntry { Time = time, Icon = "", Text = section.Groups[1].Value.Trim(), Kind = JournalKind.Section };
+            _section = section.Groups[1].Value.Trim();
+            return new JournalEntry { Time = time, Icon = "", Text = _section, Kind = JournalKind.Section };
         }
 
         var kind = Classify(message);
@@ -155,22 +161,28 @@ public sealed class Journal
         }
 
         string? hint = null, hintSection = null;
-        if (kind == JournalKind.Error && ErrorHelp.Find(message, isError: true) is { } help)
+        // Общая подсказка («найдите в журнале…») под каждой строкой отчёта проверки — шум:
+        // её показываем только под итоговыми записями и её второй, полезный шаг.
+        if (kind == JournalKind.Error && ErrorHelp.Find(message, isError: true) is { } help && (help.Id != "generic" || depth == 0))
         {
             // Одну подсказку не повторяем под каждой из десятка одинаковых ошибок подряд.
             if (!_hintShownAt.TryGetValue(help.Id, out var at) || _entryNo - at >= 25)
             {
                 _hintShownAt[help.Id] = _entryNo;
-                hint = help.Steps.FirstOrDefault();
+                hint = help.Id == "generic" ? help.Steps.ElementAtOrDefault(1) : help.Steps.FirstOrDefault();
                 hintSection = help.GuideSection;
             }
         }
 
-        if (depth == 0) _entryNo++;
+        if (depth == 0)
+        {
+            _entryNo++;
+            _section = null;
+        }
         return new JournalEntry
         {
             Time = depth == 0 ? time : "", Icon = icon, Text = text, Kind = kind, Depth = depth,
-            Hint = hint, HintSection = hintSection
+            Hint = hint, HintSection = hintSection, Context = depth > 0 ? _section : null
         };
     }
 
