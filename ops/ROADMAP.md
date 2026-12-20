@@ -1899,3 +1899,11 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - В пакете EPIC остался мёртвый `Local\Epic Games` (120 МБ, ни к чему не привязан) — не трогал.
 - Не установлены и ждут установщиков/GUI: HoYoPlay, Kuro, GameLoop (TGBDownloader ждёт клика),
   4game, TLauncher, BDO, ICCup, Astrum, NextRP, BFME.
+
+## 2026-12-20 — Stop.bat закрывает только свой пакет
+- Stop.bat писал taskkill /F /T /IM "<имя.exe>" по каждому запускателю и убивал одноимённые exe
+  соседних пакетов. Теперь: CPL_STOPEXES (имена) + CPL_STOPPATHS (папки пакета, ссылки и точный
+  путь TargetExe), PowerShell находит процессы с таким именем И путём внутри пакета и закрывает
+  их дерево taskkill /T /PID — дочерние процессы лаунчера вне пакета закрываются, как раньше.
+- Тест StopBatScopeTests: текст Stop.bat и живой прогон (PING.EXE как app.exe в своём и чужом
+  пакете, под админом).

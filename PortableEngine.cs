@@ -1340,17 +1340,10 @@ public static class PortableEngine
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        if (exeNames.Count > 0)
-        {
-            content.AppendLine("rem --- Закрыть процессы лаунчера ---");
-            foreach (var name in exeNames)
-            {
-                // Имя файла может содержать литеральный '%' — внутри кавычек cmd всё равно
-                // раскрыл бы его как переменную.
-                content.AppendLine($"taskkill /F /T /IM \"{EscapeBatchPercent(name)}\" >nul 2>nul");
-            }
-            content.AppendLine();
-        }
+        // taskkill /IM по имени здесь больше НЕ пишем: он убивал одноимённые exe ЧУЖИХ пакетов
+        // (два пакета с launcher.exe, «Stop.bat» одного закрывал оба). Дерево процессов
+        // лаунчера закрываем по PID, и только у процессов, чей путь лежит в этом пакете
+        // (CPL_STOPEXES ниже).
 
         // Всё, что запущено из папок пакета (дочерние процессы лаунчера/служб).
         var likePaths = new List<string> { "%~dp0*" };
@@ -1359,6 +1352,17 @@ public static class PortableEngine
             var src = ToKnownFolderBatchPath(Path.GetFullPath(PathTokens.Expand(link.Source, profile)));
             likePaths.Add(src.TrimEnd('\\') + "\\*");
         }
+
+        // Точный путь exe каждого запускателя: лаунчер может жить вне папок пакета и ссылок
+        // (на игровом диске рядом), раньше его ловил только taskkill по имени.
+        foreach (var batch in profile.AllBatches())
+        {
+            var exe = PathTokens.Expand(batch.TargetExe, profile);
+            if (!string.IsNullOrWhiteSpace(exe) && Path.IsPathFullyQualified(exe))
+            {
+                likePaths.Add(ToKnownFolderBatchPath(Path.GetFullPath(exe)));
+            }
+        }
         // Пути передаём через cmd-переменную (cmd корректно раскрывает %~dp0/%ProgramFiles%
         // и не парсит кавычки), а PowerShell читает $env и сплитит по ';'. Так путь пакета
         // с апострофом (напр. "Mike's Games") или '&' не ломает PS-массив. ';' в путях не бывает.
@@ -1366,6 +1370,11 @@ public static class PortableEngine
         content
             .AppendLine("rem --- Закрыть всё, что запущено из папок пакета ---")
             .AppendLine($"set \"CPL_STOPPATHS={joined}\"")
+            // Имена exe запускателей — для закрытия ДЕРЕВА лаунчера (taskkill /T по PID): его
+            // дочерние процессы (игра с игрового диска) могут лежать вне пакета. Берём только
+            // процессы с таким именем И путём внутри пакета — чужой launcher.exe не трогаем.
+            .AppendLine($"set \"CPL_STOPEXES={EscapeBatchPercent(string.Join(";", exeNames))}\"")
+            .AppendLine("if defined CPL_STOPEXES powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); Get-Process | Where-Object{$_.Path -and ($n -contains [System.IO.Path]::GetFileName($_.Path))} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0} | ForEach-Object{ taskkill.exe /F /T /PID $_.Id 2>&1 | Out-Null }\"")
             // СЛУЖБЫ останавливаем ДО процессов и отдельно от них. Убить процесс службы
             // мало: диспетчер служб поднимет его заново, и файл снова окажется занят.
             // Живой случай этапа 6: «Battle.net Update Helper Svc» из
