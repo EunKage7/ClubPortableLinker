@@ -282,6 +282,9 @@
             </Border>
           </DockPanel>
 
+          <!-- Мастер «портировать программу» (WizardView, строится в коде). -->
+          <ContentControl x:Name="WizardHost" Visibility="Collapsed" Focusable="False" />
+
           <!-- Раздел, который ещё переезжает: честно говорим и открываем прежнее окно. -->
           <StackPanel x:Name="LegacyView" Visibility="Collapsed" Margin="28,24" MaxWidth="640" HorizontalAlignment="Left">
             <TextBlock x:Name="LegacyTitle" Style="{StaticResource H1}" />

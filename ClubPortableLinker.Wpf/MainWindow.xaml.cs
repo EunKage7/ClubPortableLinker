@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private double _diskShown;
     private DispatcherTimer? _countUp;
     private readonly TaskCompletionSource _firstScan = new();
+    private readonly WizardView _wizard;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -56,6 +57,10 @@ public partial class MainWindow : Window
         LogList.ItemsSource = _log;
         _lib.Log += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _lib.Changed += RefreshSummary;
+
+        _wizard = CreateWizard();
+        WizardHost.Content = _wizard;
+        Closing += OnClosingWindow;
 
         BuildNav();
         BuildChips();
@@ -112,6 +117,8 @@ public partial class MainWindow : Window
             _nav[i].Icon.Stroke = brush;
         }
 
+        // Мастер не пункт меню: пилюля гаснет, чтобы не врать, где ты.
+        NavPill.Opacity = _nav.Any(n => n.Key == _section) ? 1 : 0;
         var y = idx * 47.0;
         if (animate && Motion.On)
         {
@@ -130,6 +137,7 @@ public partial class MainWindow : Window
         PaintNav(animate: true);
         LibraryView.Visibility = key == "library" ? Visibility.Visible : Visibility.Collapsed;
         JournalView.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
+        WizardHost.Visibility = key == "wizard" ? Visibility.Visible : Visibility.Collapsed;
         LegacyView.Visibility = key is "health" or "launchers" ? Visibility.Visible : Visibility.Collapsed;
         if (key == "health")
         {
@@ -142,7 +150,7 @@ public partial class MainWindow : Window
             LegacyText.Text = "Раздел переезжает в новое окно. Пока поиск лаунчеров на этом ПК, вопрос «стоит ли лаунчер в образе» и решение по каждому работают в прежнем окне.";
         }
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, _ => LegacyView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
@@ -237,16 +245,39 @@ public partial class MainWindow : Window
 
     private void Help_Click(object sender, RoutedEventArgs e) => Legacy().OpenGuide();
 
-    // Мастер «нажал и забыл» подключится сюда, когда его ветка вольётся. До тех пор —
-    // привычная сборка в прежнем окне.
-    private void Port_Click(object sender, RoutedEventArgs e) => Legacy();
+    // Мастер «нажал и забыл»: свой раздел в правой части окна (не пункт меню — вход по
+    // главной кнопке). Ручная сборка по-прежнему в прежнем окне.
+    private void Port_Click(object sender, RoutedEventArgs e)
+    {
+        ShowSection("wizard");
+        _wizard.Prepare();
+    }
+
+    private WizardView CreateWizard()
+    {
+        var wizard = new WizardView();
+        wizard.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] мастер: {line}");
+        wizard.Finished += async report =>
+        {
+            _log.Add($"[{DateTime.Now:HH:mm:ss}] Мастер: {report.Summary}");
+            // Новый пакет должен сразу появиться плиткой в библиотеке.
+            if (report.PackageFolder is not null) await RescanAsync();
+        };
+        return wizard;
+    }
+
+    // Закрытие окна посреди мастера: спросить, остановить между этапами.
+    private void OnClosingWindow(object? sender, CancelEventArgs e)
+    {
+        if (!_wizard.ConfirmStop()) e.Cancel = true;
+    }
 
     // Для снимка окна: открыть карточку первого пакета или визитку без мыши.
     internal void ShowForShot(string what)
     {
         if (what == "drawer" && _lib.Items.FirstOrDefault() is { } first) OpenDrawer(first);
         else if (what == "about") Zakat_Click(this, new RoutedEventArgs());
-        else if (what is "health" or "launchers" or "journal") ShowSection(what);
+        else if (what is "health" or "launchers" or "journal" or "wizard") ShowSection(what);
     }
 
     private void Zakat_Click(object sender, RoutedEventArgs e)
