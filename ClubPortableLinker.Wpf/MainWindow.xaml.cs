@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly TaskCompletionSource _firstScan = new();
     private readonly WizardView _wizard;
     private readonly LaunchersView _launchers;
+    private readonly GamesView _games;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -45,6 +46,7 @@ public partial class MainWindow : Window
         ("library", "Пакеты", "M12,3 L3,7.5 L12,12 L21,7.5 Z M3,12 L12,16.5 L21,12 M3,16.5 L12,21 L21,16.5"),
         ("health", "Обслуживание", "M12,3 L20,6 L20,12 C20,16.5 16.6,20.2 12,21 C7.4,20.2 4,16.5 4,12 L4,6 Z M8.5,12 L11,14.5 L15.5,9.5"),
         ("launchers", "Лаунчеры на ПК", "M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z"),
+        ("games", "Игры и reg", "M7,8 H17 A4,4 0 0 1 21,12 V14 A4,4 0 0 1 17,18 H7 A4,4 0 0 1 3,14 V12 A4,4 0 0 1 7,8 Z M8,11 V15 M6,13 H10 M15,12 H15.01 M17,14 H17.01"),
         ("journal", "Журнал", "M8,6 H20 M8,12 H20 M8,18 H20 M4,6 H4.01 M4,12 H4.01 M4,18 H4.01")
     ];
 
@@ -65,6 +67,9 @@ public partial class MainWindow : Window
         _launchers.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _launchers.PortRequested += folder => { ShowSection("wizard"); _wizard.Prepare(folder); };
         LaunchersHost.Content = _launchers;
+        _games = new GamesView(_lib, Dispatcher);
+        _games.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] игры: {line}");
+        GamesHost.Content = _games;
         Closing += OnClosingWindow;
 
         BuildNav();
@@ -144,6 +149,7 @@ public partial class MainWindow : Window
         JournalView.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
         WizardHost.Visibility = key == "wizard" ? Visibility.Visible : Visibility.Collapsed;
         LaunchersHost.Visibility = key == "launchers" ? Visibility.Visible : Visibility.Collapsed;
+        GamesHost.Visibility = key == "games" ? Visibility.Visible : Visibility.Collapsed;
         GuideHost.Visibility = key == "guide" ? Visibility.Visible : Visibility.Collapsed;
         LegacyView.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
         if (key == "health")
@@ -155,8 +161,12 @@ public partial class MainWindow : Window
         {
             _ = _launchers.EnsureScannedAsync();
         }
+        else if (key == "games")
+        {
+            _games.RefreshPackages();
+        }
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, "launchers" => LaunchersHost, "guide" => GuideHost, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, "launchers" => LaunchersHost, "games" => GamesHost, "guide" => GuideHost, _ => LegacyView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
@@ -293,7 +303,9 @@ public partial class MainWindow : Window
     {
         if (what == "drawer" && _lib.Items.FirstOrDefault() is { } first) OpenDrawer(first);
         else if (what == "about") Zakat_Click(this, new RoutedEventArgs());
-        else if (what is "health" or "launchers" or "journal" or "wizard") ShowSection(what);
+        else if (what is "health" or "launchers" or "journal" or "wizard" or "games") ShowSection(what);
+        else if (what.StartsWith("games:", StringComparison.Ordinal)) { ShowSection("games"); _ = _games.SelectAsync(what["games:".Length..]); }
+        else if (what.StartsWith("launchers-open:", StringComparison.Ordinal)) { ShowSection("launchers"); _launchers.ExpandForShot(what["launchers-open:".Length..]); }
         else if (what == "guide") OpenGuide();
     }
 
@@ -784,6 +796,15 @@ public partial class MainWindow : Window
     }
 
     private void DLegacy_Click(object sender, RoutedEventArgs e) => Legacy();
+
+    // «Игры и reg» пакета: раздел нового окна с уже выбранным пакетом.
+    private async void DGames_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } item) return;
+        CloseDrawer();
+        ShowSection("games");
+        await _games.SelectAsync(item.Path);
+    }
 
     private void OpenInExplorer(string path)
     {

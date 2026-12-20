@@ -14,7 +14,7 @@ static class WpfProgram
         // и сохраняет PNG. Ничего не меняет в системе (как --ui-selftest у старого окна).
         if (args.Length > 1 && args[0].Equals("--wpf-shot", StringComparison.OrdinalIgnoreCase))
         {
-            return Shot(args[1], args.Length > 2 ? args[2] : "library");
+            return Shot(args[1], args.Length > 2 ? args[2] : "library", args.Length > 3 && int.TryParse(args[3], out var w) ? w : 0);
         }
 
         if (args.Length > 0)
@@ -45,11 +45,13 @@ static class WpfProgram
         return code;
     }
 
-    private static int Shot(string file, string what)
+    // width > 0 — снять окно в этой ширине (проверка вёрстки на минимальном окне).
+    private static int Shot(string file, string what, int width = 0)
     {
         var app = new App();
         app.InitializeComponent();
         var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        if (width > 0) window.Width = width;
         window.Lib.Log += line => Program.AppendCrashLog("--wpf-shot: " + line);
         var code = 1;
         window.Loaded += async (_, _) =>
