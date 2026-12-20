@@ -55,7 +55,7 @@
     ],
     "Owns": {
       "Prefixes": ["SOFTWARE\\Electronic Arts", "SOFTWARE\\EA Games", "SOFTWARE\\Origin"],
-      "Markers": ["EA", "Electronic Arts", "Origin"]
+      "Markers": ["EA", "Electronic Arts", "Origin"], "Folders": ["%ProgramData%\\EA Desktop"]
     }
   },
 

@@ -154,6 +154,8 @@ public sealed class RecipeOwns
     // Без корня куста: «SOFTWARE\Ubisoft». Покрывает HKCU\…, HKLM\… и HKLM\SOFTWARE\WOW6432Node\….
     public List<string> Prefixes { get; set; } = [];
     public List<string> Markers { get; set; } = [];
+    // Папки лаунчера, где рецепту можно править файлы (Library.Files, Games.Write с File).
+    public List<string> Folders { get; set; } = [];
 }
 
 public sealed class RecipeLibrary
@@ -218,11 +220,18 @@ public sealed class RecipeGamesOnDisk
     public string? IdHook { get; set; }
 }
 
+// Как прописать игру: ветка реестра {Key, Value, Data} или файл лаунчера
+// {File, Format, AppendUnder, Element, UniqueBy} (WGC: preferences.xml).
 public sealed class RecipeRegistryWrite
 {
     public string Key { get; set; } = "";
     public string Value { get; set; } = "";
     public string Data { get; set; } = "";
+    public string? File { get; set; }
+    public string? Format { get; set; }
+    public string? AppendUnder { get; set; }
+    public string? Element { get; set; }
+    public string? UniqueBy { get; set; }
 }
 
 public sealed class RecipeNoise

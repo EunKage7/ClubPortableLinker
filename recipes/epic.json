@@ -51,7 +51,7 @@
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\Epic Games",
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Epic Games"
     ],
-    "Owns": { "Prefixes": ["SOFTWARE\\Epic Games"], "Markers": ["Epic"] }
+    "Owns": { "Prefixes": ["SOFTWARE\\Epic Games"], "Markers": ["Epic"], "Folders": ["%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config"] }
   },
 
   "Library": {

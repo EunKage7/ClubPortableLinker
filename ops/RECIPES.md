@@ -186,3 +186,8 @@
 - `Owns.Prefixes` — только `SOFTWARE\<Вендор>[\…]`, системные вендоры (Microsoft, Classes, Policies…)
   отклоняются.
 - `Library.Script` — `Library-<Имя>.ps1`; `<Имя>` попадает в пакет и метки PreRun как есть.
+- `Registry.Owns.Folders[]` — папки лаунчера, где рецепту можно править файлы. Каждый файл из
+  `Library.Files` и `Games.Write[].File` обязан лежать внутри (сравнение как записано, с
+  `%ПЕРЕМЕННЫМИ%`, `..` запрещено), иначе рецепт отклоняется.
+- `Games.Write[]` бывает файловым: `{ File, Format: xml|json|ini, AppendUnder, Element, UniqueBy }`
+  (WGC `preferences.xml`). Загрузчик проверяет его папку; запись файлом подключается вместе со сканерами игр.
