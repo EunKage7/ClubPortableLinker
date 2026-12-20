@@ -105,6 +105,28 @@ public static class ServerMaintenance
                 {
                     log("  захват пропущен: сначала почините пакет");
                 }
+
+                // Доверие: только у пакета, чья целостность сошлась, — иначе мы бы «узаконили»
+                // подложенный файл новыми суммами и закрытыми правами. --no-capture = «только
+                // отчёт»: тогда ничего не меняем, находка остаётся в проверке.
+                if (captureNewGames && !report.Issues.Any(i => i.Code is "integrity_mismatch" or "registry_forbidden_key"))
+                {
+                    var trustRoot = PathTokens.Expand(profile.PortableRoot, profile);
+                    if (PackageIntegrity.NeedsUpgrade(trustRoot))
+                    {
+                        PackageIntegrity.Write(trustRoot, _ => { });
+                        log("  контроль целостности расширен: скрипты запуска .portable теперь под ним");
+                    }
+
+                    if (report.Issues.Any(i => i.Code == "package_acl_weak"))
+                    {
+                        log("  пакет был открыт юзерам на запись — закрываю (служебные файлы и папки служб)");
+                        if (!PackageAcl.Harden(trustRoot, profile, line => log("  " + line)))
+                        {
+                            problems.Add("package_acl_weak: не удалось закрыть пакет от записи юзерами");
+                        }
+                    }
+                }
             }
             catch (Exception ex)
             {

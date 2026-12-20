@@ -23,6 +23,7 @@ public partial class Form1
     private Label? _serveVersioned;
     private ListView? _serveList;
     private Button? _serveFix;
+    private Button? _clientUp;
     private Control? _serveEmpty;
     private MaintenanceSnapshot? _lastServe;
     private string? _lastShiftText;
@@ -129,8 +130,15 @@ public partial class Form1
         shift.Height = 38;
         shift.Click += (_, _) => SendShiftReport();
         _tips.SetToolTip(shift, "Короткий итог проверки: в Telegram (если настроен бот в linker.settings.json) или файлом из Logs\\.");
-        actions.Width = 480;
-        actions.Controls.AddRange(new Control[] { run, shift, report });
+        // Автоподключение при загрузке (ClientUp): задача планировщика от SYSTEM подключает
+        // пакеты до входа юзера — лаунчер с ярлыка игры или по протоколу находит свои данные.
+        _clientUp = SecondaryButton("Автоподключение");
+        _clientUp.Width = 160;
+        _clientUp.Height = 38;
+        _clientUp.Click += (_, _) => ToggleClientUp();
+        actions.Width = 640;
+        actions.Controls.AddRange(new Control[] { run, shift, report, _clientUp });
+        RefreshClientUpButton();
 
         var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
         _serveVerdictTitle = new Label
@@ -472,6 +480,9 @@ public partial class Form1
                 var conflicts = ServerMaintenance.FindPathConflicts(packages, Append);
                 var results = ServerMaintenance.Run(packages, captureNewGames: true, Append);
 
+                // Автоподключение включено — держим список пакетов в задаче свежим.
+                ClientUp.RefreshIfInstalled(packages, Append);
+
                 // Чужие записи и версионные пути видит проверка пакета — считаем по её кодам,
                 // чтобы карточки показывали ровно то же, что и `--verify-package`.
                 var findings = new List<PackageFinding>();
@@ -487,6 +498,7 @@ public partial class Form1
                             // карточка «сломаются после обновления: 1» была ложной тревогой.
                             if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) &&
                                 issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign"
+                                or "registry_forbidden_key" or "package_acl_weak"
                                 or "launcher_versioned_path" or "layout_legacy")
                             {
                                 findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
@@ -515,7 +527,7 @@ public partial class Form1
         IReadOnlyList<PackageFinding> Findings)
     {
         public IEnumerable<PackageFinding> Foreign => Findings.Where(f =>
-            f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign");
+            f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign" or "registry_forbidden_key");
 
         public IEnumerable<PackageFinding> Versioned =>
             Findings.Where(f => f.Issue.Code == "launcher_versioned_path");
@@ -524,6 +536,7 @@ public partial class Form1
     private void ApplyMaintenanceSnapshot(MaintenanceSnapshot snapshot)
     {
         _lastServe = snapshot;
+        RefreshClientUpButton();
         _lastServeFolder = snapshot.Packages.FirstOrDefault(p => p.State == PackageState.Ok)?.PackagePath
                            ?? snapshot.Packages.FirstOrDefault()?.PackagePath;
         var broken = snapshot.Packages.Count(p => p.State == PackageState.Broken);
@@ -666,7 +679,7 @@ public partial class Form1
     // Что именно чинить у выбранного пакета. Порядок важен: сначала то, что повторное
     // применение НЕ лечит. Чужая ветка реестра после «применить заново» никуда не денется —
     // Run.bat снова импортирует её на клиенте; протухший путь запускателя тоже.
-    private enum ServeFix { None, RetireStub, CleanForeign, RefreshLaunchers, Relayout, Apply }
+    private enum ServeFix { None, RetireStub, CleanForeign, Harden, RefreshLaunchers, Relayout, Apply }
 
     private IReadOnlyList<PackageFinding> FindingsFor(PackageServiceResult item, Func<PackageFinding, bool> filter) =>
         _lastServe?.Findings
@@ -674,13 +687,16 @@ public partial class Form1
             .ToList() ?? [];
 
     private static bool IsForeignFinding(PackageFinding f) =>
-        f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign";
+        f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign" or "registry_forbidden_key";
 
     private ServeFix FixFor(PackageServiceResult item)
     {
         if (IsSuperseded(item)) return ServeFix.RetireStub;
         if (IsEmptyPackage(item)) return ServeFix.None;   // применять нечего — только пересборка
         if (FindingsFor(item, IsForeignFinding).Count > 0) return ServeFix.CleanForeign;
+        // Открытый на запись пакет — до повторного применения: применение его тоже закрыло
+        // бы, но только если всё остальное прошло, а тут чинить больше нечего.
+        if (FindingsFor(item, f => f.Issue.Code == "package_acl_weak").Count > 0) return ServeFix.Harden;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return ServeFix.RefreshLaunchers;
         // Переезд в Data\ заодно применяет пакет — поэтому он и для «не применён» подходит.
         if (FindingsFor(item, f => f.Issue.Code == "layout_legacy").Count > 0) return ServeFix.Relayout;
@@ -703,6 +719,7 @@ public partial class Form1
             (var r, ServeFix.None) when IsEmptyPackage(r!) => "Пустой — пересоберите",
             (_, ServeFix.RetireStub) => "Убрать заготовку",
             (_, ServeFix.CleanForeign) => "Убрать чужие записи",
+            (_, ServeFix.Harden) => "Закрыть от записи юзерами",
             (_, ServeFix.RefreshLaunchers) => "Починить путь запуска",
             (_, ServeFix.Relayout) => "Переложить в Data",
             ({ State: PackageState.NotApplied }, _) => "Применить на этом ПК",
@@ -729,6 +746,9 @@ public partial class Form1
             case ServeFix.CleanForeign:
                 CleanForeign(FindingsFor(item, IsForeignFinding));
                 return;
+            case ServeFix.Harden:
+                HardenPackage(item);
+                return;
             case ServeFix.RefreshLaunchers:
                 RefreshVersioned(FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path"));
                 return;
@@ -752,6 +772,124 @@ public partial class Form1
         SelectTab(1);
         Append($"Исправление из «Обслуживания»: {item.ProfileName} — применяю пакет на этом ПК.");
         Run(true, OperationMode.All);
+    }
+
+    // Закрыть пакет от записи юзерами клуба: служебные файлы и папки служб — только чтение,
+    // данные программы — как были. Меняются только права, файлы не трогаются.
+    private void HardenPackage(PackageServiceResult item)
+    {
+        Append($"⏳ Закрываю пакет от записи юзерами: {item.ProfileName}");
+        RunBusy(
+            () =>
+            {
+                var root = ConfigStore.ResolvePortableRoot(item.PackagePath);
+                var profile = ConfigStore.Load(root).Profiles[0];
+                return PackageAcl.Harden(root, profile, Append);
+            },
+            ok =>
+            {
+                if (ok)
+                {
+                    Append("✔ Пакет закрыт: .reg, скрипты запуска и папки служб юзерам только для чтения.");
+                }
+                else
+                {
+                    Warn("Закрыть пакет целиком не вышло — подробности в журнале.");
+                }
+
+                BeginInvoke(RunMaintenance);
+            });
+    }
+
+    // Автоподключение при загрузке: включить (или обновить список) / выключить.
+    private void ToggleClientUp()
+    {
+        if (_busy)
+        {
+            Warn("Операция уже выполняется. Дождитесь «Готово» и повторите.");
+            return;
+        }
+
+        var installed = ClientUp.IsInstalled();
+        var answer = DarkDialog.Show(this,
+            installed
+                ? "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты, "
+                  + "и лаунчер с ярлыка игры или по протоколу находит свои данные без Run.bat.\n\n"
+                  + "«Да» — обновить список пакетов, «Нет» — выключить автоподключение."
+                : "При запуске ПК задача планировщика (от SYSTEM) подключит ссылки, реестр и службы "
+                  + "всех пакетов — до входа юзера. Тогда лаунчер, запущенный с ярлыка игры, из автозапуска "
+                  + "или по ссылке из браузера, находит свои данные, а Run.bat запускает его без запроса прав.\n\n"
+                  + "Задача и скрипт лягут на C: в %ProgramData% — сохраните образ C: после включения.\n\nВключить?",
+            "Автоподключение при загрузке",
+            installed ? MessageBoxButtons.YesNoCancel : MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (answer == DialogResult.Cancel || (!installed && answer != DialogResult.Yes))
+        {
+            return;
+        }
+
+        var turnOff = installed && answer == DialogResult.No;
+        var roots = BuildCatalogRoots();
+        Append(turnOff ? "⏳ Выключаю автоподключение…" : "⏳ Включаю автоподключение…");
+        RunBusy(
+            () => turnOff ? ClientUp.Remove(Append) : ClientUp.Install(PackageCatalog.Find(roots), Append),
+            ok =>
+            {
+                if (!ok)
+                {
+                    Warn(turnOff ? "Выключить автоподключение не вышло — см. журнал." : "Автоподключение включено не полностью — см. журнал.");
+                }
+
+                RefreshClientUpButton();
+            });
+    }
+
+    private void RefreshClientUpButton()
+    {
+        if (_clientUp is null)
+        {
+            return;
+        }
+
+        // Окно строится до появления хэндла — тогда проверим, когда он появится.
+        if (!IsHandleCreated)
+        {
+            HandleCreated += OnHandleCreatedRefreshClientUp;
+            return;
+        }
+
+        var button = _clientUp;
+        Task.Run(ClientUp.IsInstalled).ContinueWith(task =>
+        {
+            if (button.IsDisposed || IsDisposed)
+            {
+                return;
+            }
+
+            var on = task.Status == TaskStatus.RanToCompletion && task.Result;
+            void Apply()
+            {
+                button.Text = on ? "Автоподключение ✓" : "Автоподключение";
+                _tips.SetToolTip(button, on
+                    ? $"Включено: при запуске ПК задача «{ClientUp.TaskName}» подключает пакеты. Журнал на клиенте: {ClientUp.LogPath}. Нажмите, чтобы обновить список или выключить."
+                    : "Выключено: лаунчер с ярлыка игры или по протоколу стартует без данных пакета. Нажмите, чтобы включить (то же, что --client-up-install).");
+            }
+
+            try
+            {
+                BeginInvoke(Apply);
+            }
+            catch (InvalidOperationException)
+            {
+                // форма ещё без хэндла — подпись по умолчанию тоже верная
+            }
+        });
+    }
+
+    private void OnHandleCreatedRefreshClientUp(object? sender, EventArgs e)
+    {
+        HandleCreated -= OnHandleCreatedRefreshClientUp;
+        RefreshClientUpButton();
     }
 
     // Старая раскладка → как на образе: Data\<путь как на C:>, короткий Run.bat.

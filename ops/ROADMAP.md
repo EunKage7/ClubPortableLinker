@@ -1936,7 +1936,6 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Режим (Mode) пока только записан в рецептах, сборка этих четырёх остаётся полным портаблом.
   Сканеры игр (`PlatformGameScanner`/`DiskGameScanner`, секция `Games`) ещё в коде — следующий шаг.
 
-<<<<<<< HEAD
 ### 20.12 — Мастер «портировать программу» (--port, «Портировать программу» в окне)
 - Слой `PortWizard` (PortWizard.cs / .Model.cs / .Backend.cs) без WinForms: этапы Preflight →
   Identify → Decide → Install → FirstRun → Build → Verify → Drill, события `WizardEvent`, вопросы
@@ -1956,7 +1955,7 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Живой прогон: `--port --source WinMerge-2.16.44-x64-Setup.exe --silent --yes` (Inno) — 1 мин 43 с,
   все этапы зелёные: установка в Program Files, первый запуск, пакет D:\Programs\WinMerge (27 МБ, 6 веток
   реестра), --verify-package «исправен», --rollback-drill --clean-pc 12/12, окно WinMerge на снимке.
-=======
+
 
 ### 20.12 (2) — игры лаунчеров тоже из рецептов
 - Секция `Games` рецептов теперь работает: игры Ubisoft, EA, Battle.net и Epic ищет один движок
@@ -1983,4 +1982,48 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Порядок опознания папки: рецепты (по Id: battlenet, ea, epic, ubisoft), потом GOG, Steam, «без
   платформы». Раньше Epic шёл после Steam — папка с `.egstore` и `steam_appid.txt` одновременно
   теперь считается Epic.
->>>>>>> origin/claude/project-thread-isjgh6
+
+### 20.12 — Доверенный пакет: что исполняется под админом (эпик 1 аудита)
+Аудит «чего не хватает для боевого клуба» (5 эпиков) — в project-доке. Это первый.
+- **Баг /XJ.** `:absorb` в Run.bat делал `robocopy /MOVE /E` без `/XJ` — заходил во вложенный
+  junction и уносил данные соседа. То же у RAGE MP (`/E /XO`). Исправлено, тест на все robocopy в Run.bat.
+- **Запрещённые ветки** (`PackageTrust`): автозапуск, IFEO/exefile, Winlogon, Command Processor,
+  политики, Session Manager, LSA, Защитник. Не экспортируются при сборке, линкер их не импортирует,
+  а Run.bat проверяет КАЖДЫЙ .reg перед импортом (`:regimport`: `type | findstr /i /l`) — подложенный
+  после сборки файл не исполнится. Проверка `registry_forbidden_key` смотрит все .reg глоба, а не
+  только манифест; `--clean-package --apply` убирает в карантин (и у игр).
+- **Права** (`PackageAcl`): игровой диск по умолчанию даёт юзерам изменение. Теперь после применения
+  и в `--serve`: корень, `.portable`, Run/Stop.bat и папки exe служб — юзерам RX; данные (Data\,
+  цели ссылок) — M, как было. `--harden-package [--apply]`, проверка `package_acl_weak`, кнопка
+  «Закрыть от записи юзерами». Не трогает папку без манифеста и пакеты, где корень = данные.
+- **Целостность v2**: под контролем ещё и скрипты `.portable` (*.bat/*.cmd/*.ps1). Старые файлы без
+  поля `Version` новые скрипты поломкой не считают; `--serve` апгрейдит, только если всё сошлось.
+- Тесты: `PackageTrustTests` (25, включая НАСТОЯЩИЙ Run.bat с подложенным Run-ключом в UTF-16 и
+  icacls на стенде), всего 351/351. smoke OK.
+- Не закрыто: лаунчер стартует из Run.bat повышенным, его exe в данных (юзеру на запись) — это
+  эпик 2 (запуск без повышения, client-up). Подписи пакета ключом сервера нет — нужна для пакетов
+  из чужих рук, после эпика 2.
+
+### 20.12 — Клиентский старт: лаунчер без админа, автоподключение при загрузке (эпик 2 аудита)
+- Run.bat из двух частей. Машинная (ссылки вне %USERPROFILE%, .reg с HKLM/HKCR/HKU, PreRun) и
+  пользовательская (ссылки в профиле, HKCU-only .reg, PreRun с %*, запуск). Столбец ссылок стал
+  подпрограммой `:links`; каждая часть берёт свои строки в `:link` по CPL_PHASE. Отпечаток и
+  RunBatLinks.Read не изменились.
+- Под админом — CPL_PHASE=all, один проход как раньше. Юзером — `:up_check`: метка
+  HKLM\SOFTWARE\ClubPortableLinker\Up\<UpMarkName> + все машинные ссылки на месте (атрибут l) →
+  без UAC; иначе `Start-Process -Verb RunAs '/cpl-machine' -Wait`, а запуск остаётся в окне юзера.
+  UpMarkName = имя + SHA256(ссылки, список .reg, PreRun) — меняется при пересборке, от времени не
+  зависит.
+- ClientUp.cs: задача `ClubPortableLinker\ClientUp` ONSTART от SYSTEM, %ProgramData%\ClubPortableLinker\
+  ClientUp.bat (icacls: юзерам RX) ждёт диски и зовёт `Run.bat /cpl-machine` у каждого пакета.
+  Старые Run.bat без /cpl-machine пропускает (иначе лаунчер стартовал бы от SYSTEM). Install
+  предупреждает о пакетах с package_acl_weak. CLI --client-up-install/--client-up-remove, --serve
+  обновляет список (и подсказывает, если выключено), GUI «Обслуживание» → «Автоподключение».
+- Проверено: ClientUpTests (5, включая настоящий `/cpl-machine` под админом: машинная ссылка и
+  метка есть, профильной нет, затем полный прогон её ставит), всего 356/356, smoke OK, autotest
+  24/24. Стенд без прав (runas /trustlevel:0x20000, net session = отказ): при метке UAC не было,
+  ссылка в профиле и HKCU встали, HKLM пользовательская часть не трогала. Ubisoft: apply, drill
+  (все OK), verify OK; `Run.bat /cpl-machine` лаунчер не запускает.
+- Не проверено вживую: сама задача планировщика (установку задачи от SYSTEM в сессии зарезал
+  авто-режим — запускает юзер). Остаток: смешанный HKLM+HKCU .reg идёт в машинную часть; HKCU из
+  PreRun/Library при ClientUp уходит в профиль SYSTEM (пользовательская часть повторяет).
