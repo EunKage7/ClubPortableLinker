@@ -50,7 +50,7 @@
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\Blizzard Entertainment",
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment"
     ],
-    "Owns": { "Prefixes": ["SOFTWARE\\Blizzard Entertainment"], "Markers": ["Battle.net", "Blizzard"] }
+    "Owns": { "Prefixes": ["SOFTWARE\\Blizzard Entertainment"], "Markers": ["Battle.net", "Blizzard"], "Folders": ["%APPDATA%\\Battle.net"] }
   },
 
   "Library": {

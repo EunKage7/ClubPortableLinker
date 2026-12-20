@@ -49,7 +49,7 @@
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft",
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft"
     ],
-    "Owns": { "Prefixes": ["SOFTWARE\\Ubisoft"], "Markers": ["Ubisoft", "Uplay"] }
+    "Owns": { "Prefixes": ["SOFTWARE\\Ubisoft"], "Markers": ["Ubisoft", "Uplay"], "Folders": ["%LOCALAPPDATA%\\Ubisoft Game Launcher"] }
   },
 
   "Library": {

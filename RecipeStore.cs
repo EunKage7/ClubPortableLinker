@@ -228,7 +228,7 @@ public static class RecipeStore
         // Безопасность: всё, что уйдёт в .reg и импортируется под админом, обязано лежать под
         // собственными ветками рецепта. Иначе чужой/подложенный рецепт писал бы куда угодно.
         var writes = recipe.Registry.Export
-            .Concat(recipe.Games?.Write.Select(w => w.Key) ?? []);
+            .Concat(recipe.Games?.Write.Where(w => string.IsNullOrWhiteSpace(w.File)).Select(w => w.Key) ?? []);
         foreach (var key in writes)
         {
             if (!IsOwnedKey(recipe, key))
@@ -249,6 +249,17 @@ public static class RecipeStore
             if (!IsSafeSecretPath(secret.Path))
             {
                 errors.Add($"Secrets: путь «{secret.Path}» — нужен %APPDATA%/%LOCALAPPDATA%\\<программа>\\<папка>, без .. и спецсимволов");
+            }
+        }
+
+        // То же для файлов: PreRun правит их на каждом старте, значит только в папках лаунчера.
+        var files = (recipe.Library?.Files ?? [])
+            .Concat(recipe.Games?.Write.Select(w => w.File ?? "").Where(f => f.Length > 0) ?? []);
+        foreach (var file in files)
+        {
+            if (!IsOwnedFile(recipe, file))
+            {
+                errors.Add($"файл «{file}» не лежит в Registry.Owns.Folders");
             }
         }
 
@@ -315,6 +326,25 @@ public static class RecipeStore
             && !rest.Contains("..")
             && rest.IndexOfAny(['%', '"', '&', '|', '<', '>', '^', '!', '*', '?']) < 0;
     }
+
+    /// <summary>Лежит ли файл (как записан в рецепте, с %ПЕРЕМЕННЫМИ%) внутри папок лаунчера.</summary>
+    public static bool IsOwnedFile(LauncherRecipe recipe, string file)
+    {
+        var normalized = NormalizePath(file);
+        if (normalized.Length == 0 || normalized.Contains(@"\..\") || normalized.EndsWith(@"\.."))
+        {
+            return false;
+        }
+
+        return recipe.Registry.Owns.Folders
+            .Select(NormalizePath)
+            .Where(folder => folder.Length > 0)
+            .Any(folder => normalized.StartsWith(folder + @"\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Сравниваем как записано (до раскрытия переменных): рецепт одинаков на любом ПК.
+    private static string NormalizePath(string path) =>
+        (path ?? "").Trim().Replace('/', '\\').TrimEnd('\\');
 
     /// <summary>Лежит ли полный ключ (HKEY_…\…) под вендорными ветками рецепта.</summary>
     public static bool IsOwnedKey(LauncherRecipe recipe, string key)

@@ -82,6 +82,46 @@ public class RecipeStoreTests
         Assert.Null(RecipeStore.Parse("demo.json", Minimal.Replace(from, to), builtIn: false, null));
     }
 
+    private const string WithFolders = """
+        {
+          "SchemaVersion": 2, "Id": "demo", "Name": "Demo", "Mode": "reg", "AllowedModes": ["reg", "full"],
+          "Registry": { "Owns": { "Prefixes": [ "SOFTWARE\\Demo" ], "Folders": [ "%ProgramData%\\Demo" ] } },
+          "Library": { "Files": [ "LIBFILE" ] },
+          "Games": { "Discovery": "files", "Write": [ { "File": "WRITEFILE", "Format": "xml", "AppendUnder": "games", "Element": "<game/>", "UniqueBy": "working_dir" } ] }
+        }
+        """;
+
+    private static string Folders(string lib, string write) => WithFolders
+        .Replace("LIBFILE", lib.Replace(@"\", @"\\"))
+        .Replace("WRITEFILE", write.Replace(@"\", @"\\"));
+
+    [Fact]
+    public void Files_inside_owned_folders_are_accepted()
+    {
+        var log = new List<string>();
+        Assert.NotNull(RecipeStore.Parse("demo.json", Folders(@"%ProgramData%\Demo\settings.ini", @"%ProgramData%\Demo\Games\preferences.xml"), builtIn: false, log.Add));
+        Assert.Empty(log);
+    }
+
+    [Theory]
+    [InlineData(@"%ProgramData%\DemoEvil\settings.ini", @"%ProgramData%\Demo\p.xml")]
+    [InlineData(@"%ProgramData%\Demo\..\Microsoft\x.ini", @"%ProgramData%\Demo\p.xml")]
+    [InlineData(@"%ProgramData%\Demo\settings.ini", @"C:\Windows\System32\drivers\etc\hosts")]
+    [InlineData(@"%ProgramData%\Demo", @"%ProgramData%\Demo\p.xml")]
+    public void Files_outside_owned_folders_reject_recipe(string lib, string write)
+    {
+        var log = new List<string>();
+        Assert.Null(RecipeStore.Parse("demo.json", Folders(lib, write), builtIn: false, log.Add));
+        Assert.Contains(log, l => l.Contains("Owns.Folders"));
+    }
+
+    [Fact]
+    public void File_write_is_not_checked_as_registry_key()
+    {
+        // У файловой записи Key пустой — это не «ключ вне Owns.Prefixes».
+        Assert.NotNull(RecipeStore.Parse("demo.json", Folders(@"%ProgramData%\Demo\a.ini", @"%ProgramData%\Demo\b.xml"), builtIn: false, null));
+    }
+
     [Fact]
     public void Operator_recipe_cannot_bring_own_script()
     {
