@@ -1,15 +1,34 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- Один exe: новое окно (WPF, .NET 10) + старое окно (WinForms) + CLI + движок.
+       Без аргументов открывается новый интерфейс (ClubPortableLinker.Wpf\WpfProgram), с
+       аргументами — тот же CLI, что и раньше (Program.Main), ключ classic — старое окно.
+       .NET 10: net8 снят с поддержки в ноябре 2026. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ClubPortableLinker.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <StartupObject>ClubPortableLinker.Wpf.WpfProgram</StartupObject>
+    <!-- App.xaml — обычная страница: Main пишем сами (CLI-режим, журнал падений). -->
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <!-- Движок писался под net8: новые анализаторы не должны ронять сборку (WFO1000 —
+         сериализация свойств своих WinForms-контролов в дизайнере, дизайнером не пользуемся). -->
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0014;CS8981;WFO1000</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WPF-SDK убирает глобальные using System.IO и System.Net.Http (конфликт Path с
+         Shapes.Path), а движок на них рассчитывает. Файлы WPF держат свои using внутри
+         namespace, поэтому Application/Button/Color там однозначно из WPF. -->
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Тесты видят internal-методы: чистые функции, где сидели баги безопасности
@@ -23,12 +42,12 @@
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
-    <!-- Новый интерфейс (WPF, .NET 10) — отдельный проект в своей папке; сам подключает
-         исходники движка отсюда. Старому exe его файлы не нужны. -->
-    <Compile Remove="ClubPortableLinker.Wpf\**" />
-    <None Remove="ClubPortableLinker.Wpf\**" />
-    <Page Remove="ClubPortableLinker.Wpf\**" />
-    <EmbeddedResource Remove="ClubPortableLinker.Wpf\**" />
+    <!-- Шрифты нового окна (OFL): Onest — текст, Didact Gothic — заголовки и «Z A K A T».
+         Нет файла — тема падает на Segoe UI / Century Gothic, сборка не ломается. -->
+    <Resource Include="ClubPortableLinker.Wpf\Assets\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+    <!-- Следы прежнего отдельного WPF-проекта (его bin/obj) не должны попасть в сборку. -->
+    <Compile Remove="ClubPortableLinker.Wpf\bin\**;ClubPortableLinker.Wpf\obj\**" />
+    <Page Remove="ClubPortableLinker.Wpf\bin\**;ClubPortableLinker.Wpf\obj\**" />
   </ItemGroup>
 
   <ItemGroup>

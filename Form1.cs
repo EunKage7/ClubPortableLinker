@@ -3367,25 +3367,6 @@ public partial class Form1 : Form
         }
     }
 
-    private static TableLayoutPanel NewGrid(int columns, int rows)
-    {
-        var grid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = columns,
-            RowCount = rows,
-            BackColor = Surface,
-            Padding = new Padding(2)
-        };
-
-        for (var i = 0; i < rows; i++)
-        {
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == rows - 1 ? 72 : 44));
-        }
-
-        return grid;
-    }
-
     private static Control Card(string title, Control content)
     {
         var card = new CardPanel
@@ -3420,32 +3401,6 @@ public partial class Form1 : Form
         return card;
     }
 
-
-    // Подпись группы действий (макет v3): название + пояснение под ним, цветная точка слева.
-    // Оператор должен видеть «безопасно/необратимо» ДО того, как потянулся к кнопке.
-    private static Control SafetyLabel(string title, string subtitle, Color marker)
-    {
-        var host = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0, 6, 0, 0) };
-        host.Controls.Add(new Label
-        {
-            Text = subtitle,
-            Dock = DockStyle.Top,
-            Height = 16,
-            ForeColor = TextFaint,
-            Font = new Font("Segoe UI", 7.5F),
-            TextAlign = ContentAlignment.TopLeft
-        });
-        host.Controls.Add(new Label
-        {
-            Text = "●  " + title,
-            Dock = DockStyle.Top,
-            Height = 20,
-            ForeColor = marker,
-            Font = new Font("Segoe UI Semibold", 9F),
-            TextAlign = ContentAlignment.TopLeft
-        });
-        return host;
-    }
 
     // Поле с подписью НАД ним (макет v3). Раньше подписи стояли слева и съедали 120–150px
     // ширины у самого поля — из-за этого placeholder'ы обрезались на всех вкладках сразу
@@ -3666,25 +3621,6 @@ public partial class Form1 : Form
             TextAlign = ContentAlignment.MiddleLeft,
             Font = new Font("Segoe UI Semibold", 9.5F),
             ForeColor = TextMuted
-        };
-    }
-
-    private static RoundedButton SmallButton(string text)
-    {
-        return new RoundedButton
-        {
-            Text = text,
-            Width = 42,
-            Height = 30,
-            Dock = DockStyle.Fill,
-            Radius = 7,
-            BackColor = Surface2,
-            HoverBackColor = Border,
-            ForeColor = TextPrimary,
-            BorderColor = Border,
-            HoverBorderColor = Accent,
-            BorderThickness = 1f,
-            Font = new Font("Segoe UI", 10F)
         };
     }
 

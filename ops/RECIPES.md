@@ -179,7 +179,7 @@ GOG и Steam рецепта пока не имеют, их сканеры ост
 ## 4. Старые `recipes/{Epic,EA,BattleNet}.json`
 
 Это манифесты пакетов первого формата (`Links/MoveExisting/Batches`) из вырезанной подсистемы
-шаблонов (`ops/archive/CLEANUP-PLAN.md`). Код их не читает, пути частично устарели (Epic: Program Files
+шаблонов (план вырезания был в `ops/archive/CLEANUP-PLAN.md`, удалён, есть в истории git). Код их не читает, пути частично устарели (Epic: Program Files
 вместо (x86) для старого лаунчера, нет EOS в Common Files, библиотек, реестра).
 
 Предлагаю: **удалить их тем же PR, что добавляет загрузчик v2 и рецепты `epic`/`ea`/`battlenet`**.

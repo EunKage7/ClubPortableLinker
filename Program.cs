@@ -66,7 +66,10 @@ static class Program
             return Form1.ShellDemo(args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "shell-demo"));
         }
 
-        if (args.Length > 0)
+        // --classic: старое окно (WinForms) напрямую, мимо нового интерфейса. Запасной выход,
+        // если новое окно на каком-то ПК не поднялось (драйвер видео, урезанная Windows).
+        var classic = args.Length == 1 && args[0].Equals("--classic", StringComparison.OrdinalIgnoreCase);
+        if (args.Length > 0 && !classic)
         {
             ConfigureCliOutput();
             return Cli.Run(args, Console.Out, Console.Error);

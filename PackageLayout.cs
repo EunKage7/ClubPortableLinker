@@ -591,14 +591,6 @@ public static class PackageLayout
         Path.Combine(root, ConfigStore.PortableDirectoryName, "Logs", RunLogName),
         Path.Combine(root, "relink-errors.log")
     ];
-
-    /// <summary>Журнал Run.bat (новый — в .portable\Logs, старый — в корне пакета).</summary>
-    public static string RunLogPath(string root)
-    {
-        var current = Path.Combine(root, ConfigStore.PortableDirectoryName, "Logs", RunLogName);
-        var legacy = Path.Combine(root, "relink-errors.log");
-        return File.Exists(current) || !File.Exists(legacy) ? current : legacy;
-    }
 }
 
 /// <summary>

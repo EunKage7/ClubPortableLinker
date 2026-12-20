@@ -258,13 +258,6 @@ public static class PlatformGameScanner
         }
     }
 
-    private static string ShortName(string value)
-    {
-        var leaf = value.Replace('/', '\\').TrimEnd('\\');
-        var idx = leaf.LastIndexOf('\\');
-        return idx >= 0 ? leaf[(idx + 1)..] : leaf;
-    }
-
     // ── GOG Galaxy ────────────────────────────────────────────────────────────────
     private static IReadOnlyList<InstalledGame> ScanGog()
     {

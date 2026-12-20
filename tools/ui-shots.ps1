@@ -10,7 +10,7 @@
     Запуск:  powershell -ExecutionPolicy Bypass -File tools\ui-shots.ps1
 #>
 param(
-    [string]$Exe = "$PSScriptRoot\..\bin\Release\net8.0-windows\ClubPortableLinker.exe",
+    [string]$Exe = "$PSScriptRoot\..\bin\Release\net10.0-windows\ClubPortableLinker.exe",
     # Отдельная папка: прогон НЕ должен затирать архивы этапов (stage1/stage2) —
     # один запуск с дефолтом уже стёр снимки «до» этапа 1.
     [string]$Out = "$PSScriptRoot\..\ops\test-reports\latest",

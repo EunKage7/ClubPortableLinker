@@ -6,15 +6,16 @@
 
 ## Сборка и запуск
 
+Отдельного проекта больше нет: эта папка входит в основной `ClubPortableLinker.csproj`,
+и всё собирается в один `ClubPortableLinker.exe` (.NET 10).
+
 ```powershell
-cd ClubPortableLinker.Wpf
-dotnet build -c Release
-bin\Release\net10.0-windows\ClubPortableLinker.Wpf.exe
+dotnet build ..\ClubPortableLinker.csproj -c Release
+..\bin\Release\net10.0-windows\ClubPortableLinker.exe
 ```
 
-Нужен .NET SDK 10 или новее. Движок не копируется: проект подключает `..\*.cs`
-ссылками, поэтому правки движка в основном проекте сразу попадают и сюда.
-С аргументами exe ведёт себя как старый (`Program.Main`): CLI, `--ui-selftest` и прочее.
+Без аргументов открывается это окно, с аргументами — CLI (`Program.Main`),
+`--classic` — старое окно WinForms напрямую.
 
 `--wpf-shot <файл.png> [library|drawer|about|health|launchers|journal]` — снимок окна
 без экрана (окно строится за пределами монитора). Ничего не меняет, нужен для проверки

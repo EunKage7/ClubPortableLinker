@@ -550,31 +550,6 @@ public static partial class RegistryGameCollector
         }
     }
 
-    private static string? ReadFirstRegistryKey(string regFile)
-    {
-        try
-        {
-            // detectEncodingFromByteOrderMarks: reg export даёт UTF-16 LE с BOM —
-            // читаем по BOM; недоступный/занятый файл не должен ронять весь захват.
-            using var reader = new StreamReader(regFile, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            string? line;
-            while ((line = reader.ReadLine()) is not null)
-            {
-                var trimmed = line.Trim();
-                if (trimmed.StartsWith("[HKEY_", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith("]"))
-                {
-                    return trimmed.Trim('[', ']');
-                }
-            }
-        }
-        catch
-        {
-            // Файл занят/недоступен/битый — пропускаем (refresh просто не тронет его).
-        }
-
-        return null;
-    }
-
     private static string? ReadKeyFingerprint(string fullPath)
     {
         using var key = OpenKey(fullPath);

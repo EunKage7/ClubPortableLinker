@@ -199,14 +199,6 @@ public sealed class Library
         Changed?.Invoke();
     }
 
-    public async Task VerifyAllAsync()
-    {
-        foreach (var item in Items.ToList())
-        {
-            await VerifyAsync(item);
-        }
-    }
-
     private static string DescribeChecked(string utc)
     {
         if (!DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)) return "не проверялся";

@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Тот же таргет, что у основного проекта (WinForms/net8.0-windows) — иначе ссылку на
+    <!-- Тот же таргет, что у основного проекта (net10.0-windows) — иначе ссылку на
          него не подключить. Тесты и по сути Windows-специфичны: пути, реестр, PE-заголовки. -->
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
