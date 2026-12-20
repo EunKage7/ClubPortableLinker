@@ -2873,10 +2873,11 @@ public partial class Form1 : Form
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             AutoSize = false,
-            Width = 790,
+            Width = 640,
             BackColor = Surface
         };
-        _platformFilter.Width = 260;
+        // 640 — чтобы влезть в минимальное окно (панель 660px): ui-selftest ловил вылет при 790.
+        _platformFilter.Width = 170;
         _platformFilter.Height = 30;
         _platformFilter.PlaceholderText = "Фильтр: имя лаунчера…";
         _platformFilter.BackColor = Surface2;
@@ -2891,7 +2892,7 @@ public partial class Form1 : Form
         // Главная в карточке одна — «Найти и собрать». Две одинаково оранжевые кнопки рядом
         // спорили, и глаз не понимал, что жать.
         var scanBtn = SecondaryButton("Сканировать ПК");
-        scanBtn.Width = 160;
+        scanBtn.Width = 150;
         scanBtn.Height = 32;
         scanBtn.Click += (_, _) => ScanPlatforms();
         _tips.SetToolTip(scanBtn, "Проверить, какие из известных лаунчеров установлены на этом ПК (по типовым папкам).");
@@ -2905,7 +2906,7 @@ public partial class Form1 : Form
         // Стоят ли лаунчеры в образе C: — от ответа зависит режим (в образе — reg/none, нет — полный).
         // Окно спрашивает само при первой сборке, кнопка — чтобы поменять ответ.
         var inImage = SecondaryButton(InImageCaption());
-        inImage.Width = 160;
+        inImage.Width = 120;
         inImage.Height = 32;
         inImage.Click += (_, _) => AskLaunchersInImage();
         _tips.SetToolTip(inImage, "Стоят ли лаунчеры в образе C: клуба. В образе — Ubisoft/EA/Battle.net хватит reg, Wargaming — ярлыка; не в образе — нужен полный портабл.");
@@ -3335,7 +3336,7 @@ public partial class Form1 : Form
                 return;
             }
 
-            Append($"«{status.Launcher.Name}»: оператор выбрал полный портабл вместо непроверенного «не нужен».");
+            Append($"«{status.Launcher.Name}»: оператор выбрал полный портабл вместо непроверенного режима без пакета.");
         }
 
         if (status.Installed)
