@@ -50,8 +50,6 @@ public static class RegistryExportFix
 
         var output = new List<string>(lines.Count);
         var fixedCount = 0;
-        // REGEDIT4 — формат ANSI: данные hex(1) в нём читаются как байты ANSI, а не UTF-16.
-        var regedit4 = IsRegedit4(lines);
 
         for (var i = 0; i < lines.Count; i++)
         {
@@ -94,7 +92,7 @@ public static class RegistryExportFix
             // Снимаем обрамляющие кавычки и разэкранируем — получаем то, что реально
             // лежит в реестре.
             var content = Unescape(rawValue[1..^1]);
-            output.Add($"{name}=hex(1):{ToHexBytes(content, regedit4 ? AnsiEncoding : null)}");
+            output.Add($"{name}=hex(1):{ToHexBytes(content)}");
             fixedCount++;
             i = j;
         }
@@ -213,10 +211,11 @@ public static class RegistryExportFix
     // REG_SZ в hex(1) — байты UTF-16LE плюс завершающий нуль-символ, как их хранит реестр.
     // Длинные значения переносим по строкам с «\» на конце: так же делает сам reg.exe,
     // и импорт это читает.
-    // ansi != null — файл REGEDIT4: там строка хранится байтами ANSI с одним нулём в конце.
-    internal static string ToHexBytes(string content, Encoding? ansi = null)
+    // И в REGEDIT4 тоже UTF-16LE: reg import на NT кладёт байты hex(1) в реестр как есть
+    // (проверено: ANSI-байты в REGEDIT4 дали «￠⻠…» вместо кириллицы).
+    internal static string ToHexBytes(string content)
     {
-        var bytes = (ansi ?? Encoding.Unicode).GetBytes(content + "\0");
+        var bytes = Encoding.Unicode.GetBytes(content + "\0");
         var parts = bytes.Select(b => b.ToString("x2")).ToList();
 
         var builder = new StringBuilder();
@@ -237,12 +236,6 @@ public static class RegistryExportFix
 
         return builder.ToString();
     }
-
-    private static bool IsRegedit4(IEnumerable<string> lines)
-        => string.Equals(
-            lines.Select(l => l.Trim().TrimStart('\uFEFF')).FirstOrDefault(l => l.Length > 0),
-            "REGEDIT4",
-            StringComparison.OrdinalIgnoreCase);
 
     // Кодировка .reg, в которой файл и пишется обратно:
     //   UTF-16 с BOM (так пишет reg export) → UTF-16; UTF-8 с BOM → UTF-8 с BOM;

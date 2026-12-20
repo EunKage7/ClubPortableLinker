@@ -123,9 +123,9 @@ public class RegistryExportFixTests
             Assert.DoesNotContain('\uFFFD', text);
             Assert.StartsWith("REGEDIT4", text);
             Assert.Contains("\"After\"=\"хвост на кириллице\"", text);
-            // В REGEDIT4 hex(1) — байты ANSI с одним нулём: «П» = cf.
-            Assert.Contains("\"Desc\"=hex(1):cf,e5,f0,e2,e0,ff", text);
-            Assert.Contains("\"Desc\"=hex(1):" + RegistryExportFix.ToHexBytes("Первая строка.\nВторая строка.", cp1251), text.Replace("\r\n", "\n"));
+            // hex(1) и в REGEDIT4 — UTF-16LE: reg import кладёт эти байты в реестр как есть.
+            Assert.Contains("\"Desc\"=hex(1):1f,04,35,04", text);
+            Assert.Contains("\"Desc\"=hex(1):" + RegistryExportFix.ToHexBytes("Первая строка.\nВторая строка."), text.Replace("\r\n", "\n"));
             // Файл остался в cp1251, без BOM и без UTF-8.
             Assert.False(bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE);
             Assert.Throws<DecoderFallbackException>(() => new UTF8Encoding(false, true).GetString(bytes));

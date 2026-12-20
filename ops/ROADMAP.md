@@ -2072,6 +2072,7 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
   C# и findstr в Run.bat; тест гоняет настоящий findstr на UTF-16 файлах.
 - --verify-package: registry_delete_key (предупреждение) на «[-HKEY…]» и «"имя"=-» в .reg пакета.
 - RegistryExportFix.DetectEncoding: UTF-16/UTF-8 по BOM, REGEDIT4 → cp1251, иначе строгий UTF-8,
-  при ошибке cp1251; пишется обратно в той же кодировке, hex(1) в REGEDIT4 — байты ANSI.
+  при ошибке cp1251; пишется обратно в той же кодировке; hex(1) и в REGEDIT4 — UTF-16LE (reg import на NT кладёт байты
+  как есть, ANSI-байты давали иероглифы — поймал живой тест импорта).
   GameStaleness и RollbackDrill берут ту же функцию (GameStaleness переписывал букву диска и
   портил кириллицу ANSI-файлов так же).
