@@ -194,6 +194,83 @@ public partial class Form1
             HideZipProgress);
     }
 
+    // Игры пакета не на месте: удалённые — reg в карантин, уехавшие на другую букву — путь
+    // переписать. Оригиналы reg остаются в .portable\Removed, файлы игр не трогаются.
+    private void TidyGames(PackageServiceResult item, IReadOnlyList<PackageFinding> findings)
+    {
+        var lines = string.Join("\n", findings.Take(8).Select(f => "• " + f.Issue.Message.Split(". ")[0]));
+        var answer = DarkDialog.Show(
+            this,
+            $"Навести порядок в играх пакета «{item.ProfileName}»?\n\n{lines}\n\n"
+            + "Удалённым играм регистрация уйдёт в карантин (.portable\\Removed), уехавшим на другой диск — "
+            + "перепишется буква. Файлы игр не трогаются.",
+            "Игры не на месте",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes) { return; }
+
+        Append($"⏳ Навожу порядок в играх: {item.ProfileName}");
+        RunBusy(
+            () =>
+            {
+                var root = ConfigStore.ResolvePortableRoot(item.PackagePath);
+                var config = ConfigStore.Load(root);
+                var profile = config.Profiles[0];
+                var tidy = GameStalenessCheck.Tidy(profile, root, prune: true, apply: true, Append);
+                if (tidy.Changed)
+                {
+                    ConfigStore.SavePackage(root, config);
+                    PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), Append);
+                    PackageIntegrity.Write(root, Append);
+                }
+
+                return tidy;
+            },
+            tidy =>
+            {
+                Append(tidy.Changed
+                    ? $"✔ Переписано на новый диск: {tidy.Retargeted}, убрано удалённых: {tidy.Pruned}."
+                    : "Ничего не изменено — подробности в журнале.");
+                if (tidy.Skipped > 0)
+                {
+                    Warn("Часть игр не тронута: нет папки библиотеки или диска. Подробности в журнале.");
+                }
+
+                BeginInvoke(RunMaintenance);   // после снятия _busy
+            },
+            HideZipProgress);
+    }
+
+    // Лаунчер обновился после сборки: показать, что нового он завёл вне пакета, и принять версию.
+    private void AcceptLauncher(PackageServiceResult item, IReadOnlyList<PackageFinding> findings)
+    {
+        Append($"⏳ Сверяю «{item.ProfileName}» после обновления лаунчера…");
+        RunBusy(
+            () => AutoPortableBuilder.DiffPackage(item.PackagePath, null, Append),
+            fresh =>
+            {
+                var answer = DarkDialog.Show(
+                    this,
+                    (findings.FirstOrDefault()?.Issue.Message.Split(" Проверьте")[0] ?? "Лаунчер обновился.") + "\n\n"
+                    + (fresh > 0
+                        ? $"Новых папок вне пакета: {fresh} (список в журнале). На клиенте после отката их не будет — "
+                          + "лучше пересобрать пакет. Всё равно принять новую версию?"
+                        : "Новых папок вне пакета нет. Принять новую версию?"),
+                    "Обновление лаунчера",
+                    MessageBoxButtons.YesNo,
+                    fresh > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question);
+                if (answer != DialogResult.Yes) { return; }
+
+                var root = ConfigStore.ResolvePortableRoot(item.PackagePath);
+                var config = ConfigStore.Load(root);
+                LauncherStamps.Restamp(config.Profiles[0]);
+                ConfigStore.SavePackage(root, config);
+                PackageIntegrity.Write(root, Append);
+                Append("✔ Версия лаунчера принята.");
+                BeginInvoke(RunMaintenance);
+            });
+    }
+
     private void ShowDetails(string title, string hint, IReadOnlyList<DetailRow> rows, string? actionText, Action? action)
     {
         using var dialog = new Form

@@ -608,6 +608,7 @@ public static partial class Cli
                 // Отчёт смены: файл всегда, Telegram — по --report (ночная задача планировщика).
                 var foreignCount = 0;
                 var versionedCount = 0;
+                var staleCount = 0;
                 foreach (var item in results)
                 {
                     try
@@ -617,6 +618,7 @@ public static partial class Cli
                             if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
                             if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
                             else if (issue.Code == "launcher_versioned_path") versionedCount++;
+                            else if (issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive") staleCount++;
                         }
                     }
                     catch
@@ -625,7 +627,7 @@ public static partial class Cli
                     }
                 }
 
-                var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount);
+                var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount, staleCount);
                 output.WriteLine("");
                 output.WriteLine("Вердикт: " + ShiftReport.Decide(shiftInput).Title);
                 var shiftText = ShiftReport.BuildText(shiftInput, DateTime.Now, Environment.MachineName);
@@ -740,10 +742,27 @@ public static partial class Cli
                 var portableRoot = PathTokens.Expand(syncProfile.PortableRoot, syncProfile);
 
                 var added = GameSync.Sync(syncProfile, portableRoot, output.WriteLine);
-                if (added > 0)
+
+                // Игры, которых уже нет на месте: уехавшим на другую букву переписываем путь
+                // всегда (оригинал — в карантин), удалённые убираем только по явному --prune.
+                output.WriteLine("Игры, которых нет на своём месте:");
+                var tidy = GameStalenessCheck.Tidy(
+                    syncProfile, portableRoot,
+                    prune: args.Contains("--prune", StringComparer.OrdinalIgnoreCase),
+                    apply: true,
+                    output.WriteLine,
+                    force: args.Contains("--force", StringComparer.OrdinalIgnoreCase));
+                if (!tidy.Changed && tidy.Skipped == 0)
+                {
+                    output.WriteLine("  все игры пакета на месте");
+                }
+
+                if (added > 0 || tidy.Changed)
                 {
                     ConfigStore.SavePackage(syncProfile.ConfigDirectory, syncConfig);
-                    output.WriteLine($"Добавлено игр в пакет: {added}. Пересобираю Run.bat…");
+                    output.WriteLine(added > 0
+                        ? $"Добавлено игр в пакет: {added}. Пересобираю Run.bat…"
+                        : $"Игр переписано на новый диск: {tidy.Retargeted}, убрано удалённых: {tidy.Pruned}. Пересобираю Run.bat…");
                     var batchResult = PortableEngine.Execute(
                         syncProfile, new ExecutionOptions(true, OperationMode.Batches), output.WriteLine);
                     PackageIntegrity.Write(portableRoot, output.WriteLine);
@@ -761,6 +780,59 @@ public static partial class Cli
                     output.WriteLine("Новых игр для захвата нет — пакет уже полный.");
                 }
 
+                // Код 2: остались игры, которые клиент увидит неправильно (удалённые без --prune,
+                // диск отсутствует) — скрипту обслуживания есть о чём сказать оператору.
+                return tidy.Skipped > 0 ? 2 : 0;
+            }
+
+            // Лаунчер обновился после сборки: показать, что нового он завёл, и принять версию.
+            // Без --apply только показывает; код 2 = версия разошлась, а принять не просили.
+            if (args.Contains("--accept-launcher", StringComparer.OrdinalIgnoreCase))
+            {
+                var acceptPackage = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --accept-launcher.");
+                var acceptRoot = ConfigStore.ResolvePortableRoot(acceptPackage);
+                var acceptConfig = ConfigStore.Load(acceptRoot);
+                var acceptProfile = ResolveProfile(args, acceptConfig);
+                var drift = LauncherStamps.FindDrift(acceptProfile);
+                if (drift.Count == 0)
+                {
+                    output.WriteLine(acceptProfile.LauncherStamps is { Count: > 0 }
+                        ? "Версия лаунчера совпадает с пакетом — принимать нечего."
+                        : "В пакете ещё нет отметки версии — ставлю её сейчас.");
+                    if (acceptProfile.LauncherStamps is not { Count: > 0 } && args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+                    {
+                        ConfigStore.SavePackage(acceptRoot, acceptConfig);
+                        PackageIntegrity.Write(acceptRoot, output.WriteLine);
+                    }
+
+                    return 0;
+                }
+
+                foreach (var item in drift)
+                {
+                    output.WriteLine($"  {item.Batch}: в пакете {item.Was}, на диске {item.Now}{(item.Downgraded ? " (ОТКАТ версии)" : "")}");
+                }
+
+                output.WriteLine("");
+                output.WriteLine("Что новая версия завела вне пакета:");
+                var fresh = AutoPortableBuilder.DiffPackage(acceptRoot, acceptProfile.Name, output.WriteLine);
+
+                if (!args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+                {
+                    output.WriteLine("");
+                    output.WriteLine(fresh > 0
+                        ? "Есть новые папки — их нет в пакете, на клиенте после отката они пропадут. Пересоберите пакет или добавьте их, потом примите версию: --accept-launcher --apply"
+                        : "Новых папок нет. Принять версию: --accept-launcher --apply");
+                    return 2;
+                }
+
+                LauncherStamps.Restamp(acceptProfile);
+                ConfigStore.SavePackage(acceptRoot, acceptConfig);
+                PackageIntegrity.Write(acceptRoot, output.WriteLine);
+                output.WriteLine(fresh > 0
+                    ? $"Версия принята, но новых папок вне пакета: {fresh} — не забудьте пересобрать пакет."
+                    : "Версия принята.");
                 return 0;
             }
 
@@ -1207,7 +1279,7 @@ public static partial class Cli
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
         "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
-        "--profiles", "--check-recipes", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
+        "--profiles", "--check-recipes", "--accept-launcher", "--prune", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
@@ -1526,10 +1598,15 @@ public static partial class Cli
         output.WriteLine();
         output.WriteLine("  ClubPortableLinker.exe --list-games   (что вообще установлено на этом ПК и где)");
         output.WriteLine(@"  ClubPortableLinker.exe --scan-games --package ""D:\Programs\Ubisoft""   (что стоит и увидит ли клиент; код 2 = есть невидимые)");
-        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft""   (захватить reg новых игр в пакет)");
+        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft""   (захватить reg новых игр в пакет;");
+        output.WriteLine("      игре, уехавшей на другую букву диска, переписать путь в reg; код 2 = остались игры не на месте)");
+        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft"" --prune   (ещё и убрать reg УДАЛЁННЫХ игр в .portable\Removed;");
+        output.WriteLine("      если нет и папки библиотеки — не трогает, тогда --prune --force)");
         output.WriteLine();
         output.WriteLine("Что разъехалось с момента сборки (лаунчер обновился и завёл новые папки):");
         output.WriteLine("  ClubPortableLinker.exe --diff-package --package \"E:\\Programs\\Epic\"   (код 2 = есть новое)");
+        output.WriteLine("  ClubPortableLinker.exe --accept-launcher --package \"E:\\Programs\\Epic\"          (версия в пакете и на диске + что нового; код 2 = разошлась)");
+        output.WriteLine("  ClubPortableLinker.exe --accept-launcher --package \"E:\\Programs\\Epic\" --apply  (принять новую версию: проверка перестанет говорить launcher_updated)");
         output.WriteLine();
         output.WriteLine("Вернуть как было (снять junction и увезти данные обратно на путь Windows):");
         output.WriteLine("  ClubPortableLinker.exe --restore-package --package \"E:\\Programs\\Epic\"          (только план)");

@@ -1527,6 +1527,33 @@ public static class PortableEngine
     //  Линкер читает этот столбец обратно (RunBatLinks), так что правка руками
     //  не расходится с проверкой и применением.
     // ======================================================================
+    // Поколение генератора Run.bat. Растёт, когда в батнике меняется то, что пакетам нужно
+    // получить ВСЕМ: 3 — robocopy /XJ в :absorb, две части (/cpl-machine), фильтр .reg.
+    // Run.bat без метки или со старым числом — собран старым линкером: проверка говорит
+    // batch_outdated, --serve пересобирает такие батники сам (данные пакета не трогаются).
+    internal const int RunBatGeneration = 3;
+    internal const string RunBatGenerationPrefix = "rem cpl-gen ";
+
+    internal static bool IsRunBatOutdated(string path)
+    {
+        try
+        {
+            foreach (var line in File.ReadLines(path).Take(12))
+            {
+                if (line.StartsWith(RunBatGenerationPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return !int.TryParse(line[RunBatGenerationPrefix.Length..].Trim(), out var gen) || gen < RunBatGeneration;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;   // нет файла или нечитаем — это уже batch_missing, не «устарел»
+        }
+    }
+
     internal const string RunBatLinksHeader = "rem ===== Папки программы: путь в Windows. В пакете они лежат в Data\\ по тому же пути =====";
     private const string RunBatServiceLine = "rem ======================= ниже служебное, править не нужно =======================";
 
@@ -1588,6 +1615,7 @@ public static class PortableEngine
             .AppendLine("chcp 65001 >nul")
             .AppendLine("setlocal EnableExtensions")
             .AppendLine($"title {SafeCmdName(batch.Name)}")
+            .AppendLine($"{RunBatGenerationPrefix}{RunBatGeneration}")
             .AppendLine($"set \"PORTABLE_ROOT={rootPrefix}\"")
             .AppendLine("set \"CPL_FAILED=\"")
             .AppendLine("set \"CPL_SELF=%~f0\"")

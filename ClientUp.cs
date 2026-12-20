@@ -83,9 +83,67 @@ public static class ClientUp
         return script.ToString();
     }
 
-    /// <summary>Записать ClientUp.bat, закрыть папку от юзеров и зарегистрировать задачу.</summary>
-    public static bool Install(IReadOnlyList<string> packages, Action<string> log)
+    // Отложенные копии: «Club\_old», «Backup», «Архив». Поиск пакетов видит и их (оператору в
+    // «Библиотеке» они нужны), но подключать их на каждом клиенте при загрузке — шум в журнале
+    // и лишние секунды, а то и два пакета на один путь.
+    private static readonly string[] RetiredSegments =
+        ["old", "_old", "backup", "_backup", "backups", "archive", "_archive", "архив", "старое"];
+
+    /// <summary>
+    /// Какие из найденных пакетов годятся для автоподключения. Отсекаем пакеты на системном
+    /// диске (рабочий стол, папка exe: на клиенте C: — образ, этих папок там нет) и отложенные
+    /// копии. Возвращает годные; отсеянные — в <paramref name="skipped"/> с причиной.
+    /// </summary>
+    internal static IReadOnlyList<string> Eligible(
+        IEnumerable<string> packages, string systemRoot, List<string>? skipped = null)
     {
+        var result = new List<string>();
+        foreach (var package in packages)
+        {
+            string full;
+            try
+            {
+                full = Path.GetFullPath(package).TrimEnd('\\');
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (full.StartsWith(systemRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                skipped?.Add($"{full} — на системном диске (на клиенте C: из образа, пакета там нет)");
+                continue;
+            }
+
+            var retired = full.Split('\\').Skip(1).FirstOrDefault(segment =>
+                RetiredSegments.Contains(segment, StringComparer.OrdinalIgnoreCase)
+                || segment.EndsWith("_old", StringComparison.OrdinalIgnoreCase)
+                || segment.EndsWith("-old", StringComparison.OrdinalIgnoreCase));
+            if (retired is not null)
+            {
+                skipped?.Add($"{full} — отложенная копия («{retired}»)");
+                continue;
+            }
+
+            result.Add(full);
+        }
+
+        return result;
+    }
+
+    private static string SystemRoot => Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+
+    /// <summary>Записать ClientUp.bat, закрыть папку от юзеров и зарегистрировать задачу.</summary>
+    public static bool Install(IReadOnlyList<string> found, Action<string> log)
+    {
+        var skipped = new List<string>();
+        var packages = Eligible(found, SystemRoot, skipped);
+        foreach (var line in skipped)
+        {
+            log($"  не подключаю: {line}");
+        }
+
         if (packages.Count == 0)
         {
             log("Пакетов не найдено — автоподключать нечего. Укажите папки: --roots \"D:\\Programs\"");
@@ -157,8 +215,9 @@ public static class ClientUp
     /// --serve: если автоподключение включено, держим список пакетов свежим. true — список
     /// поменялся и скрипт переписан.
     /// </summary>
-    public static bool RefreshIfInstalled(IReadOnlyList<string> packages, Action<string> log)
+    public static bool RefreshIfInstalled(IReadOnlyList<string> found, Action<string> log)
     {
+        var packages = Eligible(found, SystemRoot);
         if (!File.Exists(ScriptPath) || packages.Count == 0)
         {
             return false;

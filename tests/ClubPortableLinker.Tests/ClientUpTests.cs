@@ -204,3 +204,29 @@ public class ClientUpTests
     private static bool IsAdmin() =>
         new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 }
+
+// Список автоподключения без шума: рабочий стол, папка exe и отложенные копии не подключаем.
+public class ClientUpEligibleTests
+{
+    [Fact]
+    public void System_drive_and_retired_copies_are_skipped()
+    {
+        var skipped = new List<string>();
+        var result = ClientUp.Eligible(
+            [
+                @"D:\Programs\Ubisoft",
+                @"C:\Users\Admin\Desktop\Epic",
+                @"D:\Club\_old\Epic",
+                @"E:\Backup\EA",
+                @"D:\Programs\Steam_old",
+                @"D:\Programs\Oldenburg"          // «old» в имени — не повод
+            ],
+            @"C:\",
+            skipped);
+
+        Assert.Equal([@"D:\Programs\Ubisoft", @"D:\Programs\Oldenburg"], result);
+        Assert.Equal(4, skipped.Count);
+        Assert.Contains(skipped, s => s.Contains("системном диске"));
+        Assert.Contains(skipped, s => s.Contains("«_old»"));
+    }
+}

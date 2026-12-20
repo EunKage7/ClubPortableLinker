@@ -51,6 +51,14 @@ public sealed class AppProfile
     /// </summary>
     public bool KeepBackups { get; set; }
 
+    /// <summary>
+    /// Версии запускателей платформы, с которыми пакет собран или последний раз принят
+    /// (--accept-launcher). Разошлась с exe на диске — проверка говорит launcher_updated.
+    /// Старые пакеты поля не имеют: отметка ставится при первом сохранении манифеста.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<LauncherStamp>? LauncherStamps { get; set; }
+
     /// <summary>Платформа + все включённые игры как единый набор ссылок.</summary>
     public IEnumerable<LinkRule> AllLinks()
         => Links.Concat(Games.Where(g => g.Enabled).SelectMany(g => g.Links));

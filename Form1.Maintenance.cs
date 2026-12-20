@@ -499,7 +499,8 @@ public partial class Form1
                             if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) &&
                                 issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign"
                                 or "registry_forbidden_key" or "package_acl_weak"
-                                or "launcher_versioned_path" or "layout_legacy")
+                                or "launcher_versioned_path" or "layout_legacy"
+                                or "launcher_updated" or "game_files_missing" or "game_path_wrong_drive")
                             {
                                 findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
                             }
@@ -531,7 +532,16 @@ public partial class Form1
 
         public IEnumerable<PackageFinding> Versioned =>
             Findings.Where(f => f.Issue.Code == "launcher_versioned_path");
+
+        public IEnumerable<PackageFinding> Stale => Findings.Where(f => IsStaleFinding(f));
     }
+
+    // Пакет протух: лаунчер обновился, игры удалены или уехали на другую букву.
+    private static bool IsStaleFinding(PackageFinding f) =>
+        f.Issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive";
+
+    private static bool IsGameFinding(PackageFinding f) =>
+        f.Issue.Code is "game_files_missing" or "game_path_wrong_drive";
 
     private void ApplyMaintenanceSnapshot(MaintenanceSnapshot snapshot)
     {
@@ -551,7 +561,7 @@ public partial class Form1
 
         // Вердикт по самой тяжёлой находке: сначала то, из-за чего смена не начнётся вообще.
         // Заголовок решает ShiftReport — тот же, что уйдёт в отчёт смены и в --serve.
-        var shiftInput = new ShiftInput(snapshot.Packages, snapshot.Dangling, snapshot.Conflicts, foreign, versioned);
+        var shiftInput = new ShiftInput(snapshot.Packages, snapshot.Dangling, snapshot.Conflicts, foreign, versioned, snapshot.Stale.Count());
         var title = ShiftReport.Decide(shiftInput).Title;
         _lastShiftText = ShiftReport.BuildText(shiftInput, DateTime.Now, Environment.MachineName);
         _lastShiftFile = ShiftReport.Save(_lastShiftText, DateTime.Now);
@@ -679,7 +689,7 @@ public partial class Form1
     // Что именно чинить у выбранного пакета. Порядок важен: сначала то, что повторное
     // применение НЕ лечит. Чужая ветка реестра после «применить заново» никуда не денется —
     // Run.bat снова импортирует её на клиенте; протухший путь запускателя тоже.
-    private enum ServeFix { None, RetireStub, CleanForeign, Harden, RefreshLaunchers, Relayout, Apply }
+    private enum ServeFix { None, RetireStub, CleanForeign, Harden, RefreshLaunchers, TidyGames, AcceptLauncher, Relayout, Apply }
 
     private IReadOnlyList<PackageFinding> FindingsFor(PackageServiceResult item, Func<PackageFinding, bool> filter) =>
         _lastServe?.Findings
@@ -698,6 +708,8 @@ public partial class Form1
         // бы, но только если всё остальное прошло, а тут чинить больше нечего.
         if (FindingsFor(item, f => f.Issue.Code == "package_acl_weak").Count > 0) return ServeFix.Harden;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return ServeFix.RefreshLaunchers;
+        if (FindingsFor(item, IsGameFinding).Count > 0) return ServeFix.TidyGames;
+        if (FindingsFor(item, f => f.Issue.Code == "launcher_updated").Count > 0) return ServeFix.AcceptLauncher;
         // Переезд в Data\ заодно применяет пакет — поэтому он и для «не применён» подходит.
         if (FindingsFor(item, f => f.Issue.Code == "layout_legacy").Count > 0) return ServeFix.Relayout;
         return item.State == PackageState.Ok ? ServeFix.None : ServeFix.Apply;
@@ -721,6 +733,8 @@ public partial class Form1
             (_, ServeFix.CleanForeign) => "Убрать чужие записи",
             (_, ServeFix.Harden) => "Закрыть от записи юзерами",
             (_, ServeFix.RefreshLaunchers) => "Починить путь запуска",
+            (_, ServeFix.TidyGames) => "Навести порядок в играх",
+            (_, ServeFix.AcceptLauncher) => "Принять обновление лаунчера",
             (_, ServeFix.Relayout) => "Переложить в Data",
             ({ State: PackageState.NotApplied }, _) => "Применить на этом ПК",
             (_, ServeFix.Apply) => "Починить (применить заново)",
@@ -751,6 +765,12 @@ public partial class Form1
                 return;
             case ServeFix.RefreshLaunchers:
                 RefreshVersioned(FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path"));
+                return;
+            case ServeFix.TidyGames:
+                TidyGames(item, FindingsFor(item, IsGameFinding));
+                return;
+            case ServeFix.AcceptLauncher:
+                AcceptLauncher(item, FindingsFor(item, f => f.Issue.Code == "launcher_updated"));
                 return;
             case ServeFix.Relayout:
                 RelayoutPackage(item);

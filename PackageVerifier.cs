@@ -213,6 +213,8 @@ public static class PackageVerifier
         VerifyLinks(profile, issues);
         VerifyRegistry(profile, issues);
         VerifyGamesVisibility(profile, issues);
+        VerifyGamePaths(profile, issues);
+        VerifyLauncherVersion(profile, issues);
 
         // Если ссылки ещё не применены, данных в пакете нет — и запускателя там тоже нет.
         // Ругаться на его отсутствие в этом состоянии бессмысленно: он появится после
@@ -394,6 +396,73 @@ public static class PackageVerifier
         catch
         {
             // сканер платформ — подсказка, а не приговор: его сбой не должен ломать verify
+        }
+    }
+
+    // Игры пакета, которых уже нет на своём месте (эпик «пакет не протухает»).
+    //  • game_path_wrong_drive — папка игры нашлась на другой букве: диск переназвали или пакет
+    //    увезли на сервер с другим игровым диском. Чинится --sync-games (переписывает букву).
+    //  • game_files_missing — диск на месте, папки нет: игру удалили, а .reg в пакете остался,
+    //    и лаунчер на клиенте начнёт качать её заново. Чинится --sync-games --prune.
+    //  • game_drive_absent — диска из .reg сейчас нет вовсе: просто сообщаем, ничего не трогаем.
+    private static void VerifyGamePaths(AppProfile profile, List<PackageVerificationIssue> issues)
+    {
+        try
+        {
+            foreach (var item in GameStalenessCheck.Analyze(profile))
+            {
+                var path = item.Primary is { } primary ? GameStalenessCheck.Normalize(primary.Path) : null;
+                switch (item.State)
+                {
+                    case GamePathState.WrongDrive:
+                        issues.Add(Warning("game_path_wrong_drive",
+                            $"Игра «{item.Game.Name}» лежит на {item.NewRoot}, а её регистрация указывает на {GameStalenessCheck.RootOf(path!)}. " +
+                            "Лаунчер на клиенте её не найдёт. Переписать букву: --sync-games (оригинал reg сохранится в .portable\\Removed).",
+                            path));
+                        break;
+                    case GamePathState.Missing:
+                        issues.Add(Warning("game_files_missing",
+                            $"Игры «{item.Game.Name}» нет на диске, а её регистрация в пакете осталась — лаунчер покажет её установленной и начнёт качать заново. " +
+                            (item.SafeToPrune
+                                ? "Убрать регистрацию: --sync-games --prune."
+                                : "Папки библиотеки тоже нет — проверьте, не переименовали ли её; если игру удалили: --sync-games --prune --force."),
+                            path));
+                        break;
+                    case GamePathState.DriveAbsent:
+                        issues.Add(Info("game_drive_absent",
+                            $"Диска игры «{item.Game.Name}» сейчас нет ({GameStalenessCheck.RootOf(path!)}) — подключите игровой диск.",
+                            path));
+                        break;
+                }
+            }
+        }
+        catch
+        {
+            // подсказка, а не приговор: сбой разбора reg не должен ломать verify
+        }
+    }
+
+    // Лаунчер обновился после сборки пакета: новая версия могла завести папку или ветку
+    // реестра, которой в пакете нет — на клиенте после отката её не будет. Не ошибка (обычно
+    // всё работает), но пакет надо пересмотреть: --diff-package покажет новое, --accept-launcher
+    // примет версию.
+    private static void VerifyLauncherVersion(AppProfile profile, List<PackageVerificationIssue> issues)
+    {
+        try
+        {
+            foreach (var drift in LauncherStamps.FindDrift(profile))
+            {
+                issues.Add(Warning("launcher_updated",
+                    (drift.Downgraded
+                        ? $"Версия «{drift.Batch}» ОТКАТИЛАСЬ: пакет собран на {drift.Was}, на диске {drift.Now}. "
+                        : $"«{drift.Batch}» обновился после сборки пакета: {drift.Was} → {drift.Now}. ") +
+                    "Проверьте, не завёл ли он новых папок (--diff-package), и примите версию: --accept-launcher.",
+                    drift.Exe));
+            }
+        }
+        catch
+        {
+            // версия — подсказка; нечитаемый exe не повод валить проверку
         }
     }
 
@@ -657,6 +726,16 @@ public static class PackageVerifier
             if (!File.Exists(batchPath))
             {
                 issues.Add(Warning("batch_missing", $"Командный файл ещё не создан: {batch.Name}", batchPath));
+            }
+            else if (PortableEngine.IsRunBatOutdated(batchPath))
+            {
+                // Старый батник работает, но без того, что добавили позже: /XJ в robocopy
+                // (иначе /MOVE может унести данные соседнего пакета), двух частей для
+                // автоподключения, фильтра опасных .reg. ClientUp такие пакеты пропускает.
+                issues.Add(Warning("batch_outdated",
+                    $"«{batch.Name}» собран старой версией линкера: без защиты robocopy от джанкшнов, без автоподключения при загрузке и фильтра .reg. " +
+                    "Пересоберите: «Проверить сервер» (--serve) сделает сам, или --apply-package --mode Batches.",
+                    batchPath));
             }
 
             // Путь запускателя, который протухнет при следующем обновлении программы.
