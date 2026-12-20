@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -76,7 +76,7 @@ public sealed class LauncherVerdict
     public bool NeedsConfirm => Effective == LauncherMode.None && !Verified;
     public bool IsPortableNow => Placement == LauncherPlacement.PortableLink;
 
-    public string IfInImage => $"в образе — {ModeDecider.Label(Recommended)} ({Reason})";
+    public string IfInImage => $"в образе — {ModeDecider.Label(Recommended)}" + (Verified ? "" : " (гипотеза, не проверено на откате)");
     public string IfNotInImage => Recommended == LauncherMode.Full || AllowedModes.Contains(LauncherMode.Full)
         ? $"не в образе — {ModeDecider.Label(LauncherMode.Full)} (лаунчер живёт на C: и гибнет при откате — нужен портабл)"
         : $"не в образе — {ModeDecider.Label(Recommended)} (рецепт не разрешает full)";
@@ -720,8 +720,12 @@ public static class ModeDecider
                      (v.NeedsConfirm ? " — гипотеза, нужна проверка" : "");
         yield return $"  Почему: {v.Reason}";
         yield return $"  Откуда: {v.Source}" + (v.VariantLabel is null ? "" : $", версия: {v.VariantLabel}");
-        yield return $"  На этом ПК: {PlacementText(v)}";
-        yield return $"  Лаунчеры в образе C:: {InImageHuman(v.InImage)}";
+        if (v.Source != "нет данных")
+        {
+            yield return $"  На этом ПК: {PlacementText(v)}";
+        }
+
+        yield return $"  Лаунчеры в образе: {InImageHuman(v.InImage)}";
         if (v.Recommended != LauncherMode.Full)
         {
             yield return $"  Варианты: {v.IfInImage}";

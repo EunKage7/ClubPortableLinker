@@ -1232,11 +1232,14 @@ public static class Cli
         }
 
         // Таблица: найденные сверху, как в окне.
-        output.WriteLine($"Лаунчеры в образе C:: {ModeDecider.InImageText(inImage)}  (--in-image yes|no)");
+        output.WriteLine($"Лаунчеры в образе: {ModeDecider.InImageText(inImage)}  (--in-image yes|no)");
+        output.WriteLine($"  {"ЛАУНЧЕР",-30} {"РЕЖИМ",-16} {"В ОБРАЗЕ",-14} {"НА ПК",-10} ПОЧЕМУ");
         foreach (var v in verdicts.OrderByDescending(v => v.Placement != LauncherPlacement.NotFound).ThenBy(v => v.Name))
         {
             var found = v.Placement == LauncherPlacement.NotFound ? "нет на ПК" : "найден";
-            output.WriteLine($"  {v.Name,-30} {v.Pill,-16} {found,-10} {v.Reason}");
+            // «В образе» — каким был бы режим, если лаунчер переживает откат; «?» — не проверено.
+            var inImageMode = ModeDecider.Label(v.Recommended) + (v.Verified || v.Recommended == LauncherMode.Full ? "" : "?");
+            output.WriteLine($"  {v.Name,-30} {v.Pill,-16} {inImageMode,-14} {found,-10} {v.Reason}");
         }
 
         output.WriteLine("Подробно по одному: --decide <имя>.");

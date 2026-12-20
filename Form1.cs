@@ -3121,9 +3121,9 @@ public partial class Form1 : Form
 
     private string InImageCaption() => LaunchersInImage switch
     {
-        InImageAnswer.Yes => "Образ C:: да",
-        InImageAnswer.No => "Образ C:: нет",
-        _ => "Образ C:: ?"
+        InImageAnswer.Yes => "Образ C: да",
+        InImageAnswer.No => "Образ C: нет",
+        _ => "Образ C: ?"
     };
 
     // Один вопрос на клуб, ответ живёт в linker.settings.json. Отмена = «не знаю»:
