@@ -1655,7 +1655,7 @@ public static class PortableEngine
         return match.Success ? "%USERPROFILE%\\" + EscapeBatchPercent(match.Groups["rest"].Value) : batchPath;
     }
 
-    private static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile)
+    internal static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile)
     {
         var log = $"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs";
         content
@@ -1713,7 +1713,10 @@ public static class PortableEngine
             .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
             .AppendLine("dir /b /a \"%T%\" 2>nul | findstr /r /c:\".\" >nul && exit /b 0")
             .AppendLine("echo   Программа обновилась сама - забираю её обратно в пакет...")
-            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
+            // /XJ обязателен: без него robocopy заходит ВНУТРЬ вложенных junction (соседний пакет,
+            // библиотека игр на D:) и /MOVE утаскивает и стирает ЧУЖИЕ данные. Ссылки, которые
+            // остались, уедут вместе с папкой в .bak ниже — цель их не тронута.
+            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")

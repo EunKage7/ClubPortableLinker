@@ -2809,7 +2809,7 @@ exit /b 0
         log("BlueStacks: PortablePreRun.bat отключает старт магазина и баннеры и подбирает живой инстанс перед запуском.");
     }
 
-    private static void WriteRageMpPreRun(string portableRoot, string shareRoot, Action<string> log)
+    internal static void WriteRageMpPreRun(string portableRoot, string shareRoot, Action<string> log)
     {
         Directory.CreateDirectory(Path.Combine(portableRoot, ConfigStore.PortableDirectoryName));
         Directory.CreateDirectory(Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Logs"));
@@ -2890,7 +2890,7 @@ if not exist "%RESOURCE_TARGET%\" (
 if exist "%LOCAL_RES%" (
   fsutil reparsepoint query "%LOCAL_RES%" >nul 2>nul
   if errorlevel 1 (
-    robocopy "%LOCAL_RES%" "%RESOURCE_TARGET%" /E /XO /R:1 /W:1 >nul
+    robocopy "%LOCAL_RES%" "%RESOURCE_TARGET%" /E /XO /XJ /R:1 /W:1 >nul
     if not errorlevel 8 rmdir /S /Q "%LOCAL_RES%" >nul 2>nul
   ) else (
     rmdir "%LOCAL_RES%" >nul 2>nul
