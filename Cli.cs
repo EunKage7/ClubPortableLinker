@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ClubPortableLinker;
 
-public static class Cli
+public static partial class Cli
 {
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
@@ -32,6 +32,12 @@ public static class Cli
 
             // Вердикт режима ДО сборки: нужен ли линкер лаунчеру и какой режим (none/reg/full).
             // Ничего не меняет на ПК — только читает рецепты, каталог и где лежит папка.
+            // Мастер «портировать программу»: один вход — и дальше сам (Cli.Port.cs).
+            if (args.Contains("--port", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunPort(args, output);
+            }
+
             if (args.Contains("--decide", StringComparer.OrdinalIgnoreCase))
             {
                 return RunDecide(args, output);
@@ -1139,7 +1145,8 @@ public static class Cli
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
         "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
-        "--decide", "--all", "--in-image", "--strict"
+        "--decide", "--all", "--in-image", "--strict",
+        "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full"
     };
 
     private static void ValidateKnownFlags(string[] args)
@@ -1386,6 +1393,16 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe");
         output.WriteLine();
         output.WriteLine("Командная строка:");
+        output.WriteLine("  --- мастер «нажал и забыл»: распознать, решить, поставить, собрать, проверить, отрепетировать ---");
+        output.WriteLine(@"  ClubPortableLinker.exe --port --source ""C:\Downloads\SteamSetup.exe""          (установщик)");
+        output.WriteLine(@"  ClubPortableLinker.exe --port --source ""C:\Program Files (x86)\Steam\steam.exe"" (уже установлена)");
+        output.WriteLine(@"  ClubPortableLinker.exe --port --source ""C:\Program Files\MyApp"" --plan         (только вердикт, ничего не менять)");
+        output.WriteLine("  ClubPortableLinker.exe --port --resume   (продолжить прерванное: состояние лежит в <диск>\\Programs\\.cpl-wizard)");
+        output.WriteLine("    --name, --destination   по умолчанию: имя из установщика/папки, <игровой диск>\\Programs\\<имя>");
+        output.WriteLine("    --silent                тихая установка (MSI/NSIS/Inno), --first-run-wait N  сколько ждать на первом запуске");
+        output.WriteLine("    --yes                   без вопросов (ответы по умолчанию), --full  собрать полный даже при вердикте «не нужен»");
+        output.WriteLine("    --no-first-run, --no-drill, --in-image yes|no, --json;  код 0 = готово или пакет не нужен, 2 = проблемы");
+        output.WriteLine();
         output.WriteLine("  ClubPortableLinker.exe --init --config profiles.json");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files\\Epic Games\" --destination \"E:\\Programs\\Epic\" --name Epic");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\"");

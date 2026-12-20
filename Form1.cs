@@ -1149,11 +1149,12 @@ public partial class Form1 : Form
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 146 + 236 + 288,
+            Height = WizardHeroHeight + 146 + 236 + 288,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             BackColor = Bg
         };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, WizardHeroHeight));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 146));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 236));
         // Карточка лаунчеров забирает ОСТАТОК высоты, а не фиксированные 288: при
@@ -1183,7 +1184,8 @@ public partial class Form1 : Form
 
         common.Controls.Add(FieldColumn("Название пакета", Fill(_appName)), 0, 0);
         common.Controls.Add(FieldColumn("Куда собрать — папка на игровом диске", Fill(_portableRoot), browsePortable), 1, 0);
-        root.Controls.Add(Card("Что и куда собираем", common), 0, 0);
+        root.Controls.Add(BuildWizardHero(), 0, 0);
+        root.Controls.Add(Card("Что и куда собираем", common), 0, 1);
 
         // --- Два варианта «магической» сборки ---
         var variants = new TableLayoutPanel
@@ -1197,10 +1199,10 @@ public partial class Form1 : Form
         variants.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
         variants.Controls.Add(BuildInstallerVariant(), 0, 0);
         variants.Controls.Add(BuildFolderVariant(), 1, 0);
-        root.Controls.Add(variants, 0, 1);
+        root.Controls.Add(variants, 0, 2);
 
         // Пикер известных платформ прямо здесь: выбрал лаунчер → подставит источник.
-        root.Controls.Add(BuildPlatformsPanel(), 0, 2);
+        root.Controls.Add(BuildPlatformsPanel(), 0, 3);
 
         // На развёрнутом окне контент держал свои 670 px и под ним оставалась треть экрана
         // пустоты, а таблица лаунчеров показывала 6 строк из 18 — оператор крутил её колесом
@@ -1209,7 +1211,7 @@ public partial class Form1 : Form
         // прятались кнопки.
         var host = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Bg };
         host.Controls.Add(root);
-        void Reflow() => root.Height = Math.Max(146 + 236 + 288, host.ClientSize.Height);
+        void Reflow() => root.Height = Math.Max(WizardHeroHeight + 146 + 236 + 288, host.ClientSize.Height);
         host.SizeChanged += (_, _) => Reflow();
         Reflow();
         return host;

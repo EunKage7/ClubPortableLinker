@@ -4783,7 +4783,7 @@ exit /b 0
     /// Launcher») — и тогда способ А отвечал «новых папок 0», хотя установка прошла. Поймано
     /// на лаунчере Родины (2026-08-30).
     /// </param>
-    private static List<string> DetectChangedDirectories(
+    internal static List<string> DetectChangedDirectories(
         InstallSnapshot before, IReadOnlyCollection<string> tokens, Action<string> log, List<string>? skipped = null)
     {
         var beforeMap = before.Directories.ToDictionary(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
@@ -5056,7 +5056,7 @@ exit /b 0
         return PackageLayout.TargetToken(full);
     }
 
-    private static string? FindBestLauncher(IEnumerable<string> roots, IReadOnlyCollection<string> tokens, Action<string> log)
+    internal static string? FindBestLauncher(IEnumerable<string> roots, IReadOnlyCollection<string> tokens, Action<string> log)
     {
         var candidates = new List<(string Path, int Score)>();
         foreach (var root in roots.Where(Directory.Exists))
@@ -5084,7 +5084,7 @@ exit /b 0
         return best.Path;
     }
 
-    private static IEnumerable<string> SafeEnumerateExe(string root)
+    internal static IEnumerable<string> SafeEnumerateExe(string root)
     {
         var pending = new Stack<string>();
         pending.Push(root);
