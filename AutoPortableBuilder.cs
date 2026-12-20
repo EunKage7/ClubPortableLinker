@@ -3041,7 +3041,7 @@ if not exist "%RESOURCE_TARGET%\" (
 if exist "%LOCAL_RES%" (
   fsutil reparsepoint query "%LOCAL_RES%" >nul 2>nul
   if errorlevel 1 (
-    robocopy "%LOCAL_RES%" "%RESOURCE_TARGET%" /E /XO /R:1 /W:1 >nul
+    robocopy "%LOCAL_RES%" "%RESOURCE_TARGET%" /E /XO /XJ /R:1 /W:1 >nul
     if not errorlevel 8 rmdir /S /Q "%LOCAL_RES%" >nul 2>nul
   ) else (
     rmdir "%LOCAL_RES%" >nul 2>nul
@@ -4177,6 +4177,11 @@ exit /b 0
         if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
         {
             NormalizeExport(filePath, log);
+            if (!PackageTrust.KeepExport(filePath, key, log))
+            {
+                return;
+            }
+
             profile.RegistryFiles.Add(@"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Registry\" + fileName);
             log($"Реестр экспортирован: {key}");
         }
@@ -5631,6 +5636,11 @@ exit /b 0
             if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
             {
                 NormalizeExport(filePath, log);
+                if (!PackageTrust.KeepExport(filePath, key, log))
+                {
+                    continue;
+                }
+
                 // Снимок «до/после» ловит всё, что поменялось за время установки — в том числе
                 // обновившийся рядом GitHub Desktop или Telegram. Такой ветке в пакете не место.
                 if (ForeignSoftware.OwnerOfRegistryFile(profile.Name, filePath) is { } foreignOwner)

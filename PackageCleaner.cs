@@ -72,6 +72,59 @@ public static class PackageCleaner
         return repaired;
     }
 
+    // .reg с запрещённой веткой (PackageTrust) — в карантин и из манифеста (и у игр тоже).
+    // Без apply только сообщает. Возвращает число таких файлов.
+    private static int QuarantineForbiddenRegistry(PortableConfig config, AppProfile profile, string root, bool apply, Action<string> log)
+    {
+        var manifestEntries = profile.RegistryFiles
+            .Concat(profile.Games.SelectMany(game => game.RegistryFiles))
+            .ToList();
+        var files = PackageTrust.RegistryFilesImportedByRunBat(root)
+            .Concat(manifestEntries.Select(entry => SafePath(PathTokens.Expand(entry, profile))).OfType<string>())
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(file => PackageTrust.FindForbidden(file).Count > 0)
+            .ToList();
+
+        foreach (var file in files)
+        {
+            log($"  ЗАПРЕЩЁННАЯ ВЕТКА ({PackageTrust.FindForbidden(file)[0]}): {Path.GetFileName(file)}");
+        }
+
+        if (!apply || files.Count == 0)
+        {
+            return files.Count;
+        }
+
+        var quarantine = Path.Combine(root, ConfigStore.PortableDirectoryName, QuarantineFolderName);
+        Directory.CreateDirectory(quarantine);
+        var moved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            try
+            {
+                File.Move(file, Path.Combine(quarantine, Path.GetFileName(file)), overwrite: true);
+                moved.Add(file);
+            }
+            catch (Exception ex)
+            {
+                log($"  не удалось перенести {Path.GetFileName(file)}: {ex.Message}");
+            }
+        }
+
+        bool IsMoved(string entry) => SafePath(PathTokens.Expand(entry, profile)) is { } full && moved.Contains(full);
+        profile.RegistryFiles = profile.RegistryFiles.Where(entry => !IsMoved(entry)).ToList();
+        foreach (var game in profile.Games)
+        {
+            game.RegistryFiles = game.RegistryFiles.Where(entry => !IsMoved(entry)).ToList();
+        }
+
+        ConfigStore.SavePackage(root, config);
+        PackageIntegrity.Write(root, log);
+        log($"  Запрещённых reg-файлов убрано в карантин: {moved.Count}");
+        return files.Count;
+    }
+
     public static CleanupResult Clean(string packageFolder, bool apply, Action<string> log)
     {
         var root = ConfigStore.ResolvePortableRoot(packageFolder);
@@ -113,6 +166,10 @@ public static class PackageCleaner
             log($"  ЧУЖАЯ СЛУЖБА: {service.Name} ({owner})");
         }
 
+        // Запрещённые ветки (автозапуск, перехват exe, политики) — в любом .reg, который
+        // импортирует Run.bat, включая подложенные мимо манифеста. В карантин.
+        var forbiddenRemoved = QuarantineForbiddenRegistry(config, profile, root, apply, log);
+
         var servicesRemoved = apply ? AutoPortableBuilder.RemoveForeignServices(profile, root, _ => { }) : 0;
         if (servicesRemoved > 0)
         {
@@ -122,6 +179,11 @@ public static class PackageCleaner
 
         if (foreignLinks.Count == 0 && foreignRegistry.Count == 0)
         {
+            if (forbiddenRemoved > 0)
+            {
+                return new CleanupResult(0, forbiddenRemoved, apply ? Path.Combine(root, ConfigStore.PortableDirectoryName, QuarantineFolderName) : null);
+            }
+
             log(foreignServices.Count > 0 ? "  чужих ссылок и веток реестра не найдено" : "  чужих записей не найдено");
             if (repairedValues > 0 && apply)
             {
@@ -152,6 +214,11 @@ public static class PackageCleaner
 
         foreach (var item in foreignRegistry)
         {
+            if (!File.Exists(item.Path!))
+            {
+                continue; // уже в карантине как запрещённая ветка
+            }
+
             try
             {
                 var destination = Path.Combine(quarantine, Path.GetFileName(item.Path!));

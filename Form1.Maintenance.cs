@@ -487,6 +487,7 @@ public partial class Form1
                             // карточка «сломаются после обновления: 1» была ложной тревогой.
                             if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) &&
                                 issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign"
+                                or "registry_forbidden_key" or "package_acl_weak"
                                 or "launcher_versioned_path" or "layout_legacy")
                             {
                                 findings.Add(new PackageFinding(item.ProfileName, item.PackagePath, issue));
@@ -515,7 +516,7 @@ public partial class Form1
         IReadOnlyList<PackageFinding> Findings)
     {
         public IEnumerable<PackageFinding> Foreign => Findings.Where(f =>
-            f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign");
+            f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign" or "registry_forbidden_key");
 
         public IEnumerable<PackageFinding> Versioned =>
             Findings.Where(f => f.Issue.Code == "launcher_versioned_path");
@@ -666,7 +667,7 @@ public partial class Form1
     // Что именно чинить у выбранного пакета. Порядок важен: сначала то, что повторное
     // применение НЕ лечит. Чужая ветка реестра после «применить заново» никуда не денется —
     // Run.bat снова импортирует её на клиенте; протухший путь запускателя тоже.
-    private enum ServeFix { None, RetireStub, CleanForeign, RefreshLaunchers, Relayout, Apply }
+    private enum ServeFix { None, RetireStub, CleanForeign, Harden, RefreshLaunchers, Relayout, Apply }
 
     private IReadOnlyList<PackageFinding> FindingsFor(PackageServiceResult item, Func<PackageFinding, bool> filter) =>
         _lastServe?.Findings
@@ -674,13 +675,16 @@ public partial class Form1
             .ToList() ?? [];
 
     private static bool IsForeignFinding(PackageFinding f) =>
-        f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign";
+        f.Issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign" or "registry_forbidden_key";
 
     private ServeFix FixFor(PackageServiceResult item)
     {
         if (IsSuperseded(item)) return ServeFix.RetireStub;
         if (IsEmptyPackage(item)) return ServeFix.None;   // применять нечего — только пересборка
         if (FindingsFor(item, IsForeignFinding).Count > 0) return ServeFix.CleanForeign;
+        // Открытый на запись пакет — до повторного применения: применение его тоже закрыло
+        // бы, но только если всё остальное прошло, а тут чинить больше нечего.
+        if (FindingsFor(item, f => f.Issue.Code == "package_acl_weak").Count > 0) return ServeFix.Harden;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return ServeFix.RefreshLaunchers;
         // Переезд в Data\ заодно применяет пакет — поэтому он и для «не применён» подходит.
         if (FindingsFor(item, f => f.Issue.Code == "layout_legacy").Count > 0) return ServeFix.Relayout;
@@ -703,6 +707,7 @@ public partial class Form1
             (var r, ServeFix.None) when IsEmptyPackage(r!) => "Пустой — пересоберите",
             (_, ServeFix.RetireStub) => "Убрать заготовку",
             (_, ServeFix.CleanForeign) => "Убрать чужие записи",
+            (_, ServeFix.Harden) => "Закрыть от записи юзерами",
             (_, ServeFix.RefreshLaunchers) => "Починить путь запуска",
             (_, ServeFix.Relayout) => "Переложить в Data",
             ({ State: PackageState.NotApplied }, _) => "Применить на этом ПК",
@@ -729,6 +734,9 @@ public partial class Form1
             case ServeFix.CleanForeign:
                 CleanForeign(FindingsFor(item, IsForeignFinding));
                 return;
+            case ServeFix.Harden:
+                HardenPackage(item);
+                return;
             case ServeFix.RefreshLaunchers:
                 RefreshVersioned(FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path"));
                 return;
@@ -752,6 +760,33 @@ public partial class Form1
         SelectTab(1);
         Append($"Исправление из «Обслуживания»: {item.ProfileName} — применяю пакет на этом ПК.");
         Run(true, OperationMode.All);
+    }
+
+    // Закрыть пакет от записи юзерами клуба: служебные файлы и папки служб — только чтение,
+    // данные программы — как были. Меняются только права, файлы не трогаются.
+    private void HardenPackage(PackageServiceResult item)
+    {
+        Append($"⏳ Закрываю пакет от записи юзерами: {item.ProfileName}");
+        RunBusy(
+            () =>
+            {
+                var root = ConfigStore.ResolvePortableRoot(item.PackagePath);
+                var profile = ConfigStore.Load(root).Profiles[0];
+                return PackageAcl.Harden(root, profile, Append);
+            },
+            ok =>
+            {
+                if (ok)
+                {
+                    Append("✔ Пакет закрыт: .reg, скрипты запуска и папки служб юзерам только для чтения.");
+                }
+                else
+                {
+                    Warn("Закрыть пакет целиком не вышло — подробности в журнале.");
+                }
+
+                BeginInvoke(RunMaintenance);
+            });
     }
 
     // Старая раскладка → как на образе: Data\<путь как на C:>, короткий Run.bat.

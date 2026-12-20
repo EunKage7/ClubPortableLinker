@@ -154,6 +154,10 @@ public static class GameSync
                 // «reg import» не умеет читать многострочные строковые значения, которые
                 // «reg export» только что записал, — значение восстановилось бы пустым.
                 RegistryExportFix.NormalizeMultilineValues(filePath);
+                if (!PackageTrust.KeepExport(filePath, key, line => log("  " + line)))
+                {
+                    continue;
+                }
 
                 var token = @"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Registry\Games\" + fileName;
                 if (!module.RegistryFiles.Contains(token, StringComparer.OrdinalIgnoreCase))

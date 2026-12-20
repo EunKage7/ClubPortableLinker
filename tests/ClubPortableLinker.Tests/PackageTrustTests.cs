@@ -1,0 +1,338 @@
+using System.Diagnostics;
+using System.Security.Principal;
+using System.Text;
+using ClubPortableLinker;
+using Microsoft.Win32;
+
+namespace ClubPortableLinker.Tests;
+
+// Доверие к пакету: что Run.bat исполняет под администратором и кто может это менять.
+public class PackageTrustTests
+{
+    private const string RegHeader = "Windows Registry Editor Version 5.00\r\n\r\n";
+
+    [Theory]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run]")]
+    [InlineData(@"[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon]")]
+    [InlineData(@"[HKEY_CURRENT_USER\Software\Microsoft\Command Processor]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Classes\exefile\shell\open\command]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\KnownDLLs]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows Defender]")]
+    [InlineData(@"[-HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run]")]
+    public void Autorun_and_system_keys_are_forbidden(string header)
+    {
+        Assert.NotEmpty(PackageTrust.FindForbiddenInText(RegHeader + header + "\r\n\"x\"=\"cmd /c calc\"\r\n"));
+    }
+
+    [Theory]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\1875]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install 1875]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\EADesktop.exe]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Classes\.apk]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Classes\com.epicgames.launcher\shell\open\command]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\BlueStacksDrv_nxt]")]
+    [InlineData(@"[HKEY_CURRENT_USER\Software\Blizzard Entertainment\Battle.net\Launch Options]")]
+    [InlineData(@"[HKEY_CURRENT_USER\Software\Valve\Steam\Apps\730]")]
+    public void Launcher_keys_are_allowed(string header)
+    {
+        Assert.Empty(PackageTrust.FindForbiddenInText(RegHeader + header + "\r\n\"x\"=\"1\"\r\n"));
+    }
+
+    // findstr: «\\» и «\"» — escape даже в /l. Фрагмент, кончающийся косой чертой или с
+    // кавычкой/процентом, в Run.bat сломал бы проверку молча.
+    [Fact]
+    public void Findstr_fragments_are_safe_for_batch()
+    {
+        foreach (var fragment in PackageTrust.ForbiddenRegistryFragments)
+        {
+            Assert.False(fragment.EndsWith('\\'), fragment);
+            Assert.DoesNotContain("\"", fragment);
+            Assert.DoesNotContain("%", fragment);
+            Assert.DoesNotContain("\\\\", fragment);
+        }
+    }
+
+    [Fact]
+    public void Run_bat_imports_through_the_guard_and_absorb_never_enters_junctions()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-trust-bat-").FullName;
+        try
+        {
+            var profile = GuardedProfile(root);
+            Directory.CreateDirectory(Path.Combine(root, "Data", "AppData", "Local", "Programs", "App"));
+            profile.Links = [new LinkRule
+            {
+                Name = "app",
+                Source = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "cpl-trust-app"),
+                Target = PackageLayout.TargetToken(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "cpl-trust-app"))
+            }];
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            var text = File.ReadAllText(Path.Combine(root, "Run.bat"));
+
+            Assert.Contains("do call :regimport \"%%r\"", text);
+            Assert.DoesNotContain("do reg import", text);
+            Assert.Contains(":regimport", text);
+            Assert.Contains("findstr /i /l", text);
+            foreach (var line in text.Split('\n').Where(l => l.Contains("robocopy", StringComparison.OrdinalIgnoreCase)))
+            {
+                Assert.Contains("/XJ", line);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // НАСТОЯЩИЙ прогон Run.bat: обычная ветка импортируется, подложенный автозапуск — нет,
+    // и об этом остаётся след в журнале. Нужен админ (Run.bat поднимает права сам).
+    [Fact]
+    public void Run_bat_refuses_planted_autorun_but_imports_the_rest()
+    {
+        if (!IsAdmin())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-trust-run-").FullName;
+        var tag = "cpl-trust-" + Guid.NewGuid().ToString("N")[..8];
+        var safeKey = $@"Software\{tag}";
+        try
+        {
+            var profile = GuardedProfile(root);
+            var registry = Path.Combine(root, ConfigStore.PortableDirectoryName, "Registry");
+            Directory.CreateDirectory(registry);
+            // Как reg export: UTF-16 LE с BOM — проверка на клиенте идёт через type | findstr.
+            File.WriteAllText(Path.Combine(registry, "safe.reg"),
+                RegHeader + $"[HKEY_CURRENT_USER\\{safeKey}]\r\n\"v\"=\"ok\"\r\n", Encoding.Unicode);
+            File.WriteAllText(Path.Combine(registry, "planted.reg"),
+                RegHeader + $"[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n\"{tag}\"=\"cmd /c rem\"\r\n", Encoding.Unicode);
+
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+
+            var psi = new ProcessStartInfo("cmd.exe", $"/c \"\"{Path.Combine(root, "Run.bat")}\"\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true
+            };
+            psi.Environment["CPL_NOPAUSE"] = "1";
+            using var process = Process.Start(psi)!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(60_000);
+
+            using (var safe = Registry.CurrentUser.OpenSubKey(safeKey))
+            {
+                Assert.True(safe?.GetValue("v") as string == "ok", "обычная ветка должна импортироваться\n" + output);
+            }
+
+            using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+            {
+                Assert.True(run?.GetValue(tag) is null, "автозапуск из подложенного .reg импортироваться не должен\n" + output);
+            }
+
+            Assert.Contains("planted.reg", output);
+            Assert.NotEqual(0, process.ExitCode);
+            var log = File.ReadAllText(Path.Combine(root, ConfigStore.PortableDirectoryName, "Logs", PackageLayout.RunLogName));
+            Assert.Contains("planted.reg", log);
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(safeKey, throwOnMissingSubKey: false);
+            using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
+            {
+                run?.DeleteValue(tag, throwOnMissingValue: false);
+            }
+
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Verify_flags_planted_forbidden_reg_and_clean_quarantines_it()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-trust-verify-").FullName;
+        try
+        {
+            WriteManifest(root);
+            var registry = Path.Combine(root, ConfigStore.PortableDirectoryName, "Registry", "Games");
+            Directory.CreateDirectory(registry);
+            // Мимо манифеста — так файл и подкладывают.
+            var planted = Path.Combine(registry, "planted.reg");
+            File.WriteAllText(planted,
+                RegHeader + "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\sethc.exe]\r\n\"Debugger\"=\"cmd.exe\"\r\n",
+                Encoding.Unicode);
+
+            var report = PackageVerifier.Verify(root);
+            Assert.Contains(report.Issues, i => i.Code == "registry_forbidden_key" && i.Severity == "error");
+
+            var dry = PackageCleaner.Clean(root, apply: false, _ => { });
+            Assert.True(File.Exists(planted), "без --apply ничего не трогаем");
+            Assert.True(dry.Total > 0);
+
+            PackageCleaner.Clean(root, apply: true, _ => { });
+            Assert.False(File.Exists(planted));
+            Assert.True(File.Exists(Path.Combine(root, ConfigStore.PortableDirectoryName, PackageCleaner.QuarantineFolderName, "planted.reg")));
+            Assert.DoesNotContain(PackageVerifier.Verify(root).Issues, i => i.Code == "registry_forbidden_key");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Integrity_v2_guards_scripts_and_old_files_stay_quiet()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-trust-int-").FullName;
+        try
+        {
+            WriteManifest(root);
+            var portable = Path.Combine(root, ConfigStore.PortableDirectoryName);
+            var preRun = Path.Combine(portable, "PortablePreRun.bat");
+            File.WriteAllText(preRun, "@echo off\r\nexit /b 0\r\n");
+
+            PackageIntegrity.Write(root, _ => { });
+            Assert.False(PackageIntegrity.NeedsUpgrade(root));
+            Assert.Empty(PackageIntegrity.Verify(root, _ => { }));
+
+            File.AppendAllText(preRun, "reg add HKLM\\x /f\r\n");
+            File.WriteAllText(Path.Combine(portable, "Library-evil.ps1"), "Start-Process calc");
+            var problems = PackageIntegrity.Verify(root, _ => { });
+            Assert.Contains(problems, p => p.Contains("PortablePreRun.bat"));
+            Assert.Contains(problems, p => p.Contains("Library-evil.ps1"));
+
+            // integrity.json старой версии (без поля Version) про скрипты не знает: новый
+            // скрипт для него не поломка, иначе все старые пакеты разом стали бы битыми.
+            var integrityPath = PackageIntegrity.GetPath(root);
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(integrityPath))!.AsObject();
+            json.Remove("Version");
+            var files = json["Files"]!.AsObject();
+            foreach (var key in files.Select(p => p.Key).Where(k => !k.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                files.Remove(key);
+            }
+
+            File.WriteAllText(integrityPath, json.ToJsonString());
+            Assert.True(PackageIntegrity.NeedsUpgrade(root));
+            Assert.Empty(PackageIntegrity.Verify(root, _ => { }));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // Права: служебное и папка службы — юзерам только чтение, данные — как были.
+    [Fact]
+    public void Harden_closes_control_files_and_service_folder_but_keeps_data_writable()
+    {
+        if (!IsAdmin())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-trust-acl-").FullName;
+        try
+        {
+            var source = @"C:\Program Files\cpl-trust-acl-app";
+            var target = Path.Combine(root, "Data", "Program Files", "cpl-trust-acl-app");
+            var serviceDir = Path.Combine(target, "svc");
+            Directory.CreateDirectory(serviceDir);
+            File.WriteAllText(Path.Combine(serviceDir, "svc.exe"), "x");
+            WriteManifest(root, source, target);
+            var portable = Path.Combine(root, ConfigStore.PortableDirectoryName);
+            File.WriteAllText(Path.Combine(portable, AutoPortableBuilder.ServicesPreRunFile),
+                $"@echo off\r\nsc query \"cplsvc\" >nul 2>nul || sc create \"cplsvc\" type= own start= demand binPath= \"{source}\\svc\\svc.exe\" DisplayName= \"cpl\" >nul 2>nul\r\n");
+            File.WriteAllText(Path.Combine(root, "Run.bat"), "@echo off\r\n");
+
+            // Стенд как на игровом диске: всем юзерам изменение.
+            Icacls(root, "/grant *S-1-5-11:(OI)(CI)M");
+            var profile = ConfigStore.Load(root).Profiles[0];
+            Assert.NotEmpty(PackageAcl.FindWeakSpots(root, profile));
+
+            var log = new List<string>();
+            Assert.True(PackageAcl.Harden(root, profile, log.Add), string.Join("\n", log));
+            Assert.Empty(PackageAcl.FindWeakSpots(root, profile));
+            Assert.Null(PackageAcl.BroadWriter(Path.Combine(root, "Run.bat")));
+            Assert.Null(PackageAcl.BroadWriter(serviceDir));
+            Assert.NotNull(PackageAcl.BroadWriter(Path.Combine(root, "Data")));
+
+            // Повторный вызов ничего не портит.
+            Assert.True(PackageAcl.Harden(root, profile, _ => { }));
+        }
+        finally
+        {
+            Icacls(root, "/reset /T /C /Q");
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Harden_refuses_a_folder_without_manifest()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-trust-nomanifest-").FullName;
+        try
+        {
+            var log = new List<string>();
+            Assert.False(PackageAcl.Harden(root, null, log.Add));
+            Assert.Contains(log, l => l.Contains("нет манифеста"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static AppProfile GuardedProfile(string root) => new()
+    {
+        Name = "TrustTest",
+        PortableRoot = root,
+        Batches = [new BatchRule { Name = "TrustTest", Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(Environment.SystemDirectory, "hostname.exe") }]
+    };
+
+    private static void WriteManifest(string root, string? source = null, string? target = null)
+    {
+        var portable = Path.Combine(root, ConfigStore.PortableDirectoryName);
+        Directory.CreateDirectory(portable);
+        var links = source is null
+            ? ""
+            : $$"""{ "Name": "app", "Source": {{System.Text.Json.JsonSerializer.Serialize(source)}}, "Target": {{System.Text.Json.JsonSerializer.Serialize(target)}} }""";
+        File.WriteAllText(
+            Path.Combine(portable, ConfigStore.ManifestFileName),
+            $$"""
+              {
+                "SchemaVersion": 2,
+                "Profiles": [
+                  {
+                    "Name": "TrustTest",
+                    "PortableRoot": "{configDir}",
+                    "Links": [ {{links}} ],
+                    "RegistryFiles": [],
+                    "Batches": [],
+                    "Games": []
+                  }
+                ]
+              }
+              """,
+            new UTF8Encoding(false));
+    }
+
+    private static void Icacls(string path, string args)
+    {
+        using var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "icacls.exe"), $"\"{path}\" {args}")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })!;
+        process.WaitForExit();
+    }
+
+    private static bool IsAdmin() =>
+        new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+}

@@ -198,6 +198,10 @@ public static partial class RegistryGameCollector
             // «reg import» не читает многострочные строковые значения, записанные
             // «reg export»: значение уехало бы в пакет и вернулось пустым (код 0).
             RegistryExportFix.NormalizeMultilineValues(filePath);
+            if (!PackageTrust.KeepExport(filePath, key, log))
+            {
+                continue;
+            }
 
             // reg export ВСЕГДА рекурсивен, а в захват попадают и общие ветки лаунчера
             // (Ubisoft\Launcher\Installs, EA\Games и т.п.). Живой случай: пакет одной игры

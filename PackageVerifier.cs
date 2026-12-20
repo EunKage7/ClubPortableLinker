@@ -112,6 +112,8 @@ public static class PackageVerifier
             issues.Add(Warning("integrity_unavailable", "Не удалось проверить целостность: " + ex.Message, fullPackagePath));
         }
 
+        VerifyTrust(profile, fullPackagePath, issues);
+
         // Ссылки-сироты: junction в системной папке ведёт внутрь этого пакета, но в манифесте его
         // нет — остался от прежней сборки. Живой случай 18.12: C:\Program Files\EA Games смотрел
         // в D:\Programs\EA\ProgramFiles\EA Games (старая раскладка, папки уже нет), и EA app
@@ -392,6 +394,61 @@ public static class PackageVerifier
         catch
         {
             // сканер платформ — подсказка, а не приговор: его сбой не должен ломать verify
+        }
+    }
+
+    // Доверие к пакету: то, что Run.bat исполняет под администратором на каждом клиенте.
+    //  • registry_forbidden_key — .reg с автозапуском, перехватом exe, политиками (PackageTrust).
+    //    Смотрим ВСЕ .reg, которые импортирует Run.bat (глоб), а не только манифест: подложенный
+    //    файл в манифест не попадает. Новый Run.bat такой файл не импортирует, старый — да.
+    //  • package_acl_weak — юзеры клуба могут менять служебные файлы или exe служб (PackageAcl).
+    private static void VerifyTrust(AppProfile profile, string fullPackagePath, List<PackageVerificationIssue> issues)
+    {
+        string portableRoot;
+        try
+        {
+            portableRoot = ConfigStore.ResolvePortableRoot(fullPackagePath);
+        }
+        catch
+        {
+            return;
+        }
+
+        var files = PackageTrust.RegistryFilesImportedByRunBat(portableRoot)
+            .Concat(profile.AllRegistryFiles().Select(entry => SafeFullPath(PathTokens.Expand(entry, profile))))
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var hits = PackageTrust.FindForbidden(file);
+            if (hits.Count > 0)
+            {
+                issues.Add(Error(
+                    "registry_forbidden_key",
+                    $"В reg-файле запрещённая ветка ({string.Join(", ", hits)}): {Path.GetFileName(file)}. " +
+                    "Это автозапуск или системная ветка — лаунчеру она не нужна никогда, а подложить её мог кто угодно. " +
+                    "Уберите файл: «Обслуживание» → «Исправить» или --clean-package --apply.",
+                    file));
+            }
+        }
+
+        try
+        {
+            var weak = PackageAcl.FindWeakSpots(portableRoot, profile);
+            if (weak.Count > 0)
+            {
+                var first = weak[0];
+                issues.Add(Warning(
+                    "package_acl_weak",
+                    $"Юзеры клуба могут менять пакет: {first.What} открыта на запись ({first.Who})" +
+                    (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
+                    ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",
+                    first.Path));
+            }
+        }
+        catch
+        {
+            // права прочитать не удалось — не выдумываем находку
         }
     }
 

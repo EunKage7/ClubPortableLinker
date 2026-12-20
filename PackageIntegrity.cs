@@ -15,6 +15,14 @@ public sealed class PackageIntegrity
     public string CreatedAtUtc { get; set; } = "";
     public string CreatedOnMachine { get; set; } = "";
 
+    // 2 — под контролем ещё и скрипты .portable (PreRun, службы, Library-*.ps1): Run.bat
+    // исполняет их под администратором так же, как импортирует .reg. Файлы версии 1 (без
+    // поля) скриптов не знают — для них «появился новый скрипт» не считается поломкой,
+    // иначе каждый старый пакет разом стал бы битым.
+    public int Version { get; set; } = 1;
+
+    public const int CurrentVersion = 2;
+
     // относительный путь внутри пакета -> SHA-256 (hex)
     public Dictionary<string, string> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -38,10 +46,11 @@ public sealed class PackageIntegrity
         var integrity = new PackageIntegrity
         {
             CreatedAtUtc = DateTime.UtcNow.ToString("O"),
-            CreatedOnMachine = Environment.MachineName
+            CreatedOnMachine = Environment.MachineName,
+            Version = CurrentVersion
         };
 
-        foreach (var file in EnumerateProtectedFiles(root))
+        foreach (var file in EnumerateProtectedFiles(root, includeScripts: true))
         {
             var relative = Path.GetRelativePath(root, file);
             var hash = TryHash(file);
@@ -112,7 +121,7 @@ public sealed class PackageIntegrity
 
         // Новый .reg, которого не было при сборке — тоже сигнал: Run.bat импортирует папку
         // ГЛОБОМ, то есть подложенный файл выполнится под админом на каждом клиенте.
-        foreach (var file in EnumerateProtectedFiles(root))
+        foreach (var file in EnumerateProtectedFiles(root, includeScripts: stored.Version >= 2))
         {
             var relative = Path.GetRelativePath(root, file);
             if (!stored.Files.ContainsKey(relative))
@@ -129,12 +138,61 @@ public sealed class PackageIntegrity
         return problems;
     }
 
-    private static IEnumerable<string> EnumerateProtectedFiles(string root)
+    /// <summary>
+    /// integrity.json есть, но старой версии (скрипты .portable не под контролем). Вызывающий
+    /// решает, пересчитать ли: только если по старому составу всё сходится.
+    /// </summary>
+    public static bool NeedsUpgrade(string portableRoot)
+    {
+        var path = GetPath(Path.GetFullPath(portableRoot).TrimEnd('\\'));
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            var stored = JsonSerializer.Deserialize<PackageIntegrity>(File.ReadAllText(path), JsonOptions);
+            return stored is not null && stored.Version < CurrentVersion;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateProtectedFiles(string root, bool includeScripts)
     {
         var manifest = ConfigStore.GetManifestPath(root);
         if (File.Exists(manifest))
         {
             yield return manifest;
+        }
+
+        // Скрипты, которые Run.bat зовёт под администратором: PortablePreRun.bat,
+        // ServicesPreRun.bat, Library-*.ps1 и прочие из верхнего уровня .portable.
+        if (includeScripts)
+        {
+            var portable = Path.Combine(root, ConfigStore.PortableDirectoryName);
+            if (Directory.Exists(portable))
+            {
+                List<string> scripts;
+                try
+                {
+                    scripts = Directory.EnumerateFiles(portable, "*", SearchOption.TopDirectoryOnly)
+                        .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".bat" or ".cmd" or ".ps1")
+                        .ToList();
+                }
+                catch
+                {
+                    scripts = [];
+                }
+
+                foreach (var script in scripts)
+                {
+                    yield return script;
+                }
+            }
         }
 
         // Run.bat импортирует .reg рекурсивно из ТРЁХ папок (globFolders в PortableEngine),

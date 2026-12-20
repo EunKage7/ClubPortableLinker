@@ -146,6 +146,30 @@ public static class PortableEngine
             }
         }
 
+        // Пакет применён — данные уже лежат в нём, папки служб существуют. Теперь закрываем
+        // его от записи юзерами клуба: Run.bat исполняет .reg и скрипты пакета под админом,
+        // а службы работают от SYSTEM (см. PackageAcl). Без прав администратора права чужих
+        // папок не поменять — тогда только напоминаем.
+        if (options.Apply && options.Mode == OperationMode.All && errors == 0)
+        {
+            try
+            {
+                var root = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
+                if (IsAdministrator())
+                {
+                    PackageAcl.Harden(root, profile, log);
+                }
+                else if (PackageAcl.FindWeakSpots(root, profile).Count > 0)
+                {
+                    log("Пакет открыт юзерам на запись. Закройте с правами администратора: --harden-package --apply.");
+                }
+            }
+            catch (Exception ex)
+            {
+                log($"Права пакета не выставлены: {ex.Message}");
+            }
+        }
+
         if (options.Apply)
         {
             PackageHistory.Append(profile, HistoryOperations.ApplyFinished,
@@ -1213,6 +1237,16 @@ public static class PortableEngine
                 "(не докопировали / вырезал антивирус / обрезался ZIP) — реестр не восстановлен.", path);
         }
 
+        // То же правило, что в Run.bat: автозапуск, перехват exe и системные ветки пакету
+        // прописывать нельзя никогда — даже если файл лежит в манифесте.
+        var forbidden = PackageTrust.FindForbidden(path);
+        if (forbidden.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"В reg-файле запрещённая ветка ({forbidden[0]}): {path}. Пакету нельзя прописывать " +
+                "автозапуск и системные ветки — файл не импортирован. Уберите его: --clean-package --apply.");
+        }
+
         if (apply)
         {
             RunProcess(RegExePath, $"import \"{path}\"");
@@ -1713,7 +1747,9 @@ public static class PortableEngine
             .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
             .AppendLine("dir /b /a \"%T%\" 2>nul | findstr /r /c:\".\" >nul && exit /b 0")
             .AppendLine("echo   Программа обновилась сама - забираю её обратно в пакет...")
-            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
+            // /XJ обязателен, как и в переносе движка (MoveAcrossVolumes): без него robocopy
+            // заходит ВНУТРЬ вложенного junction и /MOVE уносит данные соседнего пакета.
+            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")
@@ -1722,6 +1758,17 @@ public static class PortableEngine
         AppendRunBatRegistry(content, profile);
 
         content
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            // Импорт одного .reg под админом — только если в нём нет запрещённых веток
+            // (автозапуск, перехват exe, политики: PackageTrust). Файл мог появиться в пакете
+            // ПОСЛЕ сборки — игровой диск доступен на запись юзерам клуба, — поэтому проверка
+            // здесь, на клиенте, а не только на сервере. type переводит UTF-16 из reg export
+            // в текст, который понимает findstr.
+            .AppendLine("rem :regimport \"файл.reg\" - импорт, если в файле нет автозапуска и системных веток.")
+            .AppendLine(":regimport")
+            .AppendLine($"type \"%~1\" 2>nul | findstr /i /l {PackageTrust.FindstrArguments()} >nul 2>nul && (call :fail \"Опасная ветка реестра (автозапуск/системная) - файл НЕ импортирован, покажите администратору\" \"%~1\" & exit /b 0)")
+            .AppendLine("reg import \"%~1\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"%~nx1\"")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine(":fail")
@@ -1779,7 +1826,7 @@ public static class PortableEngine
                 regPath.StartsWith("%PORTABLE_ROOT%" + folder + "\\", StringComparison.OrdinalIgnoreCase));
             if (!coveredByGlob)
             {
-                content.AppendLine($"if exist \"{regPath}\" reg import \"{regPath}\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"{regPath}\"");
+                content.AppendLine($"if exist \"{regPath}\" call :regimport \"{regPath}\"");
             }
         }
 
@@ -1787,7 +1834,7 @@ public static class PortableEngine
         foreach (var folder in globFolders)
         {
             content.AppendLine(
-                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do reg import \"%%r\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"%%~nxr\"");
+                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do call :regimport \"%%r\"");
         }
     }
 
