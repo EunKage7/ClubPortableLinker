@@ -1936,6 +1936,7 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Режим (Mode) пока только записан в рецептах, сборка этих четырёх остаётся полным портаблом.
   Сканеры игр (`PlatformGameScanner`/`DiskGameScanner`, секция `Games`) ещё в коде — следующий шаг.
 
+<<<<<<< HEAD
 ### 20.12 — Мастер «портировать программу» (--port, «Портировать программу» в окне)
 - Слой `PortWizard` (PortWizard.cs / .Model.cs / .Backend.cs) без WinForms: этапы Preflight →
   Identify → Decide → Install → FirstRun → Build → Verify → Drill, события `WizardEvent`, вопросы
@@ -1955,3 +1956,31 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Живой прогон: `--port --source WinMerge-2.16.44-x64-Setup.exe --silent --yes` (Inno) — 1 мин 43 с,
   все этапы зелёные: установка в Program Files, первый запуск, пакет D:\Programs\WinMerge (27 МБ, 6 веток
   реестра), --verify-package «исправен», --rollback-drill --clean-pc 12/12, окно WinMerge на снимке.
+=======
+
+### 20.12 (2) — игры лаунчеров тоже из рецептов
+- Секция `Games` рецептов теперь работает: игры Ubisoft, EA, Battle.net и Epic ищет один движок
+  `RecipeGameScanner` по данным рецепта (что помнит лаунчер — реестр или манифесты; что за папка на
+  диске — маркер + хук номера; что прописать — шаблон `Write`). Хуки — `RecipeHooks.cs`. Таблица
+  кодов Blizzard (`sc2` → `StarCraft II`) переехала в `battlenet.json`. Захардкоженные
+  `ScanUbisoft/Ea/BattleNet/Epic` и `IdentifyUbisoft/Ea/BattleNet/Epic` удалены; GOG и Steam пока в коде.
+- Реестр читается через `IRegistryView` — сканеры впервые покрыты тестами на реестре в памяти.
+  `GameRecipeParityTests` сравнивают рецепт с дословной копией старого кода (`tests\…\Legacy`).
+- Привязка игры к пакету — по Id рецепта. Попутно ушло расхождение: одна платформа звалась
+  «Epic» в одном сканере и «Epic Games» в другом. `FileBasedPlatforms` → `Games.Discovery = files`.
+- Безопасность: `GameWriteGuard`. Ветку для EA называет сам файл игры (`installerdata.xml`, Apex →
+  `Respawn\Apex`) — она проходит отдельное узкое правило (вендор\игра в HKLM\SOFTWARE, не системный,
+  не чужой платформы, значения из белого списка рецепта), а не «под Owns». Подложенный xml с
+  `Microsoft\Windows\CurrentVersion\Run` больше ничего не пропишет. Проверка стоит и в сканере, и
+  перед записью .reg в `--register-games`. Корни реестра игр рецепта обязаны быть под `Owns`.
+- Сверка старого и нового exe на живых пакетах D: (`--list-games`, `--register-games` без `--apply`
+  для Ubisoft/EA/Battle.net/Epic) нашла старый баг: сравнение по словам брало «App» из «EA App» и
+  находило его в «AppData» ссылок, так что Apex Legends считалась игрой пакетов Ubisoft, Battle.net и
+  Epic (с `--apply` ветка `Respawn\Apex` уехала бы в чужой пакет). Теперь «другая платформа». Других
+  отличий нет. xUnit 419/419, smoke OK.
+- Не менял поведения: `Uninstall\Uplay Install {id}` для Ubisoft по-прежнему не захватывается —
+  нужна ли она лаунчеру, проверить живым откатом.
+- Порядок опознания папки: рецепты (по Id: battlenet, ea, epic, ubisoft), потом GOG, Steam, «без
+  платформы». Раньше Epic шёл после Steam — папка с `.egstore` и `steam_appid.txt` одновременно
+  теперь считается Epic.
+>>>>>>> origin/claude/project-thread-isjgh6

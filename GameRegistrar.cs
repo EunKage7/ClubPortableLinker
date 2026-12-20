@@ -26,12 +26,18 @@ public static class GameRegistrar
 {
     private static readonly string RegExePath = Path.Combine(Environment.SystemDirectory, "reg.exe");
 
-    // Платформы, которые помнят установки файлами, а не реестром. Для них отсутствие
-    // веток — норма, а не проблема.
+    // Платформы БЕЗ рецепта, которые помнят установки файлами, а не реестром. Для них
+    // отсутствие веток — норма, а не проблема. У платформ с рецептом это говорит сам рецепт:
+    // Games.Discovery = "files" (Epic).
     private static readonly HashSet<string> FileBasedPlatforms = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Steam", "Epic Games"
+        "Steam"
     };
+
+    internal static bool IsFileBased(DiscoveredGame game) =>
+        game.RecipeId is { } id && RecipeStore.Get(id)?.Games is { } games
+            ? games.Discovery.Equals("files", StringComparison.OrdinalIgnoreCase)
+            : FileBasedPlatforms.Contains(game.Platform);
 
     // Папка внутри пакета для восстановленных записей. Отдельно от Registry\Games (туда
     // пишет --sync-games захваченные ветки), чтобы было видно, что сделано руками линкера,
@@ -50,8 +56,9 @@ public static class GameRegistrar
         var unknown = 0;
         var failed = 0;
 
-        foreach (var game in games)
+        foreach (var found in games)
         {
+            var game = found;
             // В пакет платформы кладём только ЕЁ игры. Первый прогон это показал жёстко:
             // StarCraft II уехал в манифест пакета Ubisoft Connect — на клубной машине
             // такой пакет импортировал бы ветки Blizzard, а верификатор объявил бы их
@@ -77,7 +84,7 @@ public static class GameRegistrar
             {
                 // Два разных случая, и путать их нельзя: у одного всё в порядке, у второго
                 // нужна помощь оператора.
-                if (FileBasedPlatforms.Contains(game.Platform))
+                if (IsFileBased(game))
                 {
                     // Steam и Epic помнят игры файлами, а не реестром: у Steam это
                     // appmanifest_<appid>.acf в steamapps, у Epic — .item в ProgramData.
@@ -98,6 +105,28 @@ public static class GameRegistrar
                 }
 
                 continue;
+            }
+
+            // Последний рубеж перед .reg, который потом импортируется под админом на каждом
+            // старте пакета: план мог прийти не из сканера (номер задан вручную, будущие
+            // вызовы), поэтому проверяем здесь ещё раз тем же правилом.
+            var refused = game.RegistryPlan
+                .Select(value => (value, reason: RefusedValue(game, value)))
+                .Where(item => item.reason is not null)
+                .ToList();
+            if (refused.Count > 0)
+            {
+                foreach (var (_, reason) in refused)
+                {
+                    log($"  {game.Name}: {reason} — не прописываю.");
+                }
+
+                game = game with { RegistryPlan = game.RegistryPlan.Except(refused.Select(r => r.value)).ToList() };
+                if (game.RegistryPlan.Count == 0)
+                {
+                    failed++;
+                    continue;
+                }
             }
 
             if (AlreadyCorrect(game))
@@ -158,8 +187,22 @@ public static class GameRegistrar
     // Игра относится к платформе этого пакета? Сравниваем не только с именем профиля:
     // пакет может называться «BattleNet», а платформа — «Battle.net», поэтому смотрим
     // ещё и на пути ссылок пакета, как это делает PlatformGameScanner.ScanForProfile.
-    internal static bool BelongsToPackage(AppProfile profile, DiscoveredGame game)
+    internal static bool BelongsToPackage(AppProfile profile, DiscoveredGame game) =>
+        BelongsToPackage(profile, game, RecipeStore.All);
+
+    internal static bool BelongsToPackage(AppProfile profile, DiscoveredGame game, IEnumerable<LauncherRecipe> recipes)
     {
+        // Платформа с рецептом: игра наша, если рецепт её платформы узнаёт этот пакет.
+        if (game.RecipeId is not null)
+        {
+            var recipeIds = PlatformGameScanner.RecipesOfProfile(profile, recipes);
+            if (recipeIds.Count > 0)
+            {
+                return recipeIds.Contains(game.RecipeId);
+            }
+        }
+
+
         var words = game.Platform
             .Split([' ', '.', '-'], StringSplitOptions.RemoveEmptyEntries)
             .Where(word => word.Length >= 3)
@@ -175,6 +218,29 @@ public static class GameRegistrar
 
         var flat = string.Join(" ", haystack).Replace(".", "");
         return words.Any(word => flat.Contains(word.Replace(".", ""), StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Можно ли писать эту запись игры. null — можно. Платформа без рецепта (GOG) — прежние
+    // шаблоны из кода, их не трогаем.
+    internal static string? RefusedValue(DiscoveredGame game, RegistryValue value, IEnumerable<LauncherRecipe>? recipes = null)
+    {
+        var all = (recipes ?? RecipeStore.All).ToList();
+        var recipe = game.RecipeId is null
+            ? null
+            : all.FirstOrDefault(r => r.Id.Equals(game.RecipeId, StringComparison.OrdinalIgnoreCase));
+        if (game.RecipeId is not null && recipe is null)
+        {
+            return $"рецепт «{game.RecipeId}» не найден";
+        }
+
+        if (recipe is null)
+        {
+            return null;
+        }
+
+        return GameWriteGuard.CheckTemplate(recipe, value) is null
+            ? null
+            : GameWriteGuard.CheckHook(recipe, value, all);
     }
 
     // Реестру запись нужна, пакету — нет. Такой .reg живёт до перезагрузки во временной

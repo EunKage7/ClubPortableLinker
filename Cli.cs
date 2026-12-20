@@ -1058,14 +1058,24 @@ public static partial class Cli
     // (у Ubisoft это прямые слеши и завершающий слеш, иначе лаунчер игру не подхватит).
     private static DiscoveredGame WithManualId(DiscoveredGame game, string id)
     {
+        // Платформа с рецептом: шаблон ветки — Games.Write рецепта (Ubisoft: Installs\{id},
+        // путь с прямыми слешами). Шаблонов с {id} нет — номер этой платформе не нужен.
+        if (game.RecipeId is not null && RecipeStore.Get(game.RecipeId) is { } recipe)
+        {
+            var hasIdTemplate = recipe.Games?.Write.Any(w =>
+                (w.Key + w.Value + w.Data).Contains("{id}", StringComparison.OrdinalIgnoreCase)) == true;
+            if (!hasIdTemplate)
+            {
+                throw new InvalidOperationException(
+                    $"Для платформы «{game.Platform}» номер установки вручную не задаётся — она помнит игры иначе.");
+            }
+
+            var recipePlan = RecipeGameScanner.PlanFromTemplates(recipe, game.InstallDir, id, game.Name);
+            return game with { GameId = id, RegistryPlan = recipePlan.ToList(), Evidence = game.Evidence + $", номер задан вручную ({id})" };
+        }
+
         var plan = game.Platform switch
         {
-            "Ubisoft Connect" => new List<RegistryValue>
-            {
-                new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\{id}",
-                    "InstallDir",
-                    game.InstallDir.Replace('\\', '/').TrimEnd('/') + "/")
-            },
             "GOG Galaxy" => new List<RegistryValue>
             {
                 new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GOG.com\Games\{id}", "path", game.InstallDir.TrimEnd('\\')),

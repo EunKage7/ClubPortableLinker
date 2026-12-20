@@ -73,7 +73,8 @@
       "Dir": "%ProgramData%\\Epic\\EpicGamesLauncher\\Data\\Manifests",
       "Pattern": "*.item",
       "Format": "json",
-      "InstallDirKey": "InstallLocation"
+      "InstallDirKey": "InstallLocation",
+      "NameKey": "DisplayName"
     },
     "OnDisk": { "Marker": ".egstore", "IdHook": "epic.item" }
   }

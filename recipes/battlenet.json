@@ -68,8 +68,35 @@
     "Registry": {
       "Roots": ["HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment", "HKEY_LOCAL_MACHINE\\SOFTWARE\\Blizzard Entertainment"],
       "Id": "subkey",
+      "InstallDirValues": ["InstallPath", "InstallLocation"],
+      "SkipSubkeys": ["Battle.net", "Agent"],
+      "Source": "реестр Blizzard Entertainment",
       "Hook": "blizzard.uninstall"
     },
-    "OnDisk": { "Marker": ".build.info", "IdHook": "blizzard.build-info" }
+    "OnDisk": {
+      "Marker": ".build.info",
+      "IdHook": "blizzard.build-info",
+      "IdNames": {
+        "sc2": "StarCraft II",
+        "s2": "StarCraft II",
+        "s1": "StarCraft",
+        "war3": "Warcraft III",
+        "w3": "Warcraft III",
+        "wow": "World of Warcraft",
+        "wow_classic": "World of Warcraft Classic",
+        "d3": "Diablo III",
+        "d2r": "Diablo II Resurrected",
+        "fenris": "Diablo IV",
+        "hero": "Heroes of the Storm",
+        "hsb": "Hearthstone",
+        "pro": "Overwatch",
+        "prometheus": "Overwatch",
+        "odin": "Call of Duty Modern Warfare",
+        "viper": "Call of Duty Black Ops 4"
+      }
+    },
+    "Write": [
+      { "Key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment\\{name}", "Value": "InstallPath", "Data": "{dir}" }
+    ]
   }
 }
