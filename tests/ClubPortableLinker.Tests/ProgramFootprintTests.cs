@@ -360,7 +360,7 @@ public class RecipeSafetyTests
     }
 
     [Fact]
-    public void Discord_wipes_session_only_inside_its_own_links_and_starts_zapret()
+    public void Discord_wipes_session_only_inside_its_own_links()
     {
         var discord = RecipeStore.Require("discord");
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -371,11 +371,5 @@ public class RecipeSafetyTests
         var lines = AutoPortableBuilder.SecretWipeLines(discord, profile);
         Assert.Contains(lines, l => l.Contains("rd /s /q \"%APPDATA%\\discord\\Local Storage\""));
         Assert.Contains(lines, l => l.Contains("==\"machine\" goto"));
-
-        var req = AutoPortableBuilder.RequirementLines(discord.Requires.Single());
-        Assert.Contains(req, l => l.Contains("sc query \"zapret\""));
-        Assert.Contains(req, l => l.Contains("winws.exe"));
-        Assert.Contains(req, l => l.Contains("\"%~d0\""));
-        Assert.Contains(req, l => l.Contains("==\"user\" goto"));
     }
 }

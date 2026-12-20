@@ -216,16 +216,12 @@ GOG и Steam рецепта пока не имеют, их сканеры ост
   отклоняются.
 - `Library.Script` — `Library-<Имя>.ps1`; `<Имя>` попадает в пакет и метки PreRun как есть.
 
-## 8. Секреты, спутники, узкие системные ветки (20.12)
+## 8. Секреты и узкие системные ветки (20.12)
 
 - `Secrets[]` — папки сессии (`%APPDATA%\x\y` или `%LOCALAPPDATA%\x\y`, без `..` и спецсимволов
   cmd). PreRun блоком `cpl-secrets <id>` стирает их на каждом старте, но только внутри ссылок пакета
   (`if exist` по цели ссылки), в фазе machine пропускается. Discord: Local Storage, Session Storage,
   Network, Cookies — каждый гость входит сам, сессия админа не уезжает к клиентам.
-- `Requires[]` — спутник, без которого программа бесполезна (`Id`, `Name`, `Why`, `Process`,
-  `Service`, `Start[]`, `Hint`). PreRun блоком `cpl-requires <id>` в фазе machine: если нет ни службы,
-  ни процесса — ищет `Start` на диске пакета и игровых дисках и запускает свёрнуто; не нашёл —
-  пишет `Hint`. Discord → zapret (Flowseal zapret-discord-youtube: служба `zapret`, `winws.exe`).
 - `Owns.Prefixes` дополнительно принимает ровно три узких системных вида: `SOFTWARE\Classes\<схема>`
   (протокол, не `.ext`/`{CLSID}`/`*`), `...\CurrentVersion\Uninstall\<Ключ>`, `...\App Paths\<exe>.exe`.
 - Рецепт без `Launcher` (все 15 новых: hoyoplay, pearlabyss, astrum, deltaforce, arenabreakoutinfinite,

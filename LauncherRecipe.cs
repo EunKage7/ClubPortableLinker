@@ -37,8 +37,6 @@ public sealed class LauncherRecipe
     // Сессия аккаунта (Discord, Roblox): в пакете её быть не должно — клуб общий, следующий
     // клиент оказался бы в чужом аккаунте. Run.bat стирает эти пути перед каждым запуском.
     public List<RecipeFolder> Secrets { get; set; } = [];
-    // Что программе нужно рядом (Discord в РФ — обход блокировки zapret). Run.bat проверяет и запускает.
-    public List<RecipeRequirement> Requires { get; set; } = [];
 
     // Откуда прочитан и вшит ли в exe — для журнала и правила «свой .ps1 только у встроенных».
     [JsonIgnore] public string SourceFile { get; set; } = "";
@@ -262,19 +260,4 @@ public sealed class RecipeNoise
 {
     public List<string> Tokens { get; set; } = [];
     public List<string> Folders { get; set; } = [];
-}
-
-public sealed class RecipeRequirement
-{
-    // Метка блока в PreRun и имя в журнале: латиница, цифры, дефис.
-    public string Id { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string Why { get; set; } = "";
-    // Уже работает, если запущен процесс или служба в состоянии RUNNING.
-    public string? Process { get; set; }
-    public string? Service { get; set; }
-    // Чем запустить: пути относительно корня игрового диска (Programs\zapret\general.bat). Первый найденный.
-    public List<string> Start { get; set; } = [];
-    // Что сказать, если не нашлось.
-    public string Hint { get; set; } = "";
 }
