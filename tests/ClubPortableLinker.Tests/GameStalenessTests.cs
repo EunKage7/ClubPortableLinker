@@ -243,3 +243,30 @@ public class RunBatGenerationTests
         Assert.False(PortableEngine.IsRunBatOutdated(Path.Combine(Path.GetTempPath(), $"nope-{Guid.NewGuid():N}.bat")));
     }
 }
+
+// Удалённую игру захват не тащит обратно: лаунчер помнит её в своём реестре и после prune.
+public class DeletedGameCaptureTests
+{
+    private static InstalledGame Game(string? dir) => new("Ubisoft", "Far Cry 6", dir, ["HKLM\\X"], "test");
+
+    [Fact]
+    public void Game_whose_folder_is_gone_is_skipped()
+    {
+        Assert.True(GameSync.FolderGone(Game(@"Q:\Games\NoSuchGame-" + Guid.NewGuid().ToString("N")), @"C:\"));
+    }
+
+    [Fact]
+    public void Unknown_folder_and_system_drive_are_not_called_gone()
+    {
+        Assert.False(GameSync.FolderGone(Game(null), @"C:\"));
+        Assert.False(GameSync.FolderGone(Game(@"C:\Program Files\Nope-" + Guid.NewGuid().ToString("N")), @"C:\"));
+    }
+
+    [Fact]
+    public void Existing_folder_is_kept()
+    {
+        var dir = Path.GetTempPath();
+        // Временная папка на C:, поэтому проверяем как «не системный» корень другой буквы.
+        Assert.False(GameSync.FolderGone(Game(dir), @"Z:\"));
+    }
+}

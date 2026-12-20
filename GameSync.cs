@@ -52,8 +52,13 @@ public static class GameSync
     // Разбор: что установлено в платформе и что из этого доедет до клиента.
     public static IReadOnlyList<GameCoverage> Analyze(AppProfile profile, Action<string>? log = null)
     {
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
         return Analyze(
-            PlatformGameScanner.ScanForProfile(profile, log),
+            // Игры, чьей папки на игровом диске нет, в разбор не берём. Лаунчер помнит удалённую
+            // игру в своём реестре, и без этого фильтра захват тащил бы её reg в пакет снова и
+            // снова — даже сразу после --sync-games --prune. Нет диска целиком (не воткнули
+            // USB) — тоже не захватываем: пусть сначала появится.
+            PlatformGameScanner.ScanForProfile(profile, log).Where(g => !FolderGone(g, systemRoot)),
             profile.Games.Select(g => g.Name),
             ReadCoveredRegistryKeys(profile),
             Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
@@ -82,6 +87,24 @@ public static class GameSync
         }
 
         return result;
+    }
+
+    internal static bool FolderGone(InstalledGame game, string systemRoot)
+    {
+        if (string.IsNullOrWhiteSpace(game.InstallDir)
+            || game.InstallDir!.StartsWith(systemRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;   // папка неизвестна или на C: — это другие вердикты, не «удалена»
+        }
+
+        try
+        {
+            return !Directory.Exists(game.InstallDir) && !File.Exists(game.InstallDir);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // Ветка покрыта, только если совпадает целиком или лежит ВНУТРИ покрытой (граница «\\»).
