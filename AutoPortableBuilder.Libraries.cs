@@ -65,90 +65,11 @@ public static partial class AutoPortableBuilder
 
     internal static readonly LibrarySpec[] LibrarySpecs =
     [
-        // Ubisoft Connect: %LOCALAPPDATA%\Ubisoft Game Launcher\settings.yaml, misc:
-        // game_installation_path: D:/Games/ (прямые слэши, слэш на конце).
-        new("Ubisoft", (_, _, c) => c.Contains("Ubisoft"), ["Ubisoft", "Ubisoft Games"], LibraryScriptHeader + """
-            $f = Join-Path $env:LOCALAPPDATA 'Ubisoft Game Launcher\settings.yaml'
-            if (-not (Test-Path -LiteralPath $f)) { exit 0 }
-            $want = ($Lib -replace '\\', '/') + '/'
-            $t = Read-Text $f
-            if ($null -eq $t) { exit 0 }
-            $m = [regex]::Match($t, '(?m)^(\s*game_installation_path:[ \t]*)([^\r\n]*)')
-            if ($m.Success) {
-                if (-not (Test-NeedsPath $m.Groups[2].Value)) { exit 0 }
-                $t = $t.Substring(0, $m.Groups[2].Index) + $want + $t.Substring($m.Groups[2].Index + $m.Groups[2].Length)
-            } else {
-                $misc = [regex]::Match($t, '(?m)^misc:[ \t]*\r?\n')
-                if (-not $misc.Success) { exit 0 }
-                $at = $misc.Index + $misc.Length
-                $t = $t.Substring(0, $at) + '  game_installation_path: ' + $want + "`r`n" + $t.Substring($at)
-            }
-            Write-Text $f $t
-            """),
-
-        // Battle.net: %APPDATA%\Battle.net\Battle.net.config (JSON), Client.Install.DefaultInstallPath,
-        // сам клиент пишет "D:\/Games". Ключа нет — клиент ещё не настраивали, не выдумываем структуру.
-        new("BattleNet", (_, _, c) => c.Contains("BattleNet"), ["Battle.net", "Blizzard Games", "Blizzard"], LibraryScriptHeader + """
-            $f = Join-Path $env:APPDATA 'Battle.net\Battle.net.config'
-            if (-not (Test-Path -LiteralPath $f)) { exit 0 }
-            $t = Read-Text $f
-            if ($null -eq $t) { exit 0 }
-            $m = [regex]::Match($t, '("DefaultInstallPath"\s*:\s*")((?:[^"\\]|\\.)*)(")')
-            if (-not $m.Success) { exit 0 }
-            $cur = $m.Groups[2].Value -replace '\\/', '/' -replace '\\\\', '\'
-            if (-not (Test-NeedsPath $cur)) { exit 0 }
-            $want = ($Lib -replace '\\', '/') -replace '/', '\/'
-            $t = $t.Substring(0, $m.Groups[2].Index) + $want + $t.Substring($m.Groups[2].Index + $m.Groups[2].Length)
-            Write-Text $f $t
-            """),
-
-        // EA app: %ProgramData%\EA Desktop\machine.ini, machine.downloadinplacedir=C:\Program Files\EA Games\
-        // (обратные слэши, слэш на конце, key=value без секций).
-        new("EA", (_, _, c) => c.Contains("EA"), ["EA Games", "EA"], LibraryScriptHeader + """
-            $f = Join-Path $env:ProgramData 'EA Desktop\machine.ini'
-            if (-not (Test-Path -LiteralPath $f)) { exit 0 }
-            $want = $Lib + '\'
-            $t = Read-Text $f
-            if ($null -eq $t) { exit 0 }
-            $m = [regex]::Match($t, '(?m)^(machine\.downloadinplacedir=)([^\r\n]*)')
-            if ($m.Success) {
-                if (-not (Test-NeedsPath $m.Groups[2].Value)) { exit 0 }
-                $t = $t.Substring(0, $m.Groups[2].Index) + $want + $t.Substring($m.Groups[2].Index + $m.Groups[2].Length)
-            } else {
-                if ($t.Length -gt 0 -and -not $t.EndsWith("`n")) { $t += "`r`n" }
-                $t += 'machine.downloadinplacedir=' + $want + "`r`n"
-            }
-            Write-Text $f $t
-            """),
-
-        // Epic: %LOCALAPPDATA%\EpicGamesLauncher\Saved\Config\Windows(Editor)\GameUserSettings.ini,
-        // [Launcher] DefaultAppInstallLocation= (имя ключа — из EpicGamesLauncher.exe; что лаунчер
-        // предлагает этот путь в окне установки — не проверено, по умолчанию там Program Files).
-        new("Epic", (_, _, c) => c.Contains("Epic"), ["Epic Games"], LibraryScriptHeader + """
-            foreach ($sub in 'Windows', 'WindowsEditor') {
-                $f = Join-Path $env:LOCALAPPDATA "EpicGamesLauncher\Saved\Config\$sub\GameUserSettings.ini"
-                if (-not (Test-Path -LiteralPath $f)) { continue }
-                $t = Read-Text $f
-                if ($null -eq $t) { continue }
-            if ($null -eq $t) { exit 0 }
-                $m = [regex]::Match($t, '(?m)^(DefaultAppInstallLocation=)([^\r\n]*)')
-                if ($m.Success) {
-                    if (-not (Test-NeedsPath $m.Groups[2].Value)) { continue }
-                    $t = $t.Substring(0, $m.Groups[2].Index) + $Lib + $t.Substring($m.Groups[2].Index + $m.Groups[2].Length)
-                } else {
-                    $sec = [regex]::Match($t, '(?m)^\[Launcher\][ \t]*(\r?\n|\z)')
-                    if ($sec.Success) {
-                        $at = $sec.Index + $sec.Length
-                        $pre = if ($sec.Groups[1].Length -eq 0) { "`r`n" } else { '' }
-                        $t = $t.Substring(0, $at) + $pre + 'DefaultAppInstallLocation=' + $Lib + "`r`n" + $t.Substring($at)
-                    } else {
-                        if ($t.Length -gt 0 -and -not $t.EndsWith("`n")) { $t += "`r`n" }
-                        $t += "[Launcher]`r`nDefaultAppInstallLocation=" + $Lib + "`r`n"
-                    }
-                }
-                Write-Text $f $t
-            }
-            """),
+        // Ubisoft, Battle.net, EA, Epic — из рецептов (recipes/<id>.json + Library-<Имя>.ps1).
+        RecipeLibrarySpec("ubisoft"),
+        RecipeLibrarySpec("battlenet"),
+        RecipeLibrarySpec("ea"),
+        RecipeLibrarySpec("epic"),
 
         // EVE Online: %APPDATA%\EVE Online\launcher-data.json, state."shared-cache"."eve-online".location.path
         // (по умолчанию C:\Fenris Creations\EVE — общий кэш клиента ~100 ГБ). Своего правила у EVE нет,

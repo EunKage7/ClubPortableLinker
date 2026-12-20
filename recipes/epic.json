@@ -1,0 +1,80 @@
+{
+  "SchemaVersion": 2,
+  "Id": "epic",
+  "Name": "Epic",
+  "Hint": "Epic Games Launcher",
+  "Aliases": ["EpicGames"],
+
+  "Mode": "full",
+  "ModeReason": "Об установленных играх Epic знает по манифестам .item в ProgramData\\Epic, а не по реестру: в образе они откатываются вместе с C:, и reg их не вернёт. Нужны папки лаунчера на игровом диске.",
+  "AllowedModes": ["full"],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat (через старый Run.cmd) запускает лаунчер, Stop.bat закрывает", "How": "живой прогон" }
+    ],
+    "ToVerify": "Откат с full-пакетом: игры из Manifests видны без «Найти установленные»? Новый лаунчер Epic: какие exe и папки, снять живьём для Variants."
+  },
+
+  "Detect": {
+    "Match": [
+      { "On": "name", "Kind": "equals", "Any": ["Epic"] },
+      { "On": "name", "Kind": "prefix", "Any": ["Epic Games"] },
+      { "On": "path", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher"] },
+      { "On": "link", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher"] }
+    ],
+    "Install": [
+      { "Dir": "%ProgramFiles%\\Epic Games" },
+      { "Dir": "%ProgramFiles(x86)%\\Epic Games" }
+    ]
+  },
+
+  "Launcher": {
+    "Exe": ["EpicGamesLauncher.exe"],
+    "Root": { "ParentNamed": "Epic Games" },
+    "Batch": { "Name": "Epic", "Args": "%*", "WorkDir": "exe" }
+  },
+
+  "Folders": [
+    { "Path": "{root}", "Why": "папка лаунчера с играми" },
+    { "Path": "%ProgramData%\\Epic", "Why": "манифесты установленных игр" },
+    { "Path": "%LOCALAPPDATA%\\EpicGamesLauncher", "Why": "вход и настройки" },
+    { "Path": "%LOCALAPPDATA%\\UnrealEngine", "Why": "общие данные Unreal" },
+    { "Path": "%CommonProgramFiles%\\Epic Online Services", "Why": "Epic Online Services (иначе EOS-игры ставят его на каждом старте)" },
+    { "Path": "%CommonProgramFiles(x86)%\\Epic Online Services", "Why": "Epic Online Services x86" },
+    { "Path": "%ProgramData%\\EpicOnlineServices", "Why": "состояние Epic Online Services" }
+  ],
+
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Epic Games",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Epic Games",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Epic Games"
+    ],
+    "Owns": { "Prefixes": ["SOFTWARE\\Epic Games"], "Markers": ["Epic"] }
+  },
+
+  "Library": {
+    "Files": [
+      "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\Windows\\GameUserSettings.ini",
+      "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\WindowsEditor\\GameUserSettings.ini"
+    ],
+    "Format": "ini",
+    "Key": "Launcher/DefaultAppInstallLocation",
+    "PathStyle": { "Slash": "\\", "Trailing": false },
+    "IfMissing": "insert-under-parent",
+    "Folders": ["Epic Games"],
+    "Script": "Library-Epic.ps1"
+  },
+
+  "Games": {
+    "Discovery": "files",
+    "Files": {
+      "Dir": "%ProgramData%\\Epic\\EpicGamesLauncher\\Data\\Manifests",
+      "Pattern": "*.item",
+      "Format": "json",
+      "InstallDirKey": "InstallLocation"
+    },
+    "OnDisk": { "Marker": ".egstore", "IdHook": "epic.item" }
+  }
+}

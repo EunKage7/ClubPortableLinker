@@ -1917,3 +1917,22 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
   подставляет папку в сборку, а пишет ярлык/библиотеку.
 - Рецепт `recipes/wargaming.json` (none, гипотеза). Временный читатель рецептов внутри
   ModeDecider заменится загрузчиком v2 (RecipeStore) после его мержа.
+
+### 20.12 — Ubisoft, EA, Battle.net, Epic переехали в рецепты v2
+- Знания о четырёх платформах теперь в `recipes/<id>.json` (схема — `ops/RECIPES.md`), а не в
+  `Is*/Add*Rules`, `ExportSpecialRegistry`, `LibrarySpecs`, `LauncherCatalog`, синонимах
+  `PlatformGameScanner` и вендорных ветках `RegistryGameCollector`. Скрипты библиотек лежат рядом:
+  `recipes/Library-<Имя>.ps1`, имя в пакете прежнее (`.portable\Library-Ubisoft.ps1`).
+- Загрузчик `RecipeStore`: рецепты вшиты в exe; `recipes\` рядом с exe перекрывает по Id.
+  Отклоняется рецепт, у которого ключ реестра не под своими `Registry.Owns.Prefixes` или префикс
+  шире `SOFTWARE\<Вендор>`. Свой `.ps1` можно только встроенным рецептам. `--check-recipes`
+  показывает, что загружено и что отклонено (код 2).
+- Поведение один в один: `RecipeParityTests` сравнивают рецепт с прежними правилами
+  (`AutoPortableBuilder.Legacy.cs`, удалить после подтверждения на живых пакетах), сборка
+  `--auto-folder --no-apply` старым и новым exe на живых Ubisoft/EA/Battle.net/Epic дала
+  одинаковые manifest, Run.bat, PreRun, Library-*.ps1 и .reg (отличаются только дата и путь пакета).
+- xUnit 363/363, smoke OK, autotest 24/24. Сценарий 12 один раз упал при параллельной сборке
+  второго exe, повтор без нагрузки — зелёный.
+- Режим (Mode) пока только записан в рецептах, сборка этих четырёх остаётся полным портаблом.
+  Сканеры игр (`PlatformGameScanner`/`DiskGameScanner`, секция `Games`) ещё в коде — следующий шаг.
+

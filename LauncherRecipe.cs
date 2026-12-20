@@ -1,0 +1,232 @@
+using System.Text.Json.Serialization;
+
+namespace ClubPortableLinker;
+
+// Рецепт лаунчера v2 (recipes/<id>.json): что линкер знает о платформе — как её узнать, чем
+// запускать, что уезжает в пакет, какие ветки реестра её, где путь библиотеки игр и как она
+// узнаёт об игре. Раньше всё это было размазано по Is*/Add*Rules, ExportSpecialRegistry,
+// LibrarySpecs, LauncherCatalog и сканерам игр. Описание полей — ops/RECIPES.md.
+//
+// Рецепт — это то, что потом станет .reg и импортируется под админом на КАЖДОМ старте пакета.
+// Поэтому загрузчик (RecipeStore) жёстко проверяет, что ключи реестра лежат под собственными
+// вендорными ветками рецепта, а свой .ps1 разрешён только рецептам, вшитым в exe.
+public sealed class LauncherRecipe
+{
+    public int SchemaVersion { get; set; }
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Hint { get; set; } = "";
+    public string Notes { get; set; } = "";
+    public List<string> Aliases { get; set; } = [];
+
+    // Режим для случая «лаунчер переживает откат C:» (стоит в образе или на игровом диске).
+    // Эффективный режим на конкретном ПК решает вердикт, а не рецепт.
+    public string Mode { get; set; } = "full";
+    public string ModeReason { get; set; } = "";
+    public List<string> AllowedModes { get; set; } = [];
+    public RecipeVerified? Verified { get; set; }
+
+    public RecipeDetect Detect { get; set; } = new();
+    public List<RecipeVariant> Variants { get; set; } = [];
+    public RecipeLauncher? Launcher { get; set; }
+    public List<RecipeFolder> Folders { get; set; } = [];
+    public RecipeRegistry Registry { get; set; } = new();
+    public RecipeLibrary? Library { get; set; }
+    public RecipeGames? Games { get; set; }
+    public RecipeNoise? Noise { get; set; }
+
+    // Откуда прочитан и вшит ли в exe — для журнала и правила «свой .ps1 только у встроенных».
+    [JsonIgnore] public string SourceFile { get; set; } = "";
+    [JsonIgnore] public bool BuiltIn { get; set; }
+}
+
+public sealed class RecipeVerified
+{
+    public string? Mode { get; set; }
+    public List<RecipeFact> Facts { get; set; } = [];
+    public string ToVerify { get; set; } = "";
+}
+
+public sealed class RecipeFact
+{
+    public string Date { get; set; } = "";
+    public string What { get; set; } = "";
+    public string How { get; set; } = "";
+}
+
+public sealed class RecipeDetect
+{
+    public List<RecipeMatch> Match { get; set; } = [];
+    public List<RecipeMatch> Exclude { get; set; } = [];
+    public List<RecipeInstall> Install { get; set; } = [];
+}
+
+// On: name (имя профиля) | path (папки, которые собирают) | link (источник ссылки профиля) |
+//     link-target (цель ссылки — у Ubisoft пакет с его именем подтверждает его самого).
+// Kind: contains | word (целое слово, MatchesAppName) | segment (сегмент пути, HasPathSegment) |
+//     equals | prefix.
+public sealed class RecipeMatch
+{
+    public string On { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public List<string> Any { get; set; } = [];
+}
+
+public sealed class RecipeInstall
+{
+    public string Dir { get; set; } = "";
+    public string? Marker { get; set; }
+}
+
+public sealed class RecipeVariant
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public RecipeVariantWhen When { get; set; } = new();
+    public RecipeVariantOverride? Override { get; set; }
+}
+
+public sealed class RecipeVariantWhen
+{
+    public string? File { get; set; }
+    public RecipeFileVersion? FileVersion { get; set; }
+    public RecipeRegistryCondition? Registry { get; set; }
+}
+
+public sealed class RecipeFileVersion
+{
+    public string? Min { get; set; }
+    public string? Below { get; set; }
+}
+
+public sealed class RecipeRegistryCondition
+{
+    public string Key { get; set; } = "";
+    public string? Value { get; set; }
+    [JsonPropertyName("Equals")] public string? EqualsValue { get; set; }
+}
+
+public sealed class RecipeVariantOverride
+{
+    public string? Mode { get; set; }
+    public RecipeLauncher? Launcher { get; set; }
+    public List<RecipeFolder>? Folders { get; set; }
+    public RecipeLibrary? Library { get; set; }
+}
+
+public sealed class RecipeLauncher
+{
+    public List<string> Exe { get; set; } = [];
+    public RecipeRoot Root { get; set; } = new();
+    public RecipeBatch? Batch { get; set; }
+}
+
+// ParentNamed: корень = ближайшая папка-предок exe с этим именем (иначе — папка exe).
+// ExeDir: корень = папка exe.
+public sealed class RecipeRoot
+{
+    public string? ParentNamed { get; set; }
+    public bool ExeDir { get; set; }
+}
+
+public sealed class RecipeBatch
+{
+    public string Name { get; set; } = "";
+    public string Args { get; set; } = "%*";
+    // exe — рабочая папка = папка exe; root — корень лаунчера.
+    public string WorkDir { get; set; } = "exe";
+}
+
+public sealed class RecipeFolder
+{
+    public string Path { get; set; } = "";
+    public string Why { get; set; } = "";
+}
+
+public sealed class RecipeRegistry
+{
+    public List<string> Export { get; set; } = [];
+    public RecipeOwns Owns { get; set; } = new();
+}
+
+public sealed class RecipeOwns
+{
+    // Без корня куста: «SOFTWARE\Ubisoft». Покрывает HKCU\…, HKLM\… и HKLM\SOFTWARE\WOW6432Node\….
+    public List<string> Prefixes { get; set; } = [];
+    public List<string> Markers { get; set; } = [];
+}
+
+public sealed class RecipeLibrary
+{
+    public List<string> Files { get; set; } = [];
+    public string? Format { get; set; }
+    public string? Key { get; set; }
+    public RecipePathStyle? PathStyle { get; set; }
+    public string? IfMissing { get; set; }
+    public string? Subfolder { get; set; }
+    public List<string> Folders { get; set; } = [];
+    // Свой скрипт «Library-<Имя>.ps1», вшитый в exe рядом с рецептом. Имя файла попадает в
+    // пакет как есть (.portable\Library-<Имя>.ps1) и в метки PreRun.
+    public string? Script { get; set; }
+}
+
+public sealed class RecipePathStyle
+{
+    public string Slash { get; set; } = "\\";
+    public bool Trailing { get; set; }
+}
+
+public sealed class RecipeGames
+{
+    public string Discovery { get; set; } = "none";
+    public RecipeGamesRegistry? Registry { get; set; }
+    public RecipeGamesFiles? Files { get; set; }
+    public RecipeGamesDiskScan? DiskScan { get; set; }
+    public RecipeGamesOnDisk? OnDisk { get; set; }
+    public List<RecipeRegistryWrite> Write { get; set; } = [];
+}
+
+public sealed class RecipeGamesRegistry
+{
+    public List<string> Roots { get; set; } = [];
+    public string? Root { get; set; }
+    public string Id { get; set; } = "subkey";
+    public string? InstallDirValue { get; set; }
+    public RecipePathStyle? PathStyle { get; set; }
+    public List<string> ConfirmKeys { get; set; } = [];
+    public string? Hook { get; set; }
+}
+
+public sealed class RecipeGamesFiles
+{
+    public string Dir { get; set; } = "";
+    public string Pattern { get; set; } = "";
+    public string? Format { get; set; }
+    public string? InstallDirKey { get; set; }
+}
+
+public sealed class RecipeGamesDiskScan
+{
+    public string? Marker { get; set; }
+    public string Trigger { get; set; } = "auto";
+    public string? Fallback { get; set; }
+}
+
+public sealed class RecipeGamesOnDisk
+{
+    public string? Marker { get; set; }
+    public string? IdHook { get; set; }
+}
+
+public sealed class RecipeRegistryWrite
+{
+    public string Key { get; set; } = "";
+    public string Value { get; set; } = "";
+    public string Data { get; set; } = "";
+}
+
+public sealed class RecipeNoise
+{
+    public List<string> Tokens { get; set; } = [];
+    public List<string> Folders { get; set; } = [];
+}
