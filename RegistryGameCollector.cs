@@ -907,7 +907,7 @@ public static partial class RegistryGameCollector
         RecipeStore.All
             .Where(r => r.Registry.Owns.Prefixes.Count > 0)
             .Select(r => (r.Registry.Owns.Prefixes.ToArray(), r.Registry.Owns.Markers.ToArray()))
-            .Concat(HardcodedVendorBranches)
+            .Concat(HardcodedVendorBranches ?? [])
             .ToArray());
 
     private static (string[] Prefixes, string[] Markers)[] LauncherVendorBranches => LauncherVendorBranchesLazy.Value;

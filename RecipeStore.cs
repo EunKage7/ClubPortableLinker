@@ -184,7 +184,7 @@ public static class RecipeStore
         {
             errors.Add($"Id «{recipe.Id}» — нужны строчные латинские буквы, цифры и дефис");
         }
-        else if (fileId is not null && !recipe.Id.Equals(fileId, StringComparison.OrdinalIgnoreCase))
+        else if (fileId is not null && !(recipe.Id ?? "").Equals(fileId, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add($"Id «{recipe.Id}» не совпадает с именем файла «{fileId}»");
         }

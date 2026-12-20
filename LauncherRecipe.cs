@@ -103,7 +103,7 @@ public sealed class RecipeRegistryCondition
 {
     public string Key { get; set; } = "";
     public string? Value { get; set; }
-    public string? Equals { get; set; }
+    [JsonPropertyName("Equals")] public string? EqualsValue { get; set; }
 }
 
 public sealed class RecipeVariantOverride

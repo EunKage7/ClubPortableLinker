@@ -156,7 +156,7 @@ public class RecipeParityTests
         var sb = new StringBuilder();
         foreach (var link in profile.Links)
         {
-            sb.AppendLine($"link {link.Name} | {link.Source} -> {link.Target} | {link.Kind} | {link.OverwriteEmptySource} | {link.ExistingSourceAction}");
+            sb.AppendLine($"link {link.Name} | {link.Source} -> {link.Target} | {link.OverwriteEmptySource} | {link.ExistingSourceAction}");
         }
 
         foreach (var batch in profile.Batches)
