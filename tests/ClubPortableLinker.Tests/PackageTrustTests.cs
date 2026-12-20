@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Principal;
 using System.Text;
 using ClubPortableLinker;
@@ -147,6 +147,134 @@ public class PackageTrustTests
                 run?.DeleteValue(tag, throwOnMissingValue: false);
             }
 
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // Перехват exe через HKCR и перенаправление расширений (ревью 20.12): форма
+    // [HKEY_CLASSES_ROOT\exefile] не содержит «\Classes\», [.exe] с @= чужим ProgID меняет,
+    // чем открывается любой exe.
+    public static IEnumerable<object[]> HijackHeaders() =>
+    [
+        [@"[HKEY_CLASSES_ROOT\exefile\shell\open\command]"],
+        [@"[HKEY_CLASSES_ROOT\batfile\shell\open\command]"],
+        [@"[HKEY_CLASSES_ROOT\lnkfile]"],
+        [@"[HKEY_USERS\S-1-5-21-1-2-3-1001_Classes\exefile\shell\open\command]"],
+        [@"[HKEY_CLASSES_ROOT\.exe]"],
+        [@"[HKEY_CLASSES_ROOT\.bat]"],
+        [@"[HKEY_CLASSES_ROOT\.cmd]"],
+        [@"[HKEY_CLASSES_ROOT\.com]"],
+        [@"[HKEY_CLASSES_ROOT\.lnk]"],
+        [@"[HKEY_CLASSES_ROOT\.scr]"],
+        [@"[HKEY_LOCAL_MACHINE\SOFTWARE\Classes\.exe]"],
+        [@"[HKEY_CURRENT_USER\Software\Classes\.bat]"],
+        [@"[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.exe]"],
+        [@"[-HKEY_CLASSES_ROOT\.exe]"],
+    ];
+
+    [Theory]
+    [MemberData(nameof(HijackHeaders))]
+    public void Exe_hijack_through_HKCR_and_extensions_is_forbidden(string header)
+    {
+        Assert.NotEmpty(PackageTrust.FindForbiddenInText(RegHeader + header + "\r\n@=\"evilfile\"\r\n"));
+    }
+
+    [Theory]
+    [InlineData(@"[HKEY_CLASSES_ROOT\.apk]")]
+    [InlineData(@"[HKEY_CLASSES_ROOT\.exeX]")]
+    [InlineData(@"[HKEY_CLASSES_ROOT\steam\shell\open\command]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Game.exe]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers]")]
+    public void Ordinary_classes_and_app_paths_stay_allowed(string header)
+    {
+        Assert.Empty(PackageTrust.FindForbiddenInText(RegHeader + header + "\r\n\"x\"=\"1\"\r\n"));
+    }
+
+    // Та же строка, что стоит в Run.bat: type | findstr /i /l <FindstrArguments>. Реальный
+    // findstr, UTF-16 с BOM как у reg export — проверка клиента не должна расходиться с C#.
+    [Theory]
+    [MemberData(nameof(HijackHeaders))]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run]")]
+    [InlineData(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe]")]
+    public void Findstr_line_from_Run_bat_catches_the_same_keys(string header)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-trust-findstr-").FullName;
+        try
+        {
+            var file = Path.Combine(root, "planted.reg");
+            File.WriteAllText(file, RegHeader + header + "\r\n@=\"evilfile\"\r\n", Encoding.Unicode);
+            Assert.True(FindstrMatches(file), header);
+
+            var clean = Path.Combine(root, "clean.reg");
+            File.WriteAllText(clean, RegHeader + "[HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\730]\r\n\"x\"=\"1\"\r\n", Encoding.Unicode);
+            Assert.False(FindstrMatches(clean));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static bool FindstrMatches(string file)
+    {
+        var bat = Path.Combine(Path.GetDirectoryName(file)!, "probe.cmd");
+        File.WriteAllText(bat,
+            "@echo off\r\n" +
+            $"type \"%~1\" 2>nul | findstr /i /l {PackageTrust.FindstrArguments()} >nul 2>nul && exit /b 1\r\n" +
+            "exit /b 0\r\n");
+        var psi = new ProcessStartInfo("cmd.exe", $"/c \"\"{bat}\" \"{file}\"\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using var process = Process.Start(psi)!;
+        process.WaitForExit(30_000);
+        return process.ExitCode == 1;
+    }
+
+    [Fact]
+    public void Deletions_in_reg_are_found()
+    {
+        var text = RegHeader +
+                   "[-HKEY_LOCAL_MACHINE\\SOFTWARE\\Foreign\\Key]\r\n\r\n" +
+                   "[HKEY_CURRENT_USER\\Software\\App]\r\n" +
+                   "\"Keep\"=\"1\"\r\n" +
+                   "\"Gone\"=-\r\n" +
+                   "\"With \\\"quote\\\"\" = -\r\n" +
+                   "@=-\r\n" +
+                   "\"Dash\"=\"-\"\r\n" +
+                   "\"Num\"=dword:00000001\r\n";
+        var hits = PackageTrust.FindDeletionsInText(text);
+        Assert.Equal(4, hits.Count);
+        Assert.StartsWith("[-HKEY_LOCAL_MACHINE", hits[0]);
+        Assert.Contains("\"Gone\"=-", hits[1]);
+        Assert.StartsWith("[HKEY_CURRENT_USER\\Software\\App]", hits[1]);
+        Assert.Empty(PackageTrust.FindDeletionsInText(RegHeader + "[HKEY_CURRENT_USER\\Software\\App]\r\n\"x\"=\"-\"\r\n"));
+    }
+
+    [Fact]
+    public void Verify_warns_about_deletions_but_does_not_block()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-trust-delete-").FullName;
+        try
+        {
+            WriteManifest(root);
+            var registry = Path.Combine(root, ConfigStore.PortableDirectoryName, "Registry");
+            Directory.CreateDirectory(registry);
+            File.WriteAllText(Path.Combine(registry, "wipe.reg"),
+                RegHeader + "[-HKEY_CURRENT_USER\\Software\\SomeoneElse]\r\n", Encoding.Unicode);
+
+            var report = PackageVerifier.Verify(root);
+            Assert.Contains(report.Issues, i => i.Code == "registry_delete_key" && i.Severity == "warning");
+            Assert.DoesNotContain(report.Issues, i => i.Code == "registry_forbidden_key");
+        }
+        finally
+        {
             Directory.Delete(root, recursive: true);
         }
     }

@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace ClubPortableLinker;
 
@@ -22,6 +22,17 @@ namespace ClubPortableLinker;
 // Его импорт читает точно, переводы строк внутри данных сохраняются.
 public static class RegistryExportFix
 {
+    // cp1251 и прочие однобайтовые кодировки в .NET 8 живут в CodePagesEncodingProvider —
+    // без регистрации Encoding.GetEncoding(1251) бросает. Регистрация идемпотентна.
+    static RegistryExportFix()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
+    // Кодировка файлов REGEDIT4 и .reg без BOM, которые не являются UTF-8. reg export так не
+    // пишет (UTF-16 с BOM), это файлы, принесённые руками, — у клуба они из русской Windows.
+    internal static Encoding AnsiEncoding => Encoding.GetEncoding(1251);
+
     // Возвращает число переписанных значений. Файл трогаем только если есть что чинить.
     public static int NormalizeMultilineValues(string regFilePath)
     {
@@ -39,6 +50,8 @@ public static class RegistryExportFix
 
         var output = new List<string>(lines.Count);
         var fixedCount = 0;
+        // REGEDIT4 — формат ANSI: данные hex(1) в нём читаются как байты ANSI, а не UTF-16.
+        var regedit4 = IsRegedit4(lines);
 
         for (var i = 0; i < lines.Count; i++)
         {
@@ -81,7 +94,7 @@ public static class RegistryExportFix
             // Снимаем обрамляющие кавычки и разэкранируем — получаем то, что реально
             // лежит в реестре.
             var content = Unescape(rawValue[1..^1]);
-            output.Add($"{name}=hex(1):{ToHexBytes(content)}");
+            output.Add($"{name}=hex(1):{ToHexBytes(content, regedit4 ? AnsiEncoding : null)}");
             fixedCount++;
             i = j;
         }
@@ -200,9 +213,10 @@ public static class RegistryExportFix
     // REG_SZ в hex(1) — байты UTF-16LE плюс завершающий нуль-символ, как их хранит реестр.
     // Длинные значения переносим по строкам с «\» на конце: так же делает сам reg.exe,
     // и импорт это читает.
-    internal static string ToHexBytes(string content)
+    // ansi != null — файл REGEDIT4: там строка хранится байтами ANSI с одним нулём в конце.
+    internal static string ToHexBytes(string content, Encoding? ansi = null)
     {
-        var bytes = Encoding.Unicode.GetBytes(content + "\0");
+        var bytes = (ansi ?? Encoding.Unicode).GetBytes(content + "\0");
         var parts = bytes.Select(b => b.ToString("x2")).ToList();
 
         var builder = new StringBuilder();
@@ -224,22 +238,59 @@ public static class RegistryExportFix
         return builder.ToString();
     }
 
-    private static Encoding DetectEncoding(string path)
+    private static bool IsRegedit4(IEnumerable<string> lines)
+        => string.Equals(
+            lines.Select(l => l.Trim().TrimStart('\uFEFF')).FirstOrDefault(l => l.Length > 0),
+            "REGEDIT4",
+            StringComparison.OrdinalIgnoreCase);
+
+    // Кодировка .reg, в которой файл и пишется обратно:
+    //   UTF-16 с BOM (так пишет reg export) → UTF-16; UTF-8 с BOM → UTF-8 с BOM;
+    //   первая строка REGEDIT4 → ANSI (cp1251); иначе строгий UTF-8, а если байты не UTF-8 —
+    //   тоже ANSI. Раньше всё без UTF-16 BOM читалось как UTF-8, и кириллица из ANSI-файла
+    //   превращалась в «�», которые NormalizeMultilineValues записывал обратно навсегда.
+    internal static Encoding DetectEncoding(string path)
     {
+        byte[] bytes;
         try
         {
-            using var stream = File.OpenRead(path);
-            var bom = new byte[2];
-            if (stream.Read(bom, 0, 2) == 2 && bom[0] == 0xFF && bom[1] == 0xFE)
-            {
-                return new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
-            }
+            bytes = File.ReadAllBytes(path);
         }
         catch
         {
-            // не прочитали BOM — считаем UTF-8
+            return new UTF8Encoding(false);
         }
 
-        return new UTF8Encoding(false);
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            return new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
+        }
+
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        {
+            return new UnicodeEncoding(bigEndian: true, byteOrderMark: true);
+        }
+
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return new UTF8Encoding(true);
+        }
+
+        // «REGEDIT4» — чистый ASCII, одинаков в любой однобайтовой кодировке и в UTF-8.
+        var head = Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 64)).TrimStart();
+        if (head.StartsWith("REGEDIT4", StringComparison.OrdinalIgnoreCase))
+        {
+            return AnsiEncoding;
+        }
+
+        try
+        {
+            new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+            return new UTF8Encoding(false);
+        }
+        catch (DecoderFallbackException)
+        {
+            return AnsiEncoding;
+        }
     }
 }

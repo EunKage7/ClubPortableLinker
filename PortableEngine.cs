@@ -2004,10 +2004,15 @@ public static class PortableEngine
         }
     }
 
-    // Имя программы в echo: убираем то, что cmd поймёт как команду или переменную.
-    private static string SafeEchoText(string value)
+    // Имя программы в echo/rem: убираем то, что cmd поймёт как команду или переменную.
+    // Управляющие символы (\r, \n, \0, \x1A…) и U+2028/U+2029 — тоже: перевод строки в
+    // имени из manifest давал НОВУЮ строку батника, а Run.bat выполняется под админом,
+    // ClientUp — вообще от SYSTEM при загрузке. «^» в конце строки склеил бы её со
+    // следующей, «%» (в т.ч. «%~») раскрывается даже в rem и может уронить батник.
+    internal static string SafeEchoText(string? value)
     {
-        var chars = (value ?? "").Where(c => c is not ('&' or '|' or '<' or '>' or '^' or '%' or '(' or ')' or '"')).ToArray();
+        var chars = (value ?? "").Where(c => !IsBatchLineBreaker(c)
+            && c is not ('&' or '|' or '<' or '>' or '^' or '%' or '(' or ')' or '"')).ToArray();
         var text = new string(chars).Trim();
         return text.Length == 0 ? "Программа" : text;
     }
@@ -2055,15 +2060,18 @@ public static class PortableEngine
     // Имя службы/задачи/заголовка start подставляется в .cmd внутри кавычек — убираем
     // batch-метасимволы и кавычки, чтобы значение из манифеста не вырвалось из строки.
     // Имена служб/задач Windows эти символы и так не допускают, потерь нет.
-    private static string SafeCmdName(string? value)
+    internal static string SafeCmdName(string? value)
     {
-        var v = value ?? "";
-        foreach (var ch in new[] { '"', '%', '!', '^', '&', '|', '<', '>', '\r', '\n' })
-        {
-            v = v.Replace(ch.ToString(), "");
-        }
-        return v;
+        return new string((value ?? "")
+            .Where(c => !IsBatchLineBreaker(c)
+                && c is not ('"' or '%' or '!' or '^' or '&' or '|' or '<' or '>'))
+            .ToArray());
     }
+
+    // То, чем значение может разорвать строку батника или испортить её разбор: все
+    // управляющие символы плюс разделители строки/абзаца Unicode.
+    private static bool IsBatchLineBreaker(char c)
+        => char.IsControl(c) || c is '\u2028' or '\u2029';
 
     private static string ToKnownFolderBatchPath(string path)
     {

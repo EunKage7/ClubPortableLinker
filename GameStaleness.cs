@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ClubPortableLinker;
@@ -479,32 +479,10 @@ public static class GameStalenessCheck
         return result.ToString();
     }
 
-    // reg export пишет UTF-16LE с BOM; рукописные .reg бывают UTF-8. Пишем обратно в той же
-    // кодировке — иначе reg import прочитает кракозябры в путях с кириллицей.
-    internal static Encoding DetectEncoding(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            var bom = new byte[3];
-            var read = stream.Read(bom, 0, 3);
-            if (read >= 2 && bom[0] == 0xFF && bom[1] == 0xFE)
-            {
-                return new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
-            }
-
-            if (read == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF)
-            {
-                return new UTF8Encoding(true);
-            }
-        }
-        catch
-        {
-            // не прочитали BOM — считаем UTF-8
-        }
-
-        return new UTF8Encoding(false);
-    }
+    // reg export пишет UTF-16LE с BOM; рукописные .reg бывают UTF-8 и ANSI (REGEDIT4).
+    // Пишем обратно в той же кодировке — иначе reg import прочитает кракозябры в путях с
+    // кириллицей. Правило одно на весь линкер — RegistryExportFix.DetectEncoding.
+    internal static Encoding DetectEncoding(string path) => RegistryExportFix.DetectEncoding(path);
 
     // Атомарно: обрыв посреди записи не оставит полуфайл, который Run.bat импортирует под админом.
     private static void WriteAtomically(string path, string text, Encoding encoding)

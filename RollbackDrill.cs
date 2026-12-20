@@ -918,24 +918,7 @@ public static partial class RollbackDrill
         bucket[name] = value;
     }
 
-    private static Encoding DetectEncoding(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            var bom = new byte[2];
-            if (stream.Read(bom, 0, 2) == 2 && bom[0] == 0xFF && bom[1] == 0xFE)
-            {
-                return Encoding.Unicode;
-            }
-        }
-        catch
-        {
-            // не прочитали BOM — пусть будет UTF-8, хуже не станет
-        }
-
-        return Encoding.UTF8;
-    }
+    private static Encoding DetectEncoding(string path) => RegistryExportFix.DetectEncoding(path);
 
     // Сколько игр платформы клиент не увидит после отката. -1 = платформа без игр
     // (обычная программа), проверка неприменима.

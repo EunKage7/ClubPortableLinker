@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace ClubPortableLinker;
 
@@ -38,14 +38,36 @@ public static class PackageTrust
         // Перехват запуска любого exe
         @"\Image File Execution Options",
         @"\SilentProcessExit",
-        @"\Classes\exefile",
-        @"\Classes\batfile",
-        @"\Classes\cmdfile",
-        @"\Classes\comfile",
-        @"\Classes\piffile",
-        @"\Classes\scrfile",
-        @"\Classes\htafile",
-        @"\Classes\lnkfile",
+        // Обработчики типов. Три написания одной ветки: ...\Software\Classes\exefile,
+        // HKEY_USERS\<SID>_Classes\exefile и [HKEY_CLASSES_ROOT\exefile] — в последнем нет
+        // «\Classes\», поэтому фрагменты без ведущей косой плюс отдельные для CLASSES_ROOT.
+        @"Classes\exefile",
+        @"Classes\batfile",
+        @"Classes\cmdfile",
+        @"Classes\comfile",
+        @"Classes\piffile",
+        @"Classes\scrfile",
+        @"Classes\htafile",
+        @"Classes\lnkfile",
+        @"CLASSES_ROOT\exefile",
+        @"CLASSES_ROOT\batfile",
+        @"CLASSES_ROOT\cmdfile",
+        @"CLASSES_ROOT\comfile",
+        @"CLASSES_ROOT\piffile",
+        @"CLASSES_ROOT\scrfile",
+        @"CLASSES_ROOT\htafile",
+        @"CLASSES_ROOT\lnkfile",
+        // Перенаправление расширения на чужой ProgID: [HKEY_CLASSES_ROOT\.exe] с @="evilfile"
+        // (и ...\Classes\.exe, и Explorer\FileExts\.exe). Ключ ровно «.exe» лаунчеру не
+        // нужен никогда; «\App Paths\Game.exe]» сюда не попадает — там перед точкой не «\».
+        @"\.exe]",
+        @"\.bat]",
+        @"\.cmd]",
+        @"\.com]",
+        @"\.lnk]",
+        @"\.scr]",
+        @"\.pif]",
+        @"\.hta]",
         // Ядро, вход в систему, политики, защитник
         @"\Control\Session Manager",
         @"\Control\Lsa",
@@ -79,6 +101,58 @@ public static class PackageTrust
             if (text.Contains(fragment, StringComparison.OrdinalIgnoreCase))
             {
                 hits.Add(fragment.TrimEnd(']').TrimStart('\\'));
+            }
+        }
+
+        return hits;
+    }
+
+    /// <summary>
+    /// Удаления в .reg: «[-HKEY_…]» стирает ключ целиком, «"имя"=-» / «@=-» — значение.
+    /// reg export их не пишет никогда, значит файл правили руками или подложили — а Run.bat
+    /// импортирует его под админом на КАЖДОМ клиенте и стирает чужие ключи. Блокировать в
+    /// Run.bat не стали (бывают осознанные правки), проверка пакета предупреждает.
+    /// Возвращает строки-удаления (пусто — удалений нет).
+    /// </summary>
+    public static IReadOnlyList<string> FindDeletions(string regFile)
+    {
+        string text;
+        try
+        {
+            text = File.ReadAllText(regFile);
+        }
+        catch
+        {
+            return [];
+        }
+
+        return FindDeletionsInText(text);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex DeletedValue = new(
+        @"^\s*(?:@|""(?:[^""\\]|\\.)*"")\s*=\s*-\s*$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    internal static IReadOnlyList<string> FindDeletionsInText(string text)
+    {
+        var hits = new List<string>();
+        string? section = null;
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            var trimmed = line.TrimStart();
+            if (trimmed.StartsWith("[-", StringComparison.Ordinal))
+            {
+                hits.Add(trimmed.TrimEnd());
+                section = null;
+            }
+            else if (trimmed.StartsWith('['))
+            {
+                section = trimmed.TrimEnd();
+            }
+            else if (DeletedValue.IsMatch(line))
+            {
+                hits.Add((section is null ? "" : section + " ") + trimmed.TrimEnd());
             }
         }
 

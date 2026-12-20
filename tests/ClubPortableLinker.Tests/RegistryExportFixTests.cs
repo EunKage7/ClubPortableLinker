@@ -1,5 +1,7 @@
+﻿using System.Diagnostics;
 using System.Text;
 using ClubPortableLinker;
+using Microsoft.Win32;
 
 namespace ClubPortableLinker.Tests;
 
@@ -91,6 +93,109 @@ public class RegistryExportFixTests
             "Мы собрали воедино все программы запуска.\"\r\n");
 
         Assert.True(RegistryExportFix.HasMultilineStringValue(file));
+    }
+
+    // Принесённый руками REGEDIT4 в cp1251 (ревью 20.12): раньше читался как UTF-8, кириллица
+    // становилась «�», и NormalizeMultilineValues записывал мусор обратно.
+    private const string AnsiReg =
+        "REGEDIT4\r\n" +
+        "\r\n" +
+        "[HKEY_CURRENT_USER\\Software\\{0}]\r\n" +
+        "\"Desc\"=\"Первая строка.\r\n" +
+        "Вторая строка.\"\r\n" +
+        "\"After\"=\"хвост на кириллице\"\r\n";
+
+    [Fact]
+    public void Ansi_regedit4_keeps_cyrillic_after_normalize()
+    {
+        var cp1251 = RegistryExportFix.AnsiEncoding;
+        Assert.Equal(1251, cp1251.CodePage);
+        var file = Path.Combine(Path.GetTempPath(), $"cpl-ansi-{Guid.NewGuid():N}.reg");
+        try
+        {
+            File.WriteAllText(file, string.Format(AnsiReg, "TestPack"), cp1251);
+            Assert.Equal(1251, RegistryExportFix.DetectEncoding(file).CodePage);
+
+            Assert.Equal(1, RegistryExportFix.NormalizeMultilineValues(file));
+            var bytes = File.ReadAllBytes(file);
+            var text = cp1251.GetString(bytes);
+
+            Assert.DoesNotContain('\uFFFD', text);
+            Assert.StartsWith("REGEDIT4", text);
+            Assert.Contains("\"After\"=\"хвост на кириллице\"", text);
+            // В REGEDIT4 hex(1) — байты ANSI с одним нулём: «П» = cf.
+            Assert.Contains("\"Desc\"=hex(1):cf,e5,f0,e2,e0,ff", text);
+            Assert.Contains("\"Desc\"=hex(1):" + RegistryExportFix.ToHexBytes("Первая строка.\nВторая строка.", cp1251), text.Replace("\r\n", "\n"));
+            // Файл остался в cp1251, без BOM и без UTF-8.
+            Assert.False(bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE);
+            Assert.Throws<DecoderFallbackException>(() => new UTF8Encoding(false, true).GetString(bytes));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void Bomless_file_that_is_not_utf8_is_read_as_ansi()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"cpl-ansi-{Guid.NewGuid():N}.reg");
+        try
+        {
+            File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n\"x\"=\"Игра\"\r\n", RegistryExportFix.AnsiEncoding);
+            Assert.Equal(1251, RegistryExportFix.DetectEncoding(file).CodePage);
+
+            File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n\"x\"=\"Игра\"\r\n", new UTF8Encoding(false));
+            Assert.IsType<UTF8Encoding>(RegistryExportFix.DetectEncoding(file));
+
+            File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n", new UTF8Encoding(true));
+            Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, RegistryExportFix.DetectEncoding(file).GetPreamble());
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    // Настоящий reg import исправленного REGEDIT4-файла в изолированную ветку HKCU:
+    // многострочное значение с кириллицей возвращается целым. Админ не нужен.
+    [Fact]
+    public void Ansi_regedit4_after_normalize_imports_cyrillic_intact()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tag = "CplAnsiTest-" + Guid.NewGuid().ToString("N")[..8];
+        var file = Path.Combine(Path.GetTempPath(), tag + ".reg");
+        try
+        {
+            File.WriteAllText(file, string.Format(AnsiReg, tag), RegistryExportFix.AnsiEncoding);
+            Assert.Equal(1, RegistryExportFix.NormalizeMultilineValues(file));
+
+            using (var reg = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "reg.exe"), $"import \"{file}\"")
+                   {
+                       UseShellExecute = false,
+                       CreateNoWindow = true,
+                       RedirectStandardError = true,
+                       RedirectStandardOutput = true
+                   })!)
+            {
+                reg.WaitForExit(30_000);
+                Assert.Equal(0, reg.ExitCode);
+            }
+
+            using var key = Registry.CurrentUser.OpenSubKey($@"Software\{tag}");
+            Assert.NotNull(key);
+            Assert.Equal("Первая строка.\nВторая строка.", ((string)key!.GetValue("Desc")!).Replace("\r\n", "\n"));
+            Assert.Equal("хвост на кириллице", key.GetValue("After"));
+        }
+        finally
+        {
+            File.Delete(file);
+            Registry.CurrentUser.DeleteSubKeyTree($@"Software\{tag}", throwOnMissingSubKey: false);
+        }
     }
 
     private static string WriteReg(string content)

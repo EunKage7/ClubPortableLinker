@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Principal;
 using ClubPortableLinker;
 using Xunit;
@@ -262,6 +262,39 @@ public class PackageLayoutTests
             var synced = ConfigStore.Load(pkg).Profiles[0];
             Assert.DoesNotContain(synced.Links, l => l.Source.EndsWith("Evil"));
             Assert.Equal(2, synced.Links.Count);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Column_line_with_dangerous_source_is_blocked_like_a_manifest_path()
+    {
+        // Путь, дописанный в столбец руками, проходит ту же IsDangerousSourceRoot, что и путь
+        // из manifest: Sync переносит его в профиль, а план (применение и --verify-package)
+        // отказывается линковать «Документы» с ошибкой dangerous_source.
+        var (root, pkg) = LegacyPackage();
+        try
+        {
+            PackageLayout.Migrate(pkg, apply: true, _ => { });
+            var profile = ConfigStore.Load(pkg).Profiles[0];
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            var runBat = Path.Combine(pkg, "Run.bat");
+            var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var text = File.ReadAllText(runBat).Replace("call :link \"%LOCALAPPDATA%\\App\"\r\n",
+                $"call :link \"%LOCALAPPDATA%\\App\"\r\ncall :link \"{docs}\"\r\n");
+            File.WriteAllText(runBat, text);
+
+            var synced = ConfigStore.Load(pkg).Profiles[0];
+            var plan = PortableEngine.CreatePlan(synced);
+            Assert.True(plan.HasBlockingIssues);
+            Assert.Contains(plan.Issues, i => i.Code == "dangerous_source"
+                && string.Equals(i.Path?.TrimEnd('\\'), docs.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+
+            // Execute в тесте не зовём: он блокируется тем же планом, а на живых «Документах»
+            // проверять это незачем.
         }
         finally
         {

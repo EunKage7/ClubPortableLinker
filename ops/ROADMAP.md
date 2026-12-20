@@ -2059,3 +2059,19 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Не сделано: признаки версии/апдейтера из Variants рецепта (сейчас только FileVersion exe);
   шаблон {dir} в Games.Write (буква подставляется на сервере, а не в PreRun на клиенте);
   пересборка Run.bat живых пакетов и prune — запускает юзер (serve с захватом).
+
+## 2026-12-20 — фиксы из старого ревью (имя пакета, HKCR, удаления в .reg, ANSI .reg)
+- Имя пакета/профиля с переводом строки (\r\n, U+2028/2029, любой char.IsControl) давало новую
+  строку Run.bat/Stop.bat/PortablePreRun.bat под админом (ClientUp — от SYSTEM). SafeEchoText и
+  SafeCmdName выкидывают управляющие символы; rem в PortablePreRun.bat чистится SafeEchoText
+  (там ещё опасны «^» в конце и «%»).
+- Путь, дописанный в столбец call :link руками, уже шёл через IsDangerousSourceRoot: Sync кладёт
+  его в профиль, план (применение и --verify-package) даёт dangerous_source. Закреплено тестом.
+- PackageTrust: фрагменты Classes\exefile… без ведущей косой (ловят и HKEY_USERS\<SID>_Classes),
+  CLASSES_ROOT\exefile… и \.exe] \.bat] \.cmd] \.com] \.lnk] \.scr] \.pif] \.hta]. Список один на
+  C# и findstr в Run.bat; тест гоняет настоящий findstr на UTF-16 файлах.
+- --verify-package: registry_delete_key (предупреждение) на «[-HKEY…]» и «"имя"=-» в .reg пакета.
+- RegistryExportFix.DetectEncoding: UTF-16/UTF-8 по BOM, REGEDIT4 → cp1251, иначе строгий UTF-8,
+  при ошибке cp1251; пишется обратно в той же кодировке, hex(1) в REGEDIT4 — байты ANSI.
+  GameStaleness и RollbackDrill берут ту же функцию (GameStaleness переписывал букву диска и
+  портил кириллицу ANSI-файлов так же).
