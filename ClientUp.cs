@@ -76,7 +76,9 @@ public static class ClientUp
             // лаунчер стартовал бы от SYSTEM. Такой пропускаем с подсказкой.
             .AppendLine("findstr /c:\"/cpl-machine\" \"%~1\\Run.bat\" >nul 2>nul || (echo %date% %time% skip %~nx1: old Run.bat, re-apply the package on the server>>\"%LOG%\" & exit /b 0)")
             .AppendLine("cmd /c \"\"%~1\\Run.bat\" /cpl-machine\" >nul 2>&1")
-            .AppendLine("echo %date% %time% %~nx1 code %errorlevel%>>\"%LOG%\"")
+            // Редирект — В НАЧАЛЕ строки: «code 0>>файл» cmd читает как перенаправление потока 0,
+            // и строка с кодом в журнал не попадала.
+            .AppendLine(">>\"%LOG%\" echo %date% %time% %~nx1 code %errorlevel%")
             .AppendLine("exit /b 0");
         return script.ToString();
     }

@@ -105,6 +105,9 @@ public class ClientUpTests
         Assert.Contains("findstr /c:\"/cpl-machine\"", script);
         Assert.Contains("\"%~1\\Run.bat\" /cpl-machine", script);
         Assert.Contains("set \"CPL_NOPAUSE=1\"", script);
+        // «code 0>>журнал» = перенаправление потока 0: код должен писаться редиректом в начале.
+        Assert.Contains(">>\"%LOG%\" echo %date% %time% %~nx1 code %errorlevel%", script);
+        Assert.DoesNotContain("%errorlevel%>>", script);
         Assert.DoesNotMatch("[А-Яа-яЁё]", script);
     }
 
