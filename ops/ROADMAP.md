@@ -2027,3 +2027,35 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Не проверено вживую: сама задача планировщика (установку задачи от SYSTEM в сессии зарезал
   авто-режим — запускает юзер). Остаток: смешанный HKLM+HKCU .reg идёт в машинную часть; HKCU из
   PreRun/Library при ClientUp уходит в профиль SYSTEM (пользовательская часть повторяет).
+
+### 20.12 — Пакет не протухает (эпик 4 аудита) + хвосты serve/ClientUp
+- База: PR 1–5 слиты в одну ветку (мастер ← рецепты/вердикт; + игры по рецептам; + доверенный
+  пакет и ClientUp). Конфликты: Cli.cs KnownFlags, PortableEngine :absorb комментарий, ROADMAP.
+- GameStaleness.cs: пути установки из reg игр (InstallDir/Install Dir/InstallLocation/InstallPath/
+  InstallFolder…, обе формы слешей) → Ok / WrongDrive / DriveAbsent / Missing (SafeToPrune только
+  если папка библиотеки на месте). verify: game_files_missing, game_path_wrong_drive,
+  game_drive_absent. --sync-games переписывает букву (оригинал в .portable\Removed\games-*),
+  --prune убирает reg удалённых в карантин и пустой модуль из манифеста (не Enabled=false: иначе
+  GameSync дописал бы reg в выключенный модуль). --serve переписывает букву только на диск пакета,
+  удалённые не трогает.
+- GameSync.Analyze больше не берёт игры, чьей папки нет (лаунчер помнит удалённую игру в своём
+  реестре — захват тащил её reg обратно сразу после prune).
+- LauncherStamps.cs: AppProfile.LauncherStamps (версия exe запускателя платформы). Ставится при
+  SavePackage, если отметки нет; обновляется только --accept-launcher --apply / кнопкой.
+  verify: launcher_updated (с откатом версии — отдельный текст).
+- Run.bat: строка `rem cpl-gen 3`; без неё/старее — batch_outdated, --serve пересобирает батники
+  у целых пакетов. ClientUp пропускал все пакеты без /cpl-machine — после первого serve их нет.
+- Шум serve: PackageCatalog не берёт отложенные копии (_old, Backup, Архив, *_old/-old) — живой
+  serve на zakat давал 2 «сломанных» из Club\_old и вердикт «клиентов пускать нельзя»; стало
+  30→23 пакета, сломанных 0. ReadinessAudit: логи вида .launcher_log, *-logs, sentry, crashpad —
+  не настройки (War Thunder и EVE давали ложную «переносимость»). ClientUp.Eligible: без пакетов
+  на C: (рабочий стол, папка exe) и отложенных копий.
+- GUI «Обслуживание»: находки launcher_updated/game_*; «Исправить» → «Навести порядок в играх» /
+  «Принять обновление лаунчера». ShiftReport: Stale → «Работает, но есть что починить».
+- Проверено на zakat (C:\Temp\cpl-decide\stale): xUnit 533/533, smoke OK, autotest 24/24.
+  Живьём на копии пакета Ubisoft: Q:→D: переписано (обе reg), verify чистый; несуществующая
+  папка → game_files_missing → --prune: reg в Removed, модуль убран. --serve --no-capture на
+  D:\Programs: все 7 рабочих пакетов batch_outdated (ожидаемо, метки нет ни у кого).
+- Не сделано: признаки версии/апдейтера из Variants рецепта (сейчас только FileVersion exe);
+  шаблон {dir} в Games.Write (буква подставляется на сервере, а не в PreRun на клиенте);
+  пересборка Run.bat живых пакетов и prune — запускает юзер (serve с захватом).
