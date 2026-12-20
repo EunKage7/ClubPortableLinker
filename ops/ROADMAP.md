@@ -1952,4 +1952,6 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Ветка стоит на PR 1 (вердикт) + PR 2 (рецепты); при слиянии `RecipeVariant` вердикта
   переименован в `VerdictVariant` (конфликт имён с загрузчиком рецептов).
 - xUnit 406/406, smoke OK, autotest 24/24, `--port --plan` на живых Steam / Notepad++ / Ubisoft.
-- Живой прогон установщика (WinMerge) до репетиции — за оператором (см. PR).
+- Живой прогон: `--port --source WinMerge-2.16.44-x64-Setup.exe --silent --yes` (Inno) — 1 мин 43 с,
+  все этапы зелёные: установка в Program Files, первый запуск, пакет D:\Programs\WinMerge (27 МБ, 6 веток
+  реестра), --verify-package «исправен», --rollback-drill --clean-pc 12/12, окно WinMerge на снимке.
