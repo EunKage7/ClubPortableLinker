@@ -20,7 +20,7 @@ public partial class MainWindow : Window
 {
     private readonly Library _lib;
     private readonly ICollectionView _view;
-    private readonly ObservableCollection<string> _log = [];
+    private readonly Journal _log;
     private readonly List<(string Key, Button Button, TextBlock Label, Shapes.Path Icon, Border Badge, TextBlock BadgeText)> _nav = [];
     private readonly List<(string Key, Button Button, TextBlock Count)> _chips = [];
     private string _section = "library";
@@ -34,6 +34,8 @@ public partial class MainWindow : Window
     private readonly TaskCompletionSource _firstScan = new();
     private readonly WizardView _wizard;
     private readonly LaunchersView _launchers;
+    private readonly JournalView _journal;
+    private readonly MaintenanceView _maintenance;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -55,7 +57,7 @@ public partial class MainWindow : Window
         _view = CollectionViewSource.GetDefaultView(_lib.Items);
         _view.Filter = o => o is PackageItem p && PassesFilter(p);
         Tiles.ItemsSource = _view;
-        LogList.ItemsSource = _log;
+        _log = new Journal(Dispatcher);
         _lib.Log += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _lib.Changed += RefreshSummary;
 
@@ -65,6 +67,15 @@ public partial class MainWindow : Window
         _launchers.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _launchers.PortRequested += folder => { ShowSection("wizard"); _wizard.Prepare(folder); };
         LaunchersHost.Content = _launchers;
+        _journal = new JournalView(_log);
+        _journal.GuideRequested += section => OpenGuide(section);
+        JournalHost.Content = _journal;
+        _log.Added += _ => PaintJournalBadge();
+        _maintenance = new MaintenanceView(_lib.Settings);
+        _maintenance.Logged += line => _log.Add(line);
+        _maintenance.JournalRequested += () => ShowSection("journal");
+        _maintenance.PackagesChanged += async () => await RescanAsync();
+        MaintenanceHost.Content = _maintenance;
         Closing += OnClosingWindow;
 
         BuildNav();
@@ -141,22 +152,17 @@ public partial class MainWindow : Window
         _section = key;
         PaintNav(animate: true);
         LibraryView.Visibility = key == "library" ? Visibility.Visible : Visibility.Collapsed;
-        JournalView.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
+        JournalHost.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
+        MaintenanceHost.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
         WizardHost.Visibility = key == "wizard" ? Visibility.Visible : Visibility.Collapsed;
         LaunchersHost.Visibility = key == "launchers" ? Visibility.Visible : Visibility.Collapsed;
         GuideHost.Visibility = key == "guide" ? Visibility.Visible : Visibility.Collapsed;
-        LegacyView.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
-        if (key == "health")
-        {
-            LegacyTitle.Text = "Обслуживание";
-            LegacyText.Text = "Раздел переезжает в новое окно. Пока проверка сервера, отчёт, находки с починкой, автоподхват новых игр и автоподключение пакетов работают в прежнем окне, все функции на месте.";
-        }
-        else if (key == "launchers")
-        {
-            _ = _launchers.EnsureScannedAsync();
-        }
+        LegacyView.Visibility = Visibility.Collapsed;
+        if (key == "launchers") _ = _launchers.EnsureScannedAsync();
+        else if (key == "health") _maintenance.OnShown();
+        else if (key == "journal") _journal.OnShown();
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, "launchers" => LaunchersHost, "guide" => GuideHost, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalHost, "health" => MaintenanceHost, "wizard" => WizardHost, "launchers" => LaunchersHost, "guide" => GuideHost, _ => LegacyView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
@@ -797,10 +803,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void CopyLog_Click(object sender, RoutedEventArgs e)
+    // Бейдж «Журнал» в меню: сколько ошибок за сессию (розовым), чтобы их было видно из любого раздела.
+    private void PaintJournalBadge()
     {
-        try { Clipboard.SetText(string.Join(Environment.NewLine, _log)); }
-        catch { /* буфер занят другой программой */ }
+        var journal = _nav.FirstOrDefault(n => n.Key == "journal");
+        if (journal.Badge is null) return;
+        journal.Badge.Visibility = _log.Errors > 0 ? Visibility.Visible : Visibility.Collapsed;
+        journal.Badge.Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0x6B, 0x81));
+        journal.BadgeText.Foreground = (Brush)FindResource("Rose");
+        journal.BadgeText.Text = _log.Errors.ToString();
+        journal.Badge.ToolTip = $"Ошибок в журнале этой сессии: {_log.Errors}";
     }
 }
 

@@ -35,6 +35,10 @@ public sealed class LinkerSettings
     // CLI берёт --in-image, без ответа собирается полный с предупреждением.
     public string LaunchersInImage { get; set; } = "unknown";
 
+    // «Обслуживание» → «Автоподхват новых игр»: проверка забирает в пакеты реестр игр,
+    // поставленных после сборки (выключено — как --serve --no-capture).
+    public bool MaintenanceCaptureGames { get; set; } = true;
+
     private static string SettingsPath =>
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,

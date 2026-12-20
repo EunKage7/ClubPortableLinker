@@ -260,27 +260,10 @@
             </StackPanel>
           </ScrollViewer>
 
-          <!-- Журнал этой сессии -->
-          <DockPanel x:Name="JournalView" Visibility="Collapsed" Margin="28,24,28,28">
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-              <TextBlock Text="Журнал" Style="{StaticResource H1}" />
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Style="{StaticResource Ghost}" Content="Копировать всё" Margin="0,0,8,0" Click="CopyLog_Click" />
-                <Button Style="{StaticResource Ghost}" Content="Журнал прежнего окна" Click="Legacy_Click" />
-              </StackPanel>
-            </DockPanel>
-            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource LineSoft}" BorderThickness="1" CornerRadius="14" Padding="16">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl x:Name="LogList">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding}" FontFamily="{StaticResource Mono}" FontSize="12.5" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,2" />
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-            </Border>
-          </DockPanel>
+          <!-- Журнал этой сессии (JournalView, строится в коде). -->
+          <ContentControl x:Name="JournalHost" Visibility="Collapsed" Focusable="False" />
+          <!-- Обслуживание (MaintenanceView, строится в коде). -->
+          <ContentControl x:Name="MaintenanceHost" Visibility="Collapsed" Focusable="False" />
 
           <!-- Мастер «портировать программу» (WizardView, строится в коде). -->
           <ContentControl x:Name="WizardHost" Visibility="Collapsed" Focusable="False" />
