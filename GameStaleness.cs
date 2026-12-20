@@ -382,7 +382,7 @@ public static class GameStalenessCheck
         var letter = NormalizeRoot(newRoot)[..1];
         foreach (var dir in dirs.Select(d => d.TrimEnd('\\')).Where(d => d.Length > 3).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var tail = dir[2..];   // «:\Games\X»
+            var tail = dir[1..];   // «:\Games\X»
             var escaped = tail.Replace("\\", "\\\\");
             var slashed = tail.Replace('\\', '/');
             foreach (var form in new[] { escaped, slashed })
