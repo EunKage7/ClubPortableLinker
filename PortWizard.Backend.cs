@@ -565,6 +565,36 @@ public sealed class WizardBackend : IWizardBackend
 
     public bool PackageExists(string folder) => Directory.Exists(folder) && ConfigStore.HasHiddenManifest(folder);
 
+    // Папка программы (или её родитель) — junction в пакет на игровом диске? Тогда возвращаем
+    // корень этого пакета: ищем вверх от цели ссылки папку с манифестом.
+    public string? ExistingPackageFor(string folder)
+    {
+        try
+        {
+            for (var dir = new DirectoryInfo(folder); dir is not null; dir = dir.Parent)
+            {
+                if (!dir.Exists || !dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    continue;
+                }
+
+                var target = dir.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                for (var up = target is null ? null : new DirectoryInfo(target); up is not null; up = up.Parent)
+                {
+                    if (up.Exists && ConfigStore.HasHiddenManifest(up.FullName))
+                    {
+                        return up.FullName;
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
     public bool FolderHasForeignData(string folder)
     {
         try

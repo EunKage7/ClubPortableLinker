@@ -22,7 +22,7 @@ public class RobocopyJunctionTests
     public void RunBat_absorb_does_not_follow_junctions()
     {
         var content = new StringBuilder();
-        PortableEngine.AppendRunBatServiceRoutines(content, new AppProfile { Name = "Test" });
+        PortableEngine.AppendRunBatServiceRoutines(content, new AppProfile { Name = "Test", PortableRoot = @"D:\Programs\Test", ConfigDirectory = @"D:\Programs\Test\.portable" });
         AssertEveryRobocopyHasXj(content.ToString());
     }
 

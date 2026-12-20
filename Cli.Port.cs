@@ -64,7 +64,7 @@ public static partial class Cli
         output.WriteLine("ИТОГ: " + report.Summary);
         if (report.Verdict is { } verdict)
         {
-            output.WriteLine($"  режим: {PortWizard.ModeLabel(verdict.Mode)} — {verdict.Reason} ({verdict.Source})");
+            output.WriteLine($"  режим: {verdict.Describe()} [{verdict.Source}]");
         }
 
         if (report.PackageFolder is not null)
@@ -126,7 +126,8 @@ public static partial class Cli
             };
             if (e.Stage == WizardStage.Done || e.State is StageState.Running or StageState.WaitingOperator)
             {
-                output.WriteLine($"{mark} {PortWizard.StageTitle(e.Stage)}: {e.Text}");
+                var title = PortWizard.StageTitle(e.Stage);
+                output.WriteLine(e.Text == title || e.Text.Length == 0 ? $"{mark} {title}" : $"{mark} {title}: {e.Text}");
             }
         }
 

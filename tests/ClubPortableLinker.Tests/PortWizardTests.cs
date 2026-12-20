@@ -219,6 +219,26 @@ public class PortWizardTests : IDisposable
         Assert.NotNull(report.PackageFolder);
     }
 
+    [Fact]
+    public void Already_packaged_program_is_verified_not_rebuilt()
+    {
+        var exe = MakeFile("ubisoft.exe");
+        var package = Path.Combine(_temp, "Programs", "Ubisoft");
+        var backend = new FakeBackend(_temp) { Kind = WizardInputKind.InstalledExe, AlreadyPackaged = package, ExistingPackage = true };
+        var (wizard, host) = Make(backend);
+
+        var report = wizard.Run(new WizardRequest { Source = exe });
+
+        Assert.True(report.Success, report.Summary);
+        Assert.Equal(package, report.PackageFolder);
+        Assert.Equal(StageState.Skipped, StateOf(report, WizardStage.Build));
+        Assert.Equal(StageState.Skipped, StateOf(report, WizardStage.FirstRun));
+        Assert.DoesNotContain("BuildFromFolder", backend.Calls);
+        Assert.Contains("Verify", backend.Calls);
+        Assert.Contains("Drill", backend.Calls);
+        Assert.DoesNotContain(host.Asked, p => p.Kind == PromptKind.ConfirmVerdict);
+    }
+
     [Theory]
     [InlineData("SteamSetup.exe", "Steam")]
     [InlineData("EpicInstaller-15.17.1.msi", "Epic")]
@@ -282,7 +302,13 @@ public class PortWizardTests : IDisposable
         public (WizardInputKind Kind, InstallerFamily Family, string? ProductName) Classify(string path) => (Kind, Family, null);
         public string Download(string url, string nameHint, Action<string> log) => throw new NotSupportedException();
         public string MainFolderFor(string exeOrFolder) => Path.Combine(temp, "App");
-        public string? FindMainExe(string mainFolder, string name) { Calls.Add("FindMainExe"); return Path.Combine(temp, "app.exe"); }
+        public string? FindMainExe(string mainFolder, string name)
+        {
+            Calls.Add("FindMainExe");
+            var exe = Path.Combine(temp, "app.exe");
+            File.WriteAllText(exe, "x");
+            return exe;
+        }
         public LauncherVerdict? Decide(string name, string? folder, InImageAnswer inImage) => Verdict;
 
         public void CaptureSnapshots(string fsPath, string regPath, Action<string> log)
@@ -328,6 +354,8 @@ public class PortWizardTests : IDisposable
 
         public bool PackageExists(string folder) => ExistingPackage || _built || (PackageAfterFailure && Calls.Contains("BuildFromFolder"));
         public bool FolderHasForeignData(string folder) => false;
+        public string? ExistingPackageFor(string folder) => AlreadyPackaged;
+        public string? AlreadyPackaged { get; init; }
 
         public PackageBuildResult BuildFromSnapshot(string fsSnapshotPath, string name, string destination, string mainFolder, Action<string> log)
         {

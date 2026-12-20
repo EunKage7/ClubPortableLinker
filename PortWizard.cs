@@ -25,6 +25,7 @@ public interface IWizardBackend
     IDisposable? StartProgram(string exe, Action<string> log);
 
     bool PackageExists(string folder);
+    string? ExistingPackageFor(string folder);
     bool FolderHasForeignData(string folder);
     PackageBuildResult BuildFromSnapshot(string fsSnapshotPath, string name, string destination, string mainFolder, Action<string> log);
     PackageBuildResult BuildFromFolder(string mainFolder, string name, string destination, Action<string> log);
@@ -97,7 +98,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
                 {
                     if (result.State is StageState.Pending or StageState.Running)
                     {
-                        Set(stage, StageState.Skipped, result.Text.Length > 0 ? result.Text : "не нужен");
+                        Set(stage, StageState.Skipped, result.Text.Length > 0 ? result.Text : _request.PlanOnly ? "план — не выполняю" : "не нужен");
                     }
 
                     continue;
@@ -269,6 +270,12 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             }
 
             text = $"установленная программа «{_state.Name}»: {_state.MainFolder}";
+            if (backend.ExistingPackageFor(_state.MainFolder) is { } existing)
+            {
+                _state.PackageFolder = existing;
+                _state.ExistingPackage = true;
+                text += $"; уже в пакете {existing}";
+            }
         }
 
         var verdict = backend.Decide(_state.Name, _state.MainFolder, _request.InImage);
@@ -285,7 +292,12 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
     {
         _state.Verdict ??= ToVerdict(ModeDecider.Unknown(_state.Name, _request.InImage));
         ApplyVerdict(_state.Verdict);
-        var text = $"{ModeLabel(_state.Verdict.Mode)}: {_state.Verdict.Reason}";
+        foreach (var warning in _state.Verdict.Warnings)
+        {
+            host.Log("Внимание: " + warning);
+        }
+
+        var text = _state.Verdict.Describe();
         if (_request.PlanOnly)
         {
             _stop = true;
@@ -299,7 +311,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
     // «собрать полный всё равно». true — мастер остановлен.
     private bool ApplyVerdict(WizardVerdict verdict)
     {
-        if (verdict.Mode == "full" || _request.ForceFull || _request.PlanOnly)
+        if (verdict.Mode == "full" || _request.ForceFull || _request.PlanOnly || _state.ExistingPackage)
         {
             return false;
         }
@@ -374,7 +386,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             (_state.Verdict is null || _state.Verdict.Source == "нет данных"))
         {
             _state.Verdict = ToVerdict(verdict);
-            Set(WizardStage.Decide, StageState.Done, $"{ModeLabel(_state.Verdict.Mode)}: {_state.Verdict.Reason}");
+            Set(WizardStage.Decide, StageState.Done, _state.Verdict.Describe());
             if (ApplyVerdict(_state.Verdict))
             {
                 return (StageState.Done, $"установлено в {found.MainFolder}; пакет не нужен — дальше не иду");
@@ -444,6 +456,11 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             return (StageState.Skipped, "пропущен по запросу");
         }
 
+        if (_state.ExistingPackage)
+        {
+            return (StageState.Skipped, "программа уже в пакете");
+        }
+
         if (_state.MainExe is null || !File.Exists(_state.MainExe))
         {
             return (StageState.Warning, "главный exe не найден — первый запуск пропущен, настройки первого старта в пакет не попадут");
@@ -468,6 +485,14 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
 
     private (StageState, string) Build()
     {
+        if (_state.ExistingPackage && _state.PackageFolder is not null)
+        {
+            // Пересборка поверх живого пакета — отдельное решение оператора (--auto-folder),
+            // мастер его молча не принимает. Проверить и отрепетировать — пожалуйста.
+            _report.MovedFolders = [.. backend.MovedFolders(_state.PackageFolder)];
+            return (StageState.Skipped, $"уже собран: {_state.PackageFolder} — проверяю его");
+        }
+
         var name = _state.Name;
         var destination = _state.Destination.Length > 0 ? _state.Destination : DefaultDestination(name);
         _state.Destination = destination;
@@ -680,7 +705,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
 
         if (_request.PlanOnly)
         {
-            return $"План: {ModeLabel(_state.Verdict?.Mode ?? "full")} — {_state.Verdict?.Reason}.";
+            return $"План: {_state.Verdict?.Describe()}.";
         }
 
         if (_state.PackageFolder is null)
@@ -804,8 +829,8 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
     private static string RestoreCommand(string package) => $"--restore-package --package \"{package}\" --apply";
 
     internal static WizardVerdict ToVerdict(LauncherVerdict v) => new(
-        v.Effective.ToString().ToLowerInvariant(), v.Name, v.Reason, v.Source, v.Verified,
-        [.. v.Advice], [.. v.Warnings]);
+        v.Effective.ToString().ToLowerInvariant(), v.Name, v.Reason.Trim().TrimEnd('.'), v.Source, v.Verified,
+        [.. v.Advice], [.. v.Warnings], v.Recommended.ToString().ToLowerInvariant());
 
     internal static string ModeLabel(string mode) => mode switch
     {

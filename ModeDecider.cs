@@ -28,7 +28,7 @@ public enum InImageAnswer { Unknown, Yes, No }
 // Где на этом ПК лежит папка лаунчера — от этого зависит, переживёт ли он откат C:.
 public enum LauncherPlacement { NotFound, GameDisk, SystemDrive, PortableLink }
 
-public sealed record RecipeVariant(string Id, string Label, string? File, string? MinVersion, string? BelowVersion,
+public sealed record VerdictVariant(string Id, string Label, string? File, string? MinVersion, string? BelowVersion,
     string? RegistryKey, string? RegistryValue, string? RegistryEquals, LauncherMode? ModeOverride);
 
 // Только то, что нужно вердикту. Полный загрузчик схемы v2 (Detect, Folders, Registry, Games…)
@@ -44,7 +44,7 @@ public sealed record LauncherRecipeInfo(
     string? ToVerify,
     IReadOnlyList<string> Exe,
     IReadOnlyList<string> InstallDirs,
-    IReadOnlyList<RecipeVariant> Variants,
+    IReadOnlyList<VerdictVariant> Variants,
     string? LibraryKey,
     string? DiscoveryFallback,
     string Origin);
@@ -296,7 +296,7 @@ public static class ModeDecider
                 installDirs.AddRange(install.EnumerateArray().Select(i => Str(i, "Dir")).OfType<string>());
             }
 
-            var variants = new List<RecipeVariant>();
+            var variants = new List<VerdictVariant>();
             if (root.TryGetProperty("Variants", out var vars) && vars.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in vars.EnumerateArray())
@@ -325,7 +325,7 @@ public static class ModeDecider
                         overrideMode = ParseMode(Str(ov, "Mode"));
                     }
 
-                    variants.Add(new RecipeVariant(Str(item, "Id") ?? "", Str(item, "Label") ?? Str(item, "Id") ?? "",
+                    variants.Add(new VerdictVariant(Str(item, "Id") ?? "", Str(item, "Label") ?? Str(item, "Id") ?? "",
                         file, min, below, regKey, regValue, regEquals, overrideMode));
                 }
             }
@@ -437,7 +437,7 @@ public static class ModeDecider
 
     // ---- Версия лаунчера (Variants) ----
 
-    internal static RecipeVariant? MatchVariant(LauncherRecipeInfo recipe, string folder, out bool anyVariants)
+    internal static VerdictVariant? MatchVariant(LauncherRecipeInfo recipe, string folder, out bool anyVariants)
     {
         anyVariants = recipe.Variants.Count > 0;
         foreach (var v in recipe.Variants)
@@ -451,7 +451,7 @@ public static class ModeDecider
         return null;
     }
 
-    private static bool VariantMatches(RecipeVariant v, string folder)
+    private static bool VariantMatches(VerdictVariant v, string folder)
     {
         try
         {

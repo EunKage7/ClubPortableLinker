@@ -110,7 +110,14 @@ public sealed record WizardVerdict(
     string Source,
     bool Verified,
     IReadOnlyList<string> Advice,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    string Recommended = "full")   // режим рецепта для лаунчера, который переживает откат
+{
+    // «полный портабл» и, если рецепт советует меньше, — почему и при каком условии.
+    public string Describe() => Recommended == Mode
+        ? $"{PortWizard.ModeLabel(Mode)}: {Reason}"
+        : $"{PortWizard.ModeLabel(Mode)} (если лаунчер в образе C:, хватит «{PortWizard.ModeLabel(Recommended)}»: {Reason})";
+}
 
 public sealed record MovedFolder(string From, string To, long Bytes);
 
@@ -163,6 +170,10 @@ public sealed class WizardState
     public string? FsSnapshotPath { get; set; }
     public string? RegSnapshotPath { get; set; }
     public string? PackageFolder { get; set; }
+
+    // Программа уже живёт в пакете (её папка на C: — junction в пакет): не пересобираем,
+    // а проверяем и репетируем тот пакет.
+    public bool ExistingPackage { get; set; }
     public WizardVerdict? Verdict { get; set; }
     public List<WizardStageResult> Stages { get; set; } = [];
     public DateTime StartedUtc { get; set; } = DateTime.UtcNow;
