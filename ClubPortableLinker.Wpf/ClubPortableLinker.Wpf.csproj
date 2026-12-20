@@ -36,6 +36,10 @@
     <!-- Движок и старое окно: только верхний уровень ..\*.cs (без tests\, без этой папки). -->
     <Compile Include="..\*.cs" Link="Engine\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\GUIDE.md" LogicalName="ClubPortableLinker.GUIDE.md" />
+    <!-- Рецепты лаунчеров вшиты так же, как в старом exe (RecipeStore читает ресурсы
+         ClubPortableLinker.recipes.*): без них сборка Epic/EA/Ubisoft/Battle.net падает. -->
+    <EmbeddedResource Include="..\recipes\*.json" LogicalName="ClubPortableLinker.recipes.%(Filename).json" />
+    <EmbeddedResource Include="..\recipes\*.ps1" LogicalName="ClubPortableLinker.recipes.%(Filename).ps1" />
     <None Include="..\cpl.cmd" Link="cpl.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
