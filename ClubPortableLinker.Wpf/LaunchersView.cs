@@ -259,7 +259,14 @@ public sealed class LaunchersView : UserControl
 
         if (s.Installed)
         {
-            var port = new Button { Content = "Портировать", Style = Res<Style>("Ghost"), Padding = new Thickness(14, 7, 14, 7), HorizontalAlignment = HorizontalAlignment.Right };
+            // Уже в пакете — мастер не пересобирает, а проверяет и репетирует этот пакет.
+            var portable = verdict?.IsPortableNow == true;
+            var port = new Button
+            {
+                Content = portable ? "Проверить пакет" : "Портировать", Style = Res<Style>("Ghost"),
+                Padding = new Thickness(14, 7, 14, 7), HorizontalAlignment = HorizontalAlignment.Right,
+                ToolTip = portable ? "Мастер найдёт пакет этого лаунчера, проверит его и отрепетирует чистый ПК" : "Мастер решит режим, соберёт пакет, проверит и отрепетирует чистый ПК"
+            };
             var folder = s.Folder!;
             port.Click += (_, _) => PortRequested?.Invoke(folder);
             Grid.SetColumn(port, 3);
