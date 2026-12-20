@@ -1,4 +1,4 @@
-using ClubPortableLinker;
+﻿using ClubPortableLinker;
 using Xunit;
 
 public class ModeDeciderTests
@@ -205,7 +205,10 @@ public class ModeDeciderTests
         // Каждый встроенный рецепт v2 читается без ошибок (старые манифесты молча пропускаются).
         var log = new List<string>();
         var recipes = ModeDecider.LoadRecipes(log.Add, Path.Combine(Path.GetTempPath(), "cpl-no-such-folder"));
-        Assert.Contains(recipes, r => r.Id == "wargaming");
+        // Wargaming проверен живьём 20.12: после отката WGC игру сам не находит — reg, не none.
+        var wgc = Assert.Single(recipes, r => r.Id == "wargaming");
+        Assert.Equal(LauncherMode.Reg, wgc.Mode);
+        Assert.True(wgc.Verified);
         Assert.DoesNotContain(log, l => l.Contains("не прочитан"));
     }
 

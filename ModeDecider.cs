@@ -9,7 +9,8 @@ namespace ClubPortableLinker;
 //
 // Режимы (recipes-schema v2, §1):
 //   none — лаунчер сам находит игры по файлам на диске: хватит ярлыка и пути к библиотеке;
-//   reg  — лаунчер в образе живёт, но про игру узнаёт из реестра, а реестр откатывается;
+//   reg  — лаунчер в образе живёт, но про игру узнаёт из реестра или своего файла на C:
+//          (Wargaming — preferences.xml), а это откатывается;
 //   full — лаунчер (или то, без чего он не работает) живёт на C: и гибнет при откате.
 //
 // Mode в рецепте пишется для случая «лаунчер переживает откат» (стоит в образе клуба или на
@@ -125,12 +126,14 @@ public static class ModeDecider
 
     private static readonly Dictionary<string, Fallback> Fallbacks = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Wargaming Game Center"] = new(LauncherMode.None,
-            "ГИПОТЕЗА: WGC сам находит игры Wargaming на диске («Импорт установленных игр» по папке). Тогда хватит ярлыка.",
-            false, [LauncherMode.None, LauncherMode.Full]),
-        ["Lesta Game Center"] = new(LauncherMode.None,
-            "ГИПОТЕЗА: как WGC — сам находит Мир танков/кораблей на диске. Тогда хватит ярлыка.",
-            false, [LauncherMode.None, LauncherMode.Full]),
+        // Проверено 20.12 на живой WoT: после отката WGC игру сам НЕ находит — список игр в
+        // ProgramData\Wargaming.net\GameCenter\preferences.xml (на C:). Основное знание — recipes/wargaming.json.
+        ["Wargaming Game Center"] = new(LauncherMode.Reg,
+            "WGC сам игры на диске не ищет: помнит их в preferences.xml (ProgramData) и HKCU Uninstall — всё на C:, откатывается.",
+            true, [LauncherMode.Reg, LauncherMode.Full]),
+        ["Lesta Game Center"] = new(LauncherMode.Reg,
+            "ГИПОТЕЗА по аналогии с WGC (тот же движок): игры помнит в своём конфиге на C:, после отката их не видит.",
+            false, [LauncherMode.Reg, LauncherMode.Full]),
         ["Arena Breakout Infinite"] = new(LauncherMode.None,
             "Пакет откатан 18.12 как ненужный: лаунчер стоит вместе с игрой, своего на C: не держит. Античит игра ставит сама.",
             false, [LauncherMode.None, LauncherMode.Full]),
@@ -746,7 +749,7 @@ public static class ModeDecider
             }
 
             case LauncherMode.Reg:
-                v.Advice.Add("Ссылки на сам лаунчер не нужны — нужны ветки реестра игр и путь библиотеки.");
+                v.Advice.Add("Ссылки на сам лаунчер не нужны — нужна регистрация игр (ветки реестра или файл лаунчера на C:) и путь библиотеки.");
                 v.Advice.Add("Отдельного reg-пакета линкер пока не собирает: регистрация игр — --register-games / --sync-games " +
                              "на пакете (или полный пакет, как раньше).");
                 break;
