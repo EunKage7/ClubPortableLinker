@@ -14,11 +14,9 @@
     "full"
   ],
   "Verified": {
-    "Mode": {
-      "Date": "2026-12-20",
-      "How": "эксперимент на живой WoT EU (D:\\Games\\World_of_Tanks_EU), WGC 26.07.01.4285: тесты A/B/C, лог WGC [Import]"
-    },
+    "Mode": "reg",
     "Facts": [
+      { "Date": "2026-12-20", "What": "режим reg подтверждён: после отката WGC игру сам не находит, хватает working_dir в preferences.xml", "How": "эксперимент на живой WoT EU (D:\\Games\\World_of_Tanks_EU), WGC 26.07.01.4285: тесты A/B/C, лог WGC [Import]" },
       {
         "Date": "2026-12-13",
         "What": "новый WGC ставится в ProgramData\\Wargaming.net\\GameCenter, старый — в Program Files",

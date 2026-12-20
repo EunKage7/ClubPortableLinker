@@ -87,7 +87,7 @@ public class RecipeStoreTests
           "SchemaVersion": 2, "Id": "demo", "Name": "Demo", "Mode": "reg", "AllowedModes": ["reg", "full"],
           "Registry": { "Owns": { "Prefixes": [ "SOFTWARE\\Demo" ], "Folders": [ "%ProgramData%\\Demo" ] } },
           "Library": { "Files": [ "LIBFILE" ] },
-          "Games": { "Discovery": "files", "Write": [ { "File": "WRITEFILE", "Format": "xml", "AppendUnder": "games", "Element": "<game/>", "UniqueBy": "working_dir" } ] }
+          "Games": { "Discovery": "files", "Files": { "Dir": "%ProgramData%\\Demo", "Pattern": "preferences.xml" }, "Write": [ { "File": "WRITEFILE", "Format": "xml", "AppendUnder": "games", "Element": "<game/>", "UniqueBy": "working_dir" } ] }
         }
         """;
 
