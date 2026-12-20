@@ -45,7 +45,7 @@ public partial class Form1
         return "Club Portable Linker\n====================\n\nСправка не найдена в сборке.\n";
     }
 
-    private static string TroubleshootingMarkdown()
+    internal static string TroubleshootingMarkdown()
     {
         var sb = new StringBuilder();
         sb.AppendLine().AppendLine("Если что-то пошло не так").AppendLine("------------------------").AppendLine();

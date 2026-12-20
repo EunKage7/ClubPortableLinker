@@ -144,6 +144,7 @@ public partial class MainWindow : Window
         JournalView.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
         WizardHost.Visibility = key == "wizard" ? Visibility.Visible : Visibility.Collapsed;
         LaunchersHost.Visibility = key == "launchers" ? Visibility.Visible : Visibility.Collapsed;
+        GuideHost.Visibility = key == "guide" ? Visibility.Visible : Visibility.Collapsed;
         LegacyView.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
         if (key == "health")
         {
@@ -155,7 +156,7 @@ public partial class MainWindow : Window
             _ = _launchers.EnsureScannedAsync();
         }
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, "launchers" => LaunchersHost, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, "launchers" => LaunchersHost, "guide" => GuideHost, _ => LegacyView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
@@ -248,7 +249,17 @@ public partial class MainWindow : Window
 
     private void Legacy_Click(object sender, RoutedEventArgs e) => Legacy();
 
-    private void Help_Click(object sender, RoutedEventArgs e) => Legacy().OpenGuide();
+    // Справка — раздел нового окна (GUIDE.md + «Если что-то пошло не так»), а не окно старого.
+    private void Help_Click(object sender, RoutedEventArgs e) => OpenGuide();
+
+    internal void OpenGuide(string? section = null)
+    {
+        GuideHost.Content ??= new GuideView();
+        ShowSection("guide");
+        var guide = (GuideView)GuideHost.Content;
+        guide.GoTo(section);
+        guide.FocusSearch();
+    }
 
     // Мастер «нажал и забыл»: свой раздел в правой части окна (не пункт меню — вход по
     // главной кнопке). Ручная сборка по-прежнему в прежнем окне.
@@ -283,6 +294,7 @@ public partial class MainWindow : Window
         if (what == "drawer" && _lib.Items.FirstOrDefault() is { } first) OpenDrawer(first);
         else if (what == "about") Zakat_Click(this, new RoutedEventArgs());
         else if (what is "health" or "launchers" or "journal" or "wizard") ShowSection(what);
+        else if (what == "guide") OpenGuide();
     }
 
     private void Zakat_Click(object sender, RoutedEventArgs e)
