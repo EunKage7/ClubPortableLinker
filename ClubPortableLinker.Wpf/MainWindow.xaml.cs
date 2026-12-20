@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _countUp;
     private readonly TaskCompletionSource _firstScan = new();
     private readonly WizardView _wizard;
+    private readonly LaunchersView _launchers;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -60,6 +61,10 @@ public partial class MainWindow : Window
 
         _wizard = CreateWizard();
         WizardHost.Content = _wizard;
+        _launchers = new LaunchersView();
+        _launchers.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
+        _launchers.PortRequested += folder => { ShowSection("wizard"); _wizard.Prepare(folder); };
+        LaunchersHost.Content = _launchers;
         Closing += OnClosingWindow;
 
         BuildNav();
@@ -138,7 +143,8 @@ public partial class MainWindow : Window
         LibraryView.Visibility = key == "library" ? Visibility.Visible : Visibility.Collapsed;
         JournalView.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
         WizardHost.Visibility = key == "wizard" ? Visibility.Visible : Visibility.Collapsed;
-        LegacyView.Visibility = key is "health" or "launchers" ? Visibility.Visible : Visibility.Collapsed;
+        LaunchersHost.Visibility = key == "launchers" ? Visibility.Visible : Visibility.Collapsed;
+        LegacyView.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
         if (key == "health")
         {
             LegacyTitle.Text = "Обслуживание";
@@ -146,11 +152,10 @@ public partial class MainWindow : Window
         }
         else if (key == "launchers")
         {
-            LegacyTitle.Text = "Лаунчеры на ПК";
-            LegacyText.Text = "Раздел переезжает в новое окно. Пока поиск лаунчеров на этом ПК, вопрос «стоит ли лаунчер в образе» и решение по каждому работают в прежнем окне.";
+            _ = _launchers.EnsureScannedAsync();
         }
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalView, "wizard" => WizardHost, "launchers" => LaunchersHost, _ => LegacyView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
