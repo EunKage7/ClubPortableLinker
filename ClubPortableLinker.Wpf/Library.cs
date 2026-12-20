@@ -1,0 +1,222 @@
+namespace ClubPortableLinker.Wpf;
+
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Windows.Threading;
+
+// Данные библиотеки для нового окна. Вся работа с диском — в фоне, в UI только присваивания.
+// Никакой записи: скан, чтение манифестов, размеры и PackageVerifier — read-only.
+public sealed class Library
+{
+    private readonly Dispatcher _ui;
+    private CancellationTokenSource? _sizeScan;
+
+    public Library(Dispatcher ui) => _ui = ui;
+
+    public LinkerSettings Settings { get; } = LinkerSettings.Load();
+    public ObservableCollection<PackageItem> Items { get; } = [];
+    public bool Truncated { get; private set; }
+
+    public event Action? Changed;
+    public event Action<string>? Log;
+
+    public async Task ScanAsync()
+    {
+        var roots = PackageCatalog.OperatorRoots(Settings);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var (found, truncated) = await Task.Run(() => PackageCatalog.FindDetailed(roots));
+        Log?.Invoke($"Скан {roots.Count} папок занял {watch.Elapsed.TotalSeconds:0.0} с: {string.Join(", ", roots)}");
+        Truncated = truncated;
+        Items.Clear();
+        foreach (var path in found.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => Path.GetFileName(p.TrimEnd('\\')), StringComparer.CurrentCultureIgnoreCase))
+        {
+            var item = new PackageItem(path);
+            ApplyMark(item);
+            Items.Add(item);
+        }
+
+        Log?.Invoke($"Найдено пакетов: {Items.Count}" + (truncated ? " (скан оборван по лимиту папок, показаны не все)" : ""));
+        Changed?.Invoke();
+        _ = Task.Run(() => LoadManifests(Items.ToList()));
+        StartSizeScan(Items.ToList());
+    }
+
+    // Последняя проверка из настроек (её же пишет старое окно) — чтобы статус был сразу.
+    private void ApplyMark(PackageItem item)
+    {
+        var key = Path.GetFullPath(item.Path).TrimEnd('\\');
+        if (!Settings.CatalogMarks.TryGetValue(key, out var mark))
+        {
+            item.Status = TileStatus.Check;
+            item.Explain = "Пакет ещё не проверяли на этом ПК. Нажми «Проверить пакет».";
+            return;
+        }
+
+        item.CheckedText = DescribeChecked(mark.CheckedUtc);
+        if (mark.Errors > 0 || mark.State.StartsWith("проблем", StringComparison.OrdinalIgnoreCase))
+        {
+            item.Status = TileStatus.Broken;
+            item.Explain = $"При последней проверке нашлось проблем: {mark.Errors}. Открой пакет и проверь заново, чтобы увидеть, что именно.";
+        }
+        else if (mark.State.Contains("не применён", StringComparison.OrdinalIgnoreCase))
+        {
+            item.Status = TileStatus.Check;
+            item.Explain = "Пакет цел, но на этом ПК ещё не применён: ссылок на C: нет. Run.bat применит его при запуске.";
+        }
+        else
+        {
+            item.Status = TileStatus.Ok;
+            item.Explain = "Ссылки на месте, реестр совпадает. Run.bat запускает программу на чистом ПК.";
+        }
+    }
+
+    private void LoadManifests(List<PackageItem> items)
+    {
+        foreach (var item in items)
+        {
+            try
+            {
+                var config = ConfigStore.Load(item.Path);
+                var profile = config.Profiles?.FirstOrDefault();
+                var links = profile?.AllLinks().Count() ?? 0;
+                var reg = profile?.AllRegistryFiles().Count() ?? 0;
+                var games = profile?.Games?.Count ?? 0;
+                _ui.BeginInvoke(() =>
+                {
+                    item.Profile = profile;
+                    item.LinkCount = links;
+                    item.RegCount = reg;
+                    item.GameCount = games;
+                    item.ModeLabel = links == 0 && reg > 0 ? "Только реестр" : "Полный портабл";
+                });
+            }
+            catch (Exception ex)
+            {
+                _ui.BeginInvoke(() =>
+                {
+                    item.ModeLabel = "манифест не читается";
+                    item.LoadError = ex.Message;
+                });
+            }
+        }
+    }
+
+    // Размеры по одному и в фоне. Junction и симлинки НЕ обходим: внутри них данные другого
+    // места (часто — соседнего пакета), их счёт дал бы двойной размер, а обход мог бы уйти
+    // в петлю. Тот же принцип, что у MeasureFolder в старом окне.
+    private void StartSizeScan(List<PackageItem> items)
+    {
+        _sizeScan?.Cancel();
+        var cts = new CancellationTokenSource();
+        _sizeScan = cts;
+        Task.Run(() =>
+        {
+            foreach (var item in items)
+            {
+                if (cts.IsCancellationRequested) return;
+                var size = Measure(item.Path, cts.Token);
+                _ui.BeginInvoke(() => { item.SizeBytes = size; Changed?.Invoke(); });
+            }
+        }, cts.Token);
+    }
+
+    internal static long Measure(string path, CancellationToken token)
+    {
+        long total = 0;
+        var stack = new Stack<string>();
+        stack.Push(path);
+        while (stack.Count > 0 && !token.IsCancellationRequested)
+        {
+            var dir = stack.Pop();
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    try { total += new FileInfo(file).Length; } catch { /* файл исчез или занят */ }
+                }
+
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    if (new DirectoryInfo(sub).Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                    stack.Push(sub);
+                }
+            }
+            catch
+            {
+                // нет доступа — не считаем эту папку
+            }
+        }
+
+        return total;
+    }
+
+    public async Task VerifyAsync(PackageItem item)
+    {
+        if (item.Status == TileStatus.Busy) return;
+        item.Status = TileStatus.Busy;
+        PackageVerificationReport report;
+        try
+        {
+            report = await Task.Run(() => PackageVerifier.Verify(item.Path));
+        }
+        catch (Exception ex)
+        {
+            item.Status = TileStatus.Broken;
+            item.Explain = "Проверка не прошла: " + ex.Message;
+            Log?.Invoke($"✖ {item.Name}: {ex.Message}");
+            Changed?.Invoke();
+            return;
+        }
+
+        item.LastReport = report;
+        Settings.CatalogMarks[Path.GetFullPath(item.Path).TrimEnd('\\')] = new CatalogMark
+        {
+            CheckedUtc = DateTime.UtcNow.ToString("O"),
+            State = report.StateText,
+            Errors = report.ErrorCount
+        };
+        Settings.Save();
+        item.CheckedText = "только что";
+        switch (report.State)
+        {
+            case PackageState.Broken:
+                item.Status = TileStatus.Broken;
+                item.Explain = report.Issues.FirstOrDefault(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase))?.Message
+                    ?? $"Проблем: {report.ErrorCount}.";
+                break;
+            case PackageState.NotApplied:
+                item.Status = TileStatus.Check;
+                item.Explain = "Пакет цел, но на этом ПК ещё не применён: ссылок на C: нет. Run.bat применит его при запуске.";
+                break;
+            default:
+                item.Status = TileStatus.Ok;
+                item.Explain = "Ссылки на месте, реестр совпадает. Run.bat запускает программу на чистом ПК.";
+                break;
+        }
+
+        Log?.Invoke($"{(report.State == PackageState.Broken ? "✖" : "✔")} {item.Name}: {report.StateText}");
+        Changed?.Invoke();
+    }
+
+    public async Task VerifyAllAsync()
+    {
+        foreach (var item in Items.ToList())
+        {
+            await VerifyAsync(item);
+        }
+    }
+
+    private static string DescribeChecked(string utc)
+    {
+        if (!DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)) return "не проверялся";
+        var local = when.ToLocalTime();
+        var days = (DateTime.Now.Date - local.Date).Days;
+        return days switch
+        {
+            0 => "сегодня, " + local.ToString("HH:mm"),
+            1 => "вчера, " + local.ToString("HH:mm"),
+            _ => $"{days} дн. назад"
+        };
+    }
+}

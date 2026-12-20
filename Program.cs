@@ -45,8 +45,9 @@ static class Program
         }
     }
 
+    // internal: новый интерфейс (ClubPortableLinker.Wpf) отдаёт сюда CLI и служебные режимы.
     [STAThread]
-    static int Main(string[] args)
+    internal static int Main(string[] args)
     {
         // Визуальный автотест интерфейса (ops\ROADMAP.md, этап 1). Не часть CLI-контракта
         // программы — служебный режим для tools\ui-shots.ps1, поэтому перехватываем ДО Cli.Run
