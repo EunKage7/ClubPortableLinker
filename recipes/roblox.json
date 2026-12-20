@@ -1,0 +1,82 @@
+{
+  "SchemaVersion": 2,
+  "Id": "roblox",
+  "Name": "Roblox",
+  "Hint": "Roblox Player (RobloxPlayerBeta.exe)",
+  "Mode": "full",
+  "ModeReason": "Плеер ставится в профиль (%LOCALAPPDATA%\\Roblox\\Versions) и ссылки roblox-player:// регистрирует в HKCU — после отката нет ни того, ни другого.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, запуск из браузера по roblox-player:// → открывается плеер из пакета, без входа?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Roblox"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Roblox"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%LOCALAPPDATA%\\Roblox"
+      },
+      {
+        "Dir": "%ProgramFiles%\\Roblox"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Roblox"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "%LOCALAPPDATA%\\Roblox",
+      "Why": "плеер (Versions\\version-<hash>) и настройки"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Roblox",
+      "HKEY_CURRENT_USER\\SOFTWARE\\ROBLOX Corporation",
+      "HKEY_CURRENT_USER\\SOFTWARE\\Classes\\roblox-player",
+      "HKEY_CURRENT_USER\\SOFTWARE\\Classes\\roblox"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Roblox",
+        "SOFTWARE\\ROBLOX Corporation",
+        "SOFTWARE\\Classes\\roblox-player",
+        "SOFTWARE\\Classes\\roblox"
+      ],
+      "Markers": [
+        "Roblox"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Secrets": [
+    {
+      "Path": "%LOCALAPPDATA%\\Roblox\\LocalStorage",
+      "Why": "вход в аккаунт (RobloxCookies.dat) — следующий клиент не должен оказаться в чужом аккаунте"
+    }
+  ],
+  "Notes": "Путь проверен (13.12). Плеер обновляется сам — Run.bat берёт свежую version-<hash>. Закройте Roblox перед сборкой."
+}

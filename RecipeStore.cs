@@ -242,6 +242,32 @@ public static class RecipeStore
             errors.AddRange(ValidateGames(recipe, games));
         }
 
+        // Секреты стираются rd /s на каждом старте: только конкретная папка внутри профиля
+        // программы, без переменных cmd, кавычек и выхода наверх («..»).
+        foreach (var secret in recipe.Secrets)
+        {
+            if (!IsSafeSecretPath(secret.Path))
+            {
+                errors.Add($"Secrets: путь «{secret.Path}» — нужен %APPDATA%/%LOCALAPPDATA%\\<программа>\\<папка>, без .. и спецсимволов");
+            }
+        }
+
+        foreach (var req in recipe.Requires)
+        {
+            if (!Regex.IsMatch(req.Id ?? "", "^[a-z0-9][a-z0-9-]*$"))
+            {
+                errors.Add($"Requires: Id «{req.Id}» — строчная латиница, цифры, дефис");
+            }
+
+            foreach (var value in req.Start.Append(req.Process ?? "").Append(req.Service ?? ""))
+            {
+                if (value.IndexOfAny(['%', '"', '&', '|', '<', '>', '^', '!']) >= 0 || value.Contains(".."))
+                {
+                    errors.Add($"Requires «{req.Id}»: недопустимые символы в «{value}»");
+                }
+            }
+        }
+
         return errors;
     }
 
@@ -291,6 +317,21 @@ public static class RecipeStore
         }
     }
 
+    internal static bool IsSafeSecretPath(string path)
+    {
+        var p = (path ?? "").Trim();
+        var m = Regex.Match(p, @"^%(APPDATA|LOCALAPPDATA)%\\(?<rest>.+)$", RegexOptions.IgnoreCase);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        var rest = m.Groups["rest"].Value;
+        return rest.Split('\\').Length >= 2
+            && !rest.Contains("..")
+            && rest.IndexOfAny(['%', '"', '&', '|', '<', '>', '^', '!', '*', '?']) < 0;
+    }
+
     /// <summary>Лежит ли полный ключ (HKEY_…\…) под вендорными ветками рецепта.</summary>
     public static bool IsOwnedKey(LauncherRecipe recipe, string key)
     {
@@ -307,7 +348,35 @@ public static class RecipeStore
         var parts = (prefix ?? "").Trim().Trim('\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length < 2
             || !parts[0].Equals("SOFTWARE", StringComparison.OrdinalIgnoreCase)
-            || SystemVendors.Contains(parts[1], StringComparer.OrdinalIgnoreCase);
+            || (SystemVendors.Contains(parts[1], StringComparer.OrdinalIgnoreCase) && !IsNarrowSystemEntry(parts));
+    }
+
+    // Под системными ветками программе принадлежат ровно три вида записей, и только поштучно:
+    // свой протокол (Classes\<схема>: roblox-player, discord), своя запись «Установка и удаление»
+    // и свой App Paths\<exe>. Обработчики типов файлов (exefile, *, Directory…) — никогда: это
+    // перехват запуска чего угодно (PackageTrust их тоже режет при экспорте).
+    private static readonly string[] SystemClasses =
+    [
+        "*", "CLSID", "Interface", "TypeLib", "AppID", "Directory", "Folder", "Drive", "AllFilesystemObjects",
+        "DesktopBackground", "exefile", "batfile", "cmdfile", "comfile", "piffile", "scrfile", "htafile", "lnkfile",
+        "http", "https", "ftp", "file", "mailto", "ms-settings", "Applications", "SystemFileAssociations", "Unknown"
+    ];
+
+    internal static bool IsNarrowSystemEntry(string[] parts)
+    {
+        if (parts.Length == 3 && parts[1].Equals("Classes", StringComparison.OrdinalIgnoreCase))
+        {
+            var scheme = parts[2];
+            return !scheme.StartsWith('.') && !scheme.StartsWith('{') && !scheme.Contains('*') &&
+                   !SystemClasses.Contains(scheme, StringComparer.OrdinalIgnoreCase);
+        }
+
+        return parts.Length == 6
+               && parts[1].Equals("Microsoft", StringComparison.OrdinalIgnoreCase)
+               && parts[2].Equals("Windows", StringComparison.OrdinalIgnoreCase)
+               && parts[3].Equals("CurrentVersion", StringComparison.OrdinalIgnoreCase)
+               && (parts[4].Equals("Uninstall", StringComparison.OrdinalIgnoreCase) ||
+                   (parts[4].Equals("App Paths", StringComparison.OrdinalIgnoreCase) && parts[5].EndsWith(".exe", StringComparison.OrdinalIgnoreCase)));
     }
 
     internal static bool KeyUnderPrefix(string key, string prefix)

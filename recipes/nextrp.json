@@ -1,0 +1,66 @@
+{
+  "SchemaVersion": 2,
+  "Id": "nextrp",
+  "Name": "NextRP",
+  "Hint": "NextRP Launcher (GTA RP)",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Electron-лаунчер RP-проекта ставится в профиль (%LOCALAPPDATA%\\Programs) — после отката его нет.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "--footprint на живой установке; откат → вход и путь к клиенту на месте?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "NextRP"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "NextRP",
+          "nextrp-launcher",
+          "next-rp-launcher"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%LOCALAPPDATA%\\Programs\\NextRP"
+      },
+      {
+        "Dir": "%LOCALAPPDATA%\\Programs\\nextrp-launcher"
+      },
+      {
+        "Dir": "%LOCALAPPDATA%\\Programs\\next-rp-launcher"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "сам лаунчер"
+    }
+  ],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [],
+      "Markers": []
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Путь не изучен живьём: данные и путь к игре найдёт разведка (%APPDATA%\\<имя лаунчера>). Самообновляемый Electron — пакет втягивает обновление. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

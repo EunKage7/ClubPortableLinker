@@ -127,8 +127,21 @@ public static class PlatformGameScanner
 
     // Игры платформы, относящиеся к конкретному пакету: сопоставляем по имени профиля
     // (пакет Ubisoft → игры Ubisoft) — так оператор не получит в пакет Steam чужие игры EA.
-    public static IReadOnlyList<InstalledGame> ScanForProfile(AppProfile profile, Action<string>? log = null) =>
-        FilterForProfile(profile, ScanAll(log), RecipeStore.All);
+    // Плюс игры по схеме, которую линкер выучил у этого пакета (LearnedGames): неизвестный
+    // лаунчер без рецепта, но с захваченной первой игрой.
+    public static IReadOnlyList<InstalledGame> ScanForProfile(AppProfile profile, Action<string>? log = null)
+    {
+        var games = FilterForProfile(profile, ScanAll(log), RecipeStore.All).ToList();
+        foreach (var learned in LearnedGames.ScanForProfile(profile, WindowsRegistryView.Instance, log).Select(ResolveRealLocation))
+        {
+            if (!games.Any(g => g.Name.Equals(learned.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                games.Add(learned);
+            }
+        }
+
+        return games;
+    }
 
     internal static IReadOnlyList<InstalledGame> FilterForProfile(
         AppProfile profile, IEnumerable<InstalledGame> games, IEnumerable<LauncherRecipe> recipes)

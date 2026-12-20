@@ -136,8 +136,23 @@ public partial class Form1
         _clientUp.Width = 160;
         _clientUp.Height = 38;
         _clientUp.Click += (_, _) => ToggleClientUp();
+        // Незнакомая программа: разведка (что ей принадлежит и почему) и знания PortableApps.
+        var explore = SecondaryButton("Разведать программу");
+        // Второй ряд кнопок (строка вердикта 104 px вмещает 38 + 30): основной ряд не трогаем.
+        explore.Width = 170;
+        explore.Height = 30;
+        explore.Margin = new Padding(3, 0, 3, 0);
+        explore.Click += (_, _) => ExploreProgram();
+        _tips.SetToolTip(explore, "Выбрать папку незнакомой программы: линкер покажет её папки, реестр, протоколы, службы, файрвол, где путь к играм и какой нужен режим. То же, что --footprint.");
+        var paf = SecondaryButton("Из PortableApps");
+        paf.Width = 140;
+        paf.Height = 30;
+        paf.Margin = new Padding(3, 0, 3, 0);
+        paf.Click += (_, _) => ImportPortableApps();
+        _tips.SetToolTip(paf, "Взять папки и ветки программы из launcher.ini PortableApps.com → профиль-файл. То же, что --import-paf.");
         actions.Width = 640;
-        actions.Controls.AddRange(new Control[] { run, shift, report, _clientUp });
+        actions.WrapContents = true;
+        actions.Controls.AddRange(new Control[] { run, shift, report, _clientUp, explore, paf });
         RefreshClientUpButton();
 
         var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };

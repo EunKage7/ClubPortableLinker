@@ -1,0 +1,61 @@
+{
+  "SchemaVersion": 2,
+  "Id": "deltaforce",
+  "Name": "Delta Force",
+  "Hint": "Delta Force (TiMi/Garena)",
+  "Mode": "none",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Похоже на схему Arena Breakout: маленький загрузчик ставит клиент на выбранный диск, своего на C: почти не держит. Античит ACE игра ставит сама на запуске.",
+  "AllowedModes": [
+    "none",
+    "reg",
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Клиент на D:, откат C: — открывается ли игра ярлыком без переустановки? Если просит вход/реестр — режим reg/full."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Delta Force"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Delta Force"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\Delta Force"
+      },
+      {
+        "Dir": "C:\\Delta Force"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Delta Force"
+      }
+    ]
+  },
+  "Folders": [],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [],
+      "Markers": []
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Античит ACE — драйвер в System32\\drivers и ProgramData\\AntiCheatExpert, ставится из папки игры (AntiCheatExpert\\ACE-Setup64.exe) под админом. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

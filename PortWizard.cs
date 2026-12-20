@@ -290,7 +290,10 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
 
     private (StageState, string) DecideStage()
     {
-        _state.Verdict ??= ToVerdict(ModeDecider.Unknown(_state.Name, _request.InImage));
+        // Лаунчер не опознан, но папка есть — режим по разведке, а не слепое «full».
+        _state.Verdict ??= ToVerdict(!string.IsNullOrWhiteSpace(_state.MainFolder) && Directory.Exists(_state.MainFolder)
+            ? ModeDecider.Explore(_state.Name, _state.MainFolder, _request.InImage)
+            : ModeDecider.Unknown(_state.Name, _request.InImage));
         ApplyVerdict(_state.Verdict);
         foreach (var warning in _state.Verdict.Warnings)
         {

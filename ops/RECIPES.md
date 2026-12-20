@@ -215,3 +215,37 @@ GOG и Steam рецепта пока не имеют, их сканеры ост
 - `Owns.Prefixes` — только `SOFTWARE\<Вендор>[\…]`, системные вендоры (Microsoft, Classes, Policies…)
   отклоняются.
 - `Library.Script` — `Library-<Имя>.ps1`; `<Имя>` попадает в пакет и метки PreRun как есть.
+
+## 8. Секреты, спутники, узкие системные ветки (20.12)
+
+- `Secrets[]` — папки сессии (`%APPDATA%\x\y` или `%LOCALAPPDATA%\x\y`, без `..` и спецсимволов
+  cmd). PreRun блоком `cpl-secrets <id>` стирает их на каждом старте, но только внутри ссылок пакета
+  (`if exist` по цели ссылки), в фазе machine пропускается. Discord: Local Storage, Session Storage,
+  Network, Cookies — каждый гость входит сам, сессия админа не уезжает к клиентам.
+- `Requires[]` — спутник, без которого программа бесполезна (`Id`, `Name`, `Why`, `Process`,
+  `Service`, `Start[]`, `Hint`). PreRun блоком `cpl-requires <id>` в фазе machine: если нет ни службы,
+  ни процесса — ищет `Start` на диске пакета и игровых дисках и запускает свёрнуто; не нашёл —
+  пишет `Hint`. Discord → zapret (Flowseal zapret-discord-youtube: служба `zapret`, `winws.exe`).
+- `Owns.Prefixes` дополнительно принимает ровно три узких системных вида: `SOFTWARE\Classes\<схема>`
+  (протокол, не `.ext`/`{CLSID}`/`*`), `...\CurrentVersion\Uninstall\<Ключ>`, `...\App Paths\<exe>.exe`.
+- Рецепт без `Launcher` (все 15 новых: hoyoplay, pearlabyss, astrum, deltaforce, arenabreakoutinfinite,
+  tlauncher, oncehuman, kuro, roblox, discord, iccup, eveonline, gameloop, bfmeallinone, nextrp)
+  применяется общим кодом: `Folders` → ссылки, `Registry.Export` → reg, запуск находит общий поиск exe.
+  У всех `Verified.Mode: null` — гипотезы до живого отката.
+
+## 9. Незнакомая программа: разведка и выученные схемы игр
+
+- `ProgramFootprint` (`--footprint`, `--decide <папка>`, мастер без рецепта, сборка): папки по токенам
+  имени и издателя (вся папка издателя — только если у него нет других программ), реестр по имени и по
+  значениям-путям в папку программы (у чужих веток — только значения вида Install*/Path/Dir/Location,
+  иначе док-панели и MRU тянутся в пакет), протоколы, службы, брандмауэр (PreRun `cpl-firewall`),
+  библиотека в конфигах (json-ключ через точку, ini `Секция/Ключ`). При сборке находки разведки берутся
+  только если подтверждённых правил нет или все они — непроверенные общие рецепты (известные лаунчеры
+  разведка не трогает). `--write-recipe` пишет черновик в `recipes\` рядом с exe, встроенный не перекрывает.
+- `LearnedGames` (`.portable\learned-games.json`): после `--reg-capture` у лаунчера без рецепта с
+  `Games.Discovery` выводится общий корень игр и значение с путём (`subkey` / `value:X` / `folder`).
+  Корень уровня издателя — только с ≥2 играми; системные ветки, `Owns` других рецептов и корни вне
+  SOFTWARE отклоняются; ≥2 игры = `Confirmed`. `PlatformGameScanner.ScanForProfile` добавляет игры по
+  схеме, если она проходит ту же валидацию, что рецепт, и её корень не покрыт рецептом.
+- `PortableAppsImport` (`--import-paf`): `[DirectoriesMove]`, `[RegistryKeys]` → ExternalAppProfile;
+  `FilesMove`, `RegistryValueWrite`, `FileWriteN` и `-` (не сохранять) — только заметками.

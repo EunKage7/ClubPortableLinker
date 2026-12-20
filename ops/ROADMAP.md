@@ -2059,3 +2059,23 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - Не сделано: признаки версии/апдейтера из Variants рецепта (сейчас только FileVersion exe);
   шаблон {dir} в Games.Write (буква подставляется на сервере, а не в PreRun на клиенте);
   пересборка Run.bat живых пакетов и prune — запускает юзер (serve с захватом).
+
+### 20.12 — Умный захват незнакомых программ, 15 рецептов лаунчеров, Discord + zapret
+- ProgramFootprint.cs: разведка программы по её папке (Uninstall, издатель, папки во всех корнях,
+  реестр по имени/значению, протоколы, службы, брандмауэр, задачи, библиотека в конфигах), догадка
+  режима, черновик рецепта. CLI --footprint, --decide <папка>; GUI «Разведать программу»; мастер и
+  BuildFromPaths используют разведку, если рецепта нет (TrustFootprint).
+- LearnedGames.cs: способ Б для reg игр — схема регистрации выводится из уже снятых reg (способ А)
+  и дальше --sync-games/--serve находят новые игры сами. --learn-games; автозапуск после --reg-capture.
+- Рецепты: hoyoplay, pearlabyss, astrum, deltaforce, arenabreakoutinfinite, tlauncher, oncehuman, kuro,
+  roblox, discord, iccup, eveonline, gameloop, bfmeallinone, nextrp (все гипотезы, Verified.Mode null).
+  Schema: Secrets[], Requires[], узкие системные Owns (протокол, Uninstall\X, App Paths\X.exe).
+- Discord: сессия стирается при старте пакета; спутник zapret ищется/запускается в фазе machine.
+- PortableAppsImport.cs: --import-paf / «Из PortableApps» (launcher.ini → profiles\*.json).
+- Живой прогон --footprint на zakat (EVE, Discord, Telegram) поймал три бага, исправлены с тестами:
+  главный exe EVE определялся как LogLite.exe (теперь имя exe = имя папки важнее размера);
+  RocketDock\Icons попадал в пакет Discord (у чужих веток только значения Install*/Path/Dir);
+  «Пропущено» перечисляло все ссылки в Program Files (теперь только похожие на программу).
+- Проверено на zakat (Work template\_sandbox\cpl-smart): xUnit 584/584, smoke OK, autotest 24/24.
+- Не сделано: живые сборки и откаты по новым рецептам (ставит и логинит юзер), Wargaming — в другом
+  треде, Majestic/Arizona/RAGE MP/Rockstar/4game/Gaijin/Minecraft уже были в коде до этого.

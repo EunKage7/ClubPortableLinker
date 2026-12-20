@@ -51,4 +51,7 @@ internal sealed class FakeRegistryView : IRegistryView
         key = key.TrimEnd('\\');
         return keys.ContainsKey(key) || keys.Keys.Any(k => k.StartsWith(key + "\\", StringComparison.OrdinalIgnoreCase));
     }
+
+    public IReadOnlyList<string> ValueNames(string key) =>
+        keys.TryGetValue(key.TrimEnd('\\'), out var values) ? values.Keys.ToList() : [];
 }

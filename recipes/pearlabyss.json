@@ -1,0 +1,76 @@
+{
+  "SchemaVersion": 2,
+  "Id": "pearlabyss",
+  "Name": "Pearl Abyss (Black Desert)",
+  "Hint": "Black Desert (BlackDesertLauncher.exe)",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Лаунчер лежит в папке игры, но настройки клиента — в Документах\\Black Desert, а регистрация — в реестре Pearl Abyss; после отката их нет.",
+  "AllowedModes": [
+    "reg",
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Игра на D:, откат C: — запускается ли BlackDesertLauncher.exe без переустановки? Что просит: реестр, Документы?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Black Desert",
+          "Pearl Abyss"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Pearlabyss",
+          "Black Desert Online",
+          "Black Desert"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "C:\\Pearlabyss"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Black Desert Online"
+      },
+      {
+        "Dir": "%ProgramFiles%\\Pearl Abyss"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "%USERPROFILE%\\Documents\\Black Desert",
+      "Why": "настройки и UI клиента"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Pearl Abyss",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Pearl Abyss"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Pearl Abyss"
+      ],
+      "Markers": [
+        "Pearl Abyss",
+        "Black Desert"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Античит XIGNCODE ставится игрой на запуске. Если игра стоит на D: и после отката лаунчер ей хватает только реестра — режим reg. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

@@ -442,6 +442,7 @@ public static partial class AutoPortableBuilder
         CarryOverPreviousLinks(profile, portableRoot, log);
         // После особых правил: те переписывают PortablePreRun.bat целиком.
         WriteServicesPreRun(profile, portableRoot, log);
+        WriteRecipeExtras(profile, portableRoot, confirmedSpecial, log);
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
         // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
@@ -1399,6 +1400,10 @@ public static partial class AutoPortableBuilder
         Action<string> log)
     {
         Directory.CreateDirectory(portableRoot);
+        // Разведка: что программе принадлежит, кроме папок с её именем (Вендор\Продукт, LocalLow,
+        // реестр по ссылкам, протоколы, файрвол). Папки добавятся, только если ни одно встроенное
+        // правило/рецепт не узнал программу, — у известных лаунчеров свой точный список.
+        var footprint = ExploreForBuild(appName, paths, log);
         var enrichedTokens = EnrichTokens(tokens, paths);
 
         var profile = new AppProfile
@@ -1452,6 +1457,11 @@ public static partial class AutoPortableBuilder
 
         var confirmedSpecial = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var specialLauncherAdded = AddSpecialAppRules(profile, paths, portableRoot, confirmedSpecial, log);
+        if (TrustFootprint(confirmedSpecial))
+        {
+            AddFootprintFolders(profile, paths, footprint, log);
+        }
+
         Deduplicate(profile, log);
         if (profile.Links.Count == 0 && profile.Batches.Count == 0 && !specialLauncherAdded)
         {
@@ -1510,10 +1520,12 @@ public static partial class AutoPortableBuilder
         ExportRegistry(profile, portableRoot, enrichedTokens, confirmedSpecial, log);
 
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
+        ApplyFootprintRegistry(profile, portableRoot, footprint, confirmedSpecial, log);
         Deduplicate(profile, log);
         CarryOverPreviousLinks(profile, portableRoot, log);
         // После особых правил: те переписывают PortablePreRun.bat целиком.
         WriteServicesPreRun(profile, portableRoot, log);
+        WriteRecipeExtras(profile, portableRoot, confirmedSpecial, log);
         var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
         log($"Служебный manifest записан: {configPath}");
         // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
@@ -1586,6 +1598,7 @@ public static partial class AutoPortableBuilder
         if (IsBattleState(profile, paths) && AddBattleStateRules(profile, paths, log)) { confirmed.Add("BattleState"); }
         if (IsVkPlay(profile, paths) && AddVkPlayRules(profile, paths, log)) { confirmed.Add("VKPlay"); }
         if (IsFourGame(profile, paths) && AddFourGameRules(profile, paths, log)) { confirmed.Add("4game"); }
+        ApplyGenericRecipes(profile, paths, confirmed, log);
 
         // После всех правил: те могут переписать PortablePreRun.bat целиком.
         AddLibraryPathBlocks(profile, paths, portableRoot, confirmed, log);
@@ -3917,6 +3930,8 @@ exit /b 0
                 ExportRegistryKey(profile, portableRoot, key, log);
             }
         }
+
+        ExportGenericRecipeRegistry(profile, confirmed, portableRoot, log);
     }
 
     private static void ExportRegistryKey(AppProfile profile, string portableRoot, string key, Action<string> log)
@@ -5040,6 +5055,8 @@ exit /b 0
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "ProgramFilesX86")
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ProgramData")
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Local")
+            // LocalLow — Unity-игры и HoYoverse держат там сейвы и настройки.
+            ?? TryMap(full, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow"), "LocalLow")
             ?? TryMap(full, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Roaming");
     }
 

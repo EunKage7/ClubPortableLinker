@@ -18,6 +18,9 @@ public interface IRegistryView
     object? Value(string key, string name);
 
     bool KeyExists(string key);
+
+    /// <summary>Имена значений ключа (пустое имя — значение «по умолчанию»). Нет ветки/доступа — пусто.</summary>
+    IReadOnlyList<string> ValueNames(string key);
 }
 
 // Ключи везде полные: «HKEY_LOCAL_MACHINE\SOFTWARE\…» (принимаются и короткие HKLM/HKCU).
@@ -65,6 +68,19 @@ public sealed class WindowsRegistryView : IRegistryView
         catch
         {
             return false;
+        }
+    }
+
+    public IReadOnlyList<string> ValueNames(string key)
+    {
+        try
+        {
+            using var sub = Open(key);
+            return sub?.GetValueNames() ?? [];
+        }
+        catch
+        {
+            return [];
         }
     }
 

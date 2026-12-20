@@ -545,6 +545,58 @@ public static class ModeDecider
         return verdict;
     }
 
+    // Лаунчер без рецепта и правила, но с папкой на этом ПК: режим по разведке (ProgramFootprint),
+    // а не слепое «full». Это всё ещё гипотеза — Verified=false, none без подтверждения не выбрать.
+    public static LauncherVerdict Explore(string name, string folder, InImageAnswer inImage, FootprintReport? report = null)
+    {
+        report ??= ProgramFootprint.Analyze(folder, name);
+        var mode = ParseMode(report.ModeGuess) ?? LauncherMode.Full;
+        var placement = Probe(folder);
+        var effective = placement == LauncherPlacement.GameDisk || inImage == InImageAnswer.Yes ? mode : LauncherMode.Full;
+        var verdict = new LauncherVerdict
+        {
+            Name = string.IsNullOrWhiteSpace(name) ? report.Product : name,
+            Folder = folder,
+            Placement = placement,
+            InImage = inImage,
+            Recommended = mode,
+            Effective = effective,
+            Reason = report.ModeWhy,
+            Source = "разведка программы на этом ПК (рецепта нет)",
+            AllowedModes = mode switch
+            {
+                LauncherMode.None => [LauncherMode.None, LauncherMode.Reg, LauncherMode.Full],
+                LauncherMode.Reg => [LauncherMode.Reg, LauncherMode.Full],
+                _ => [LauncherMode.Full]
+            },
+            Verified = mode == LauncherMode.Full,
+            ToVerify = "откатить C: и проверить, что программа запускается и видит свои игры"
+        };
+
+        if (mode != LauncherMode.Full)
+        {
+            verdict.Warnings.Add("Режим — догадка разведки, на откате не проверен.");
+        }
+
+        if (effective != mode)
+        {
+            verdict.Warnings.Add("Неизвестно, стоят ли лаунчеры в образе C:. Собираю полный — он работает в обоих случаях.");
+        }
+
+        var found = report.Folders.Count(f => f.Take) + report.Registry.Count(f => f.Take) + report.Protocols.Count + report.Services.Count;
+        verdict.Advice.Add($"Разведка нашла: папок {report.Folders.Count(f => f.Take)}, веток реестра {report.Registry.Count(f => f.Take)}, " +
+                           $"протоколов {report.Protocols.Count}, служб {report.Services.Count}, правил файрвола {report.Firewall.Count} — всё это войдёт в пакет.");
+        if (report.Libraries.Count > 0)
+        {
+            verdict.Advice.Add($"Путь к играм программа держит в {report.Libraries[0].Source} ({report.Libraries[0].Key}) — сейчас {report.Libraries[0].Value}.");
+        }
+
+        verdict.Advice.Add(found > 0
+            ? "Подробно и с причинами: --footprint \"<папка>\"; черновик рецепта: --footprint \"<папка>\" --write-recipe."
+            : "Собирайте полный пакет снимком (Шаг 1 → установка → Шаг 2).");
+        return verdict;
+    }
+
     private static LauncherVerdict Build(string name, string? id, KnownLauncher? launcher, LauncherRecipeInfo? recipe,
         string? folder, InImageAnswer inImage, Func<string?, LauncherPlacement> probe)
     {

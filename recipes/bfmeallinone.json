@@ -1,0 +1,95 @@
+{
+  "SchemaVersion": 2,
+  "Id": "bfmeallinone",
+  "Name": "BFME All in One",
+  "Hint": "Battle for Middle-earth — All in One Launcher",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Electron-лаунчер в профиле; сами игры BFME на игровом диске, но находятся по веткам EA Games в реестре (InstallPath, ergc) — после отката их нет.",
+  "AllowedModes": [
+    "reg",
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, Run.bat → лаунчер видит все три игры на D:, мультиплеер стартует?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "BFME"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "BFME All In One Launcher",
+          "bfme-all-in-one-launcher"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\BFME All In One Launcher"
+      },
+      {
+        "Dir": "%LOCALAPPDATA%\\Programs\\bfme-all-in-one-launcher"
+      },
+      {
+        "Dir": "%LOCALAPPDATA%\\Programs\\BFME All In One Launcher"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "сам лаунчер"
+    },
+    {
+      "Path": "%APPDATA%\\My Battle for Middle-earth Files",
+      "Why": "настройки BFME"
+    },
+    {
+      "Path": "%APPDATA%\\My Battle for Middle-earth(tm) II Files",
+      "Why": "настройки BFME II"
+    },
+    {
+      "Path": "%APPDATA%\\My The Lord of the Rings, The Rise of the Witch-king Files",
+      "Why": "настройки RotWK"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Electronic Arts\\EA Games\\The Battle for Middle-earth",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Electronic Arts\\Electronic Arts\\The Battle for Middle-earth II",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Electronic Arts\\The Battle for Middle-earth II",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Electronic Arts\\Electronic Arts\\The Lord of the Rings, The Rise of the Witch-king",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Electronic Arts\\The Lord of the Rings, The Rise of the Witch-king",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\lotrbfme2.exe"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Electronic Arts\\EA Games\\The Battle for Middle-earth",
+        "SOFTWARE\\Electronic Arts\\Electronic Arts\\The Battle for Middle-earth II",
+        "SOFTWARE\\Electronic Arts\\The Battle for Middle-earth II",
+        "SOFTWARE\\Electronic Arts\\Electronic Arts\\The Lord of the Rings, The Rise of the Witch-king",
+        "SOFTWARE\\Electronic Arts\\The Lord of the Rings, The Rise of the Witch-king",
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\lotrbfme2.exe"
+      ],
+      "Markers": [
+        "BFME",
+        "Middle-earth"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Ветки игр — по разбору лаунчеров BFME (zanevaniperen.com/kb/0009-bfme-launchers): BFME — InstallPath и ergc в EA Games; BFME2/RotWK — пути из gi.dat (GameRegPath/InstallerRegPath); RotWK ещё App Paths\\lotrbfme2.exe. LAN-игра требует разрешения файрвола — разведка переносит его правила. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

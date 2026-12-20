@@ -81,7 +81,7 @@ public static class LauncherCatalog
         new("Roblox", "Roblox Player (RobloxPlayerBeta.exe)", [PF("Roblox"), PFx86("Roblox"), LAD("Roblox")],
             "Путь проверен. Плеер в Versions\\version-<hash> — Run.bat сам берёт свежую папку после обновления. Закройте Roblox перед сборкой."),
         new("Discord", "Discord (Squirrel, Discord.exe)", [LAD("Discord")],
-            "Путь проверен. Вход в аккаунт — в %APPDATA%\\discord, едет в пакете. Обновляется сам (app-<версия>), запускается стаб Discord.exe. Где Discord режут — нужен обход блокировки отдельно."),
+            "Путь проверен. Сессия входа (%APPDATA%\\discord\\Local Storage и т.п.) стирается при старте пакета — каждый гость входит сам. Обновляется сам (app-<версия>), запускается стаб Discord.exe. Где Discord режут — нужен обход блокировки отдельно."),
         new("Arizona Games Launcher", "Arizona / Родина RP (Electron)", [LAD("Programs", "Arizona Games Launcher"), APD("arizona-launcher")],
             "Путь проверен. Аккаунт и путь к игре — %APPDATA%\\arizona-launcher. Клиент в bin\\<проект> после распаковки не нужен (11 ГБ). Игру держите на игровом диске."),
         new("ICCup", "ICCup Launcher (StarCraft/WarCraft III)", [PFx86("ICCup", "Launcher"), PFx86("ICCup"), PF("ICCup")],

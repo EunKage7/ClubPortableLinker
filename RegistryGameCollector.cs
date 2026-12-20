@@ -238,6 +238,25 @@ public static partial class RegistryGameCollector
 
         ConfigStore.SavePackage(portableRoot, config);
 
+        // Способ Б: по захваченным играм выучить, как лаунчер регистрирует игры, — дальше
+        // --sync-games и --serve подхватывают новые сами. Только для лаунчеров без рецепта
+        // игр: у Ubisoft/EA/Battle.net схема уже описана рецептом.
+        if (exported > 0 && PlatformGameScanner.RecipesOfProfile(profile, RecipeStore.All.Where(r =>
+                r.Games?.Discovery is "registry" or "files")).Count == 0)
+        {
+            try
+            {
+                foreach (var note in LearnedGames.Learn(profile, portableRoot, log).Notes)
+                {
+                    log("Схема игр: " + note);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                log($"Схему игр выучить не удалось: {ex.Message}");
+            }
+        }
+
         // Захват меняет манифест (добавляется GameModule со своими reg-файлами) и сами .reg —
         // ровно то, что закрывает integrity.json. Без пересчёта СВОЙ ЖЕ захват ломал проверку:
         // сразу после успешного --reg-capture verify давал «VERIFY FAIL: integrity_mismatch,

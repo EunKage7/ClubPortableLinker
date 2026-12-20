@@ -43,6 +43,22 @@ public static partial class Cli
                 return RunDecide(args, output);
             }
 
+            // Незнакомая программа: разведка, выученная схема игр, знания PortableApps (Cli.Footprint.cs).
+            if (args.Contains("--footprint", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunFootprint(args, output);
+            }
+
+            if (args.Contains("--learn-games", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunLearnGames(args, output);
+            }
+
+            if (args.Contains("--import-paf", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunImportPaf(args, output);
+            }
+
             if (args.Contains("--auto-folder", StringComparer.OrdinalIgnoreCase))
             {
                 var sourceFolder = ValueAfter(args, "--source")
@@ -1287,7 +1303,8 @@ public static partial class Cli
         "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
         "--decide", "--all", "--in-image", "--strict",
-        "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full"
+        "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full",
+        "--footprint", "--write-recipe", "--learn-games", "--import-paf", "--installed"
     };
 
     private static void ValidateKnownFlags(string[] args)
@@ -1363,6 +1380,11 @@ public static partial class Cli
             {
                 output.WriteLine($"«{query}» подходит к нескольким лаунчерам: {string.Join(", ", candidates)}. Уточните имя.");
                 return 2;
+            }
+            else if (Directory.Exists(query))
+            {
+                // Не имя, а папка незнакомой программы — разведка вместо слепого «full».
+                verdicts.Add(ModeDecider.Explore(Path.GetFileName(query.TrimEnd('\\')), query, inImage));
             }
             else
             {
@@ -1543,6 +1565,15 @@ public static partial class Cli
         output.WriteLine("    --silent                тихая установка (MSI/NSIS/Inno), --first-run-wait N  сколько ждать на первом запуске");
         output.WriteLine("    --yes                   без вопросов (ответы по умолчанию), --full  собрать полный даже при вердикте «не нужен»");
         output.WriteLine("    --no-first-run, --no-drill, --in-image yes|no, --json;  код 0 = готово или пакет не нужен, 2 = проблемы");
+        output.WriteLine();
+        output.WriteLine("  --- незнакомая программа: линкер разбирается сам ---");
+        output.WriteLine(@"  ClubPortableLinker.exe --footprint ""C:\Program Files\HoYoPlay""   (что ей принадлежит и почему: папки, реестр, протоколы,");
+        output.WriteLine(@"        службы, файрвол, где путь к играм, догадка режима; --json; --write-recipe — черновик recipes\<id>.json)");
+        output.WriteLine(@"  ClubPortableLinker.exe --decide ""C:\Program Files\Незнакомая""   (вердикт по разведке, а не слепое «полный»)");
+        output.WriteLine(@"  ClubPortableLinker.exe --learn-games --package ""D:\Programs\Лаунчер""   (по захваченной игре выучить, как лаунчер");
+        output.WriteLine("        регистрирует игры; дальше новые подхватит --sync-games/--serve. Первая игра — --reg-snapshot + --reg-capture)");
+        output.WriteLine(@"  ClubPortableLinker.exe --import-paf ""X:\PortableApps\FooPortable"" --installed ""C:\Program Files\Foo""");
+        output.WriteLine(@"        (папки и ветки из launcher.ini PortableApps.com → profiles\Foo.json)");
         output.WriteLine();
         output.WriteLine("  ClubPortableLinker.exe --init --config profiles.json");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files\\Epic Games\" --destination \"E:\\Programs\\Epic\" --name Epic");
