@@ -59,6 +59,21 @@ public class GameBindingTests
     }
 
     [Fact]
+    public void Ea_game_is_not_taken_by_package_with_appdata_link()
+    {
+        // Найдено сверкой старого и нового exe на живых пакетах (20.12): прежнее сравнение по
+        // словам брало из «EA App» слово «App» и находило его в «AppData» ссылок пакета, так что
+        // Apex Legends считалась игрой пакетов Ubisoft, Battle.net и Epic. С --apply её ветка
+        // Respawn\Apex уехала бы в чужой пакет.
+        var ubisoft = Package("Ubisoft",
+            @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher",
+            @"%LOCALAPPDATA%\Ubisoft Game Launcher");
+        var apex = new DiscoveredGame("EA App", "Apex Legends", @"D:\Games\Apex", "194908", "тест", [], "ea");
+
+        Assert.False(GameRegistrar.BelongsToPackage(ubisoft, apex, RecipeStore.BuiltIn));
+    }
+
+    [Fact]
     public void Epic_game_found_on_disk_counts_as_file_based()
     {
         // Раньше это держалось на строке «Epic Games» в списке FileBasedPlatforms.
