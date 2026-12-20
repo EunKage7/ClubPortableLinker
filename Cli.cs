@@ -324,6 +324,30 @@ public static class Cli
                 return 0;
             }
 
+            // Рецепты лаунчеров: что вшито, что перекрыл оператор, что отклонено и почему.
+            // Код 2 — есть отклонённые файлы (опечатка или опасный ключ реестра).
+            if (args.Contains("--check-recipes", StringComparer.OrdinalIgnoreCase))
+            {
+                output.WriteLine($"Рецепты оператора: {RecipeStore.OperatorRoot}");
+                var problems = new List<string>();
+                var recipes = RecipeStore.Load(problems.Add);
+                foreach (var recipe in recipes)
+                {
+                    var source = recipe.BuiltIn ? "встроен" : Path.GetFileName(recipe.SourceFile);
+                    var verified = recipe.Verified?.Mode is { Length: > 0 } ? "проверен на откате" : "не проверен на откате";
+                    output.WriteLine($"  {recipe.Id,-12} {recipe.Name} — режим {recipe.Mode} ({verified}), {source}");
+                }
+
+                foreach (var problem in problems)
+                {
+                    output.WriteLine("  ! " + problem);
+                }
+
+                var rejected = problems.Count(p => p.Contains("пропущен", StringComparison.Ordinal));
+                output.WriteLine(rejected == 0 ? $"Рецептов: {recipes.Count}, все годны." : $"Рецептов: {recipes.Count}, отклонено файлов: {rejected}.");
+                return rejected == 0 ? 0 : 2;
+            }
+
             // Выгрузить заготовку профиля из собранного пакета — чтобы править файлом, а не кодом.
             if (args.Contains("--export-profile", StringComparer.OrdinalIgnoreCase))
             {
@@ -1090,7 +1114,7 @@ public static class Cli
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
         "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
-        "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
+        "--profiles", "--check-recipes", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
@@ -1227,6 +1251,7 @@ public static class Cli
         output.WriteLine(@"  ClubPortableLinker.exe --adopt-orphans --package ""D:\Programs\Epic"" --apply   (ссылки в пакет, которых нет в манифесте: живые взять, мёртвые снять)");
         output.WriteLine(@"  ClubPortableLinker.exe --audit-ready --package ""D:\Programs\RAGEMP""   (хватит ли пакету библиотек на ЧИСТОМ ПК; код 2 = не хватит)");
         output.WriteLine(@"  ClubPortableLinker.exe --profiles                                       (профили-файлы из папки profiles рядом с exe)");
+        output.WriteLine(@"  ClubPortableLinker.exe --check-recipes                                  (рецепты лаунчеров: встроенные и из recipes рядом с exe; код 2 = есть отклонённые)");
         output.WriteLine(@"  ClubPortableLinker.exe --export-profile --package ""D:\Programs\MyApp""  (выгрузить рецепт пакета в файл — правится без пересборки)");
         output.WriteLine();
         output.WriteLine("Ежедневное обслуживание сервера (одна команда на все пакеты):");

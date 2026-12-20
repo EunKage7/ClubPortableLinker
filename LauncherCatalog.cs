@@ -39,14 +39,23 @@ public static class LauncherCatalog
     private static string LAD(params string[] parts) =>
         Path.Combine(new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) }.Concat(parts).ToArray());
 
+    // Платформа, описанная рецептом (recipes/<id>.json): имя, подсказка, папки установки и
+    // маркер берутся из рецепта, а не из этого списка.
+    private static KnownLauncher FromRecipe(string id)
+    {
+        var recipe = RecipeStore.Require(id);
+        var marker = recipe.Detect.Install.Select(i => i.Marker).FirstOrDefault(m => !string.IsNullOrWhiteSpace(m)) ?? "";
+        return new KnownLauncher(recipe.Name, recipe.Hint, AutoPortableBuilder.RecipeInstallDirs(recipe), recipe.Notes, marker);
+    }
+
     // Полный список изученных платформ. Порядок — как удобно видеть в окне.
     public static IReadOnlyList<KnownLauncher> All { get; } =
     [
         new("Steam", "Valve Steam (steam.exe)", [PFx86("Steam"), PF("Steam")]),
-        new("Epic", "Epic Games Launcher", [PF("Epic Games"), PFx86("Epic Games")]),
-        new("Battle.net", "Blizzard Battle.net", [PFx86("Battle.net"), PF("Battle.net")]),
-        new("EA App", "EA Desktop (бывш. Origin)", [PF("Electronic Arts", "EA Desktop"), PFx86("Electronic Arts", "EA Desktop")]),
-        new("Ubisoft Connect", "Ubisoft Connect (Uplay)", [PFx86("Ubisoft", "Ubisoft Game Launcher"), PF("Ubisoft", "Ubisoft Game Launcher")]),
+        FromRecipe("epic"),
+        FromRecipe("battlenet"),
+        FromRecipe("ea"),
+        FromRecipe("ubisoft"),
         new("GOG Galaxy", "GOG Galaxy (GalaxyClient.exe)", [PFx86("GOG Galaxy"), PF("GOG Galaxy")]),
         new("Rockstar Games", "Rockstar Games Launcher", [PF("Rockstar Games", "Launcher"), PFx86("Rockstar Games", "Launcher")]),
         new("Riot Client", "Riot Games (Valorant/LoL)", [PF("Riot Games"), PFx86("Riot Games")]),

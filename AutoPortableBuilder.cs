@@ -1574,11 +1574,11 @@ public static partial class AutoPortableBuilder
         if (IsSteam(profile, paths) && AddSteamRules(profile, paths, log)) { confirmed.Add("Steam"); }
         if (IsRiot(profile, paths) && AddRiotRules(profile, paths, log)) { confirmed.Add("Riot"); }
         if (IsFaceit(profile, paths) && AddFaceitRules(profile, paths, log)) { confirmed.Add("FACEIT"); }
-        if (IsEpic(profile, paths) && AddEpicRules(profile, paths, log)) { confirmed.Add("Epic"); }
+        ApplyRecipe("epic", profile, paths, confirmed, log);
         if (IsDaVinci(profile, paths) && AddDaVinciRules(profile, paths, log)) { confirmed.Add("DaVinci"); }
-        if (IsBattleNet(profile, paths) && AddBattleNetRules(profile, paths, log)) { confirmed.Add("BattleNet"); }
-        if (IsEa(profile, paths) && AddEaRules(profile, paths, log)) { confirmed.Add("EA"); }
-        if (IsUbisoft(profile, paths) && AddUbisoftRules(profile, paths, log)) { confirmed.Add("Ubisoft"); }
+        ApplyRecipe("battlenet", profile, paths, confirmed, log);
+        ApplyRecipe("ea", profile, paths, confirmed, log);
+        ApplyRecipe("ubisoft", profile, paths, confirmed, log);
         if (IsGog(profile, paths) && AddGogRules(profile, paths, log)) { confirmed.Add("GOG"); }
         if (IsRockstar(profile, paths) && AddRockstarRules(profile, paths, log)) { confirmed.Add("Rockstar"); }
         if (IsWargaming(profile, paths) && AddWargamingRules(profile, paths, log)) { confirmed.Add("Wargaming"); }
@@ -1590,48 +1590,6 @@ public static partial class AutoPortableBuilder
         // После всех правил: те могут переписать PortablePreRun.bat целиком.
         AddLibraryPathBlocks(profile, paths, portableRoot, confirmed, log);
         return confirmed.Count > 0;
-    }
-
-    // Epic Games Launcher: вся папка «Epic Games» (с установленными в ней играми) +
-    // данные лаунчера + запуск EpicGamesLauncher.exe.
-    private static bool AddEpicRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
-    {
-        var epicExe = FindNamedExe(profile, paths, "EpicGamesLauncher.exe",
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Epic Games"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Epic Games")
-        ]);
-
-        if (string.IsNullOrWhiteSpace(epicExe))
-        {
-            return false;
-        }
-
-        var epicRoot = FindParentDirectoryNamed(epicExe, "Epic Games") ?? Path.GetDirectoryName(epicExe) ?? "";
-        AddKnownDirectoryLink(profile, epicRoot, log); // вся папка Epic Games — игры внутри едут вместе
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Epic"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EpicGamesLauncher"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UnrealEngine"), log);
-
-        // Epic Online Services — отдельный redist/сервис. Без него EOS-игры (Fortnite
-        // и т.п.) на бездиске доустанавливают EOS при КАЖДОМ старте (C: откатывается).
-        // Кладём его состояние на game-disk junction'ом. Common Files физически лежит
-        // внутри Program Files, поэтому маппится через корень ProgramFiles/ProgramFilesX86.
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Epic Online Services"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86), "Epic Online Services"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "EpicOnlineServices"), log);
-
-        profile.Batches.Add(new BatchRule
-        {
-            Name = "Epic",
-            Path = @"{portableRoot}\Run.bat",
-            TargetExe = epicExe,
-            Arguments = "%*",
-            WorkingDirectory = Path.GetDirectoryName(epicExe) ?? epicRoot
-        });
-
-        log("Epic Games: ссылки (папка лаунчера с играми, ProgramData\\Epic, LocalAppData, Epic Online Services) и запуск через Run.bat.");
-        return true;
     }
 
     // DaVinci Resolve (Blackmagic Design): вся папка Blackmagic Design (с Resolve и
@@ -1679,115 +1637,6 @@ public static partial class AutoPortableBuilder
                                  path.Contains("DaVinci Resolve", StringComparison.OrdinalIgnoreCase))
             || profile.Links.Any(link => link.Source.Contains("Blackmagic Design", StringComparison.OrdinalIgnoreCase) ||
                                          link.Source.Contains("DaVinci Resolve", StringComparison.OrdinalIgnoreCase));
-    }
-
-    // Battle.net (Blizzard): папка лаунчера + конфиги (в Blizzard Entertainment лежит
-    // список игр и их пути) + запуск Battle.net.exe.
-    private static bool AddBattleNetRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
-    {
-        var bnetExe = FindNamedExe(profile, paths, "Battle.net.exe",
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Battle.net"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Battle.net")
-        ]);
-
-        if (string.IsNullOrWhiteSpace(bnetExe))
-        {
-            return false;
-        }
-
-        var bnetRoot = Path.GetDirectoryName(bnetExe) ?? "";
-        AddKnownDirectoryLink(profile, bnetRoot, log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Battle.net"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Blizzard Entertainment"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Battle.net"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Battle.net"), log);
-
-        profile.Batches.Add(new BatchRule
-        {
-            Name = "Battle.net",
-            Path = @"{portableRoot}\Run.bat",
-            TargetExe = bnetExe,
-            Arguments = "%*",
-            WorkingDirectory = bnetRoot
-        });
-
-        log("Battle.net: ссылки (лаунчер + конфиги Blizzard) и запуск. Игры в отдельных папках Program Files добавьте вручную, если нужны.");
-        return true;
-    }
-
-    // EA App (бывший Origin): EA Desktop + данные + папка игр EA Games + запуск EADesktop.exe.
-    private static bool AddEaRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
-    {
-        var eaExe = FindNamedExe(profile, paths, "EADesktop.exe",
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Electronic Arts", "EA Desktop"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Electronic Arts", "EA Desktop")
-        ]);
-
-        if (string.IsNullOrWhiteSpace(eaExe))
-        {
-            return false;
-        }
-
-        var eaRoot = FindParentDirectoryNamed(eaExe, "EA Desktop") ?? Path.GetDirectoryName(eaExe) ?? "";
-        AddKnownDirectoryLink(profile, eaRoot, log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "EA Desktop"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Electronic Arts"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Electronic Arts"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EA Games"), log);
-
-        profile.Batches.Add(new BatchRule
-        {
-            Name = "EA",
-            Path = @"{portableRoot}\Run.bat",
-            TargetExe = eaExe,
-            Arguments = "%*",
-            WorkingDirectory = Path.GetDirectoryName(eaExe) ?? eaRoot
-        });
-
-        log("EA App: ссылки (EA Desktop + Electronic Arts + EA Games) и запуск через Run.bat.");
-        return true;
-    }
-
-    // Ubisoft Connect (бывший Uplay): папка лаунчера + кэш/сейвы в LocalAppData + запуск UbisoftConnect.exe.
-    private static bool AddUbisoftRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
-    {
-        var ubiRoots = new[]
-        {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Ubisoft", "Ubisoft Game Launcher"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Ubisoft", "Ubisoft Game Launcher")
-        };
-
-        var ubiExe = FindNamedExe(profile, paths, "UbisoftConnect.exe", ubiRoots)
-            ?? FindNamedExe(profile, paths, "upc.exe", ubiRoots);
-
-        if (string.IsNullOrWhiteSpace(ubiExe))
-        {
-            return false;
-        }
-
-        var ubiRoot = FindParentDirectoryNamed(ubiExe, "Ubisoft Game Launcher") ?? Path.GetDirectoryName(ubiExe) ?? "";
-        AddKnownDirectoryLink(profile, ubiRoot, log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ubisoft Game Launcher"), log);
-        // ProgramData\Ubisoft — общий для всех пользователей список установленных файлов и
-        // кэш статистики. Без него лаунчер на старте пишет в лог «Failed to create temporary
-        // installed files … Installed_files_temp.txt, 3» и «Post patching operations have
-        // failed» (видно живьём), а на бездисковом клиенте эта папка ещё и обнуляется
-        // откатом образа. Папки нет — AddKnownDirectoryLink просто пропустит.
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Ubisoft"), log);
-
-        profile.Batches.Add(new BatchRule
-        {
-            Name = "Ubisoft Connect",
-            Path = @"{portableRoot}\Run.bat",
-            TargetExe = ubiExe,
-            Arguments = "%*",
-            WorkingDirectory = Path.GetDirectoryName(ubiExe) ?? ubiRoot
-        });
-
-        log("Ubisoft Connect: ссылки (лаунчер + LocalAppData) и запуск через Run.bat. InstallDir восстанавливается из reg.");
-        return true;
     }
 
     // GOG Galaxy: папка лаунчера + конфиг/база в ProgramData\GOG.com + запуск GalaxyClient.exe.
@@ -3427,52 +3276,6 @@ exit /b 0
                                          link.Target.Contains("FACEIT", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsEpic(AppProfile profile, IEnumerable<string> paths)
-    {
-        // «Epic Games», а не голое «Epic»: иначе мод/игра со словом Epic в названии
-        // (EpicLoot, Epic Battle Fantasy) на ПК с установленным Epic подтверждала бы
-        // Epic и утаскивала весь реальный каталог Epic Games в чужой пакет.
-        return profile.Name.Equals("Epic", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.StartsWith("Epic Games", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("Epic Games", StringComparison.OrdinalIgnoreCase) ||
-                                 path.Contains("EpicGamesLauncher", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("Epic Games", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Source.Contains("EpicGamesLauncher", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static bool IsBattleNet(AppProfile profile, IEnumerable<string> paths)
-    {
-        // «Battle.net», а не голое «Battle»: пакет «Battlefield» подтверждал Battle.net
-        // и утаскивал установленный Battle.net с машины в чужой пакет.
-        return profile.Name.Contains("Battle.net", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Blizzard", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("Battle.net", StringComparison.OrdinalIgnoreCase) ||
-                                 path.Contains("Blizzard Entertainment", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("Battle.net", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Source.Contains("Blizzard Entertainment", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static bool IsEa(AppProfile profile, IEnumerable<string> paths)
-    {
-        // «Origin» — только целым словом: Contains ловил «Assassin's Creed Origins» и уносил
-        // всю установку EA App в пакет игры Ubisoft.
-        return profile.Name.Equals("EA", StringComparison.OrdinalIgnoreCase)
-            || MatchesAppName(profile.Name, "EA App", "EA Desktop", "Origin", "Electronic Arts")
-            || paths.Any(path => HasPathSegment(path, "EA Desktop") ||
-                                 HasPathSegment(path, "Electronic Arts"))
-            || profile.Links.Any(link => HasPathSegment(link.Source, "EA Desktop") ||
-                                         HasPathSegment(link.Source, "Electronic Arts"));
-    }
-
-    private static bool IsUbisoft(AppProfile profile, IEnumerable<string> paths)
-    {
-        return profile.Name.Contains("Ubisoft", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Uplay", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("Ubisoft", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("Ubisoft", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Target.Contains("Ubisoft", StringComparison.OrdinalIgnoreCase));
-    }
-
     private static bool IsGog(AppProfile profile, IEnumerable<string> paths)
     {
         return profile.Name.Contains("GOG", StringComparison.OrdinalIgnoreCase)
@@ -3964,18 +3767,7 @@ exit /b 0
             }
         }
 
-        if (confirmed.Contains("Epic"))
-        {
-            foreach (var key in new[]
-            {
-                @"HKEY_CURRENT_USER\SOFTWARE\Epic Games",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Epic Games",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Epic Games"
-            })
-            {
-                ExportRegistryKey(profile, portableRoot, key, log);
-            }
-        }
+        ExportRecipeRegistry("epic", profile, confirmed, portableRoot, log);
 
         if (confirmed.Contains("LoadingBay"))
         {
@@ -4010,33 +3802,9 @@ exit /b 0
             }
         }
 
-        if (confirmed.Contains("BattleNet"))
-        {
-            foreach (var key in new[]
-            {
-                @"HKEY_CURRENT_USER\SOFTWARE\Blizzard Entertainment",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Blizzard Entertainment",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Blizzard Entertainment"
-            })
-            {
-                ExportRegistryKey(profile, portableRoot, key, log);
-            }
-        }
+        ExportRecipeRegistry("battlenet", profile, confirmed, portableRoot, log);
 
-        if (confirmed.Contains("EA"))
-        {
-            foreach (var key in new[]
-            {
-                @"HKEY_CURRENT_USER\SOFTWARE\Electronic Arts",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Electronic Arts",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Electronic Arts",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\EA Games",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Origin"
-            })
-            {
-                ExportRegistryKey(profile, portableRoot, key, log);
-            }
-        }
+        ExportRecipeRegistry("ea", profile, confirmed, portableRoot, log);
 
         if (confirmed.Contains("Steam"))
         {
@@ -4052,19 +3820,7 @@ exit /b 0
             }
         }
 
-        if (confirmed.Contains("Ubisoft"))
-        {
-            // Ubisoft\Launcher → InstallDir; без него Connect «теряет» себя после переобраза.
-            foreach (var key in new[]
-            {
-                @"HKEY_CURRENT_USER\SOFTWARE\Ubisoft",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Ubisoft"
-            })
-            {
-                ExportRegistryKey(profile, portableRoot, key, log);
-            }
-        }
+        ExportRecipeRegistry("ubisoft", profile, confirmed, portableRoot, log);
 
         if (confirmed.Contains("GOG"))
         {

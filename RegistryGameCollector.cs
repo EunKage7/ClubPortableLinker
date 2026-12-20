@@ -901,16 +901,23 @@ public static partial class RegistryGameCollector
     // к ЭТОМУ пакету. Раньше вайтлист был безусловным: Steam, работающий в фоне во
     // время захвата игры Ubisoft, постоянно меняет HKCU\Software\Valve\Steam — его
     // ключи попадали в diff и экспортировались в пакет Ubisoft (кросс-контаминация).
-    private static readonly (string[] Prefixes, string[] Markers)[] LauncherVendorBranches =
+    // Ветки платформ с рецептом (Ubisoft, EA, Battle.net, Epic) — из Registry.Owns рецептов.
+    // Префиксы разных вендоров не пересекаются, поэтому порядок списка не важен.
+    private static readonly Lazy<(string[] Prefixes, string[] Markers)[]> LauncherVendorBranchesLazy = new(() =>
+        RecipeStore.All
+            .Where(r => r.Registry.Owns.Prefixes.Count > 0)
+            .Select(r => (r.Registry.Owns.Prefixes.ToArray(), r.Registry.Owns.Markers.ToArray()))
+            .Concat(HardcodedVendorBranches)
+            .ToArray());
+
+    private static (string[] Prefixes, string[] Markers)[] LauncherVendorBranches => LauncherVendorBranchesLazy.Value;
+
+    private static readonly (string[] Prefixes, string[] Markers)[] HardcodedVendorBranches =
     [
-        (["SOFTWARE\\Epic Games"], ["Epic"]),
-        (["SOFTWARE\\Electronic Arts", "SOFTWARE\\EA Games", "SOFTWARE\\Origin"], ["EA", "Electronic Arts", "Origin"]),
         (["SOFTWARE\\Roberts Space Industries", "SOFTWARE\\Cloud Imperium Games"], ["RSI", "Star Citizen", "Roberts", "Cloud Imperium"]),
         (["SOFTWARE\\RAGE-MP"], ["RAGE"]),
         (["SOFTWARE\\Valve\\Steam"], ["Steam"]),
-        (["SOFTWARE\\Ubisoft"], ["Ubisoft", "Uplay"]),
         (["SOFTWARE\\GOG.com"], ["GOG"]),
-        (["SOFTWARE\\Blizzard Entertainment"], ["Battle.net", "Blizzard"]),
         (["SOFTWARE\\Rockstar Games"], ["Rockstar"]),
         (["SOFTWARE\\Wargaming.net"], ["Wargaming"]),
         (["SOFTWARE\\Lesta"], ["Lesta"]),

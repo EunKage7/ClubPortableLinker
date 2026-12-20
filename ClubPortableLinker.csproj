@@ -30,6 +30,11 @@
          Раньше GUIDE.md и README.md копировались рядом с exe: файлы терялись при переносе
          exe на другой сервер, а открывались «Блокнотом» голой разметкой. -->
     <EmbeddedResource Include="GUIDE.md" LogicalName="ClubPortableLinker.GUIDE.md" />
+    <!-- Рецепты лаунчеров (recipes/<id>.json) и их скрипты библиотек вшиты в exe: потеряли папку
+         рядом с exe — встроенные рецепты всё равно работают. Свой рецепт оператор кладёт в
+         recipes\ рядом с exe (тот же Id перекрывает встроенный, свой .ps1 — нельзя). -->
+    <EmbeddedResource Include="recipes\*.json" LogicalName="ClubPortableLinker.recipes.%(Filename).json" />
+    <EmbeddedResource Include="recipes\*.ps1" LogicalName="ClubPortableLinker.recipes.%(Filename).ps1" />
     <!-- Обёртка для скриптов: cmd.exe дожидается GUI-процесса и возвращает его код выхода
          (PowerShell при прямом вызове exe не ждёт и не отдаёт $LASTEXITCODE). -->
     <None Include="cpl.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

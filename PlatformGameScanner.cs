@@ -186,28 +186,22 @@ public static class PlatformGameScanner
     {
         yield return platform;
 
+        // Синонимы платформ с рецептом (Ubisoft, EA, Battle.net, Epic) — из recipes/<id>.json.
+        if (RecipeStore.ByName(platform) is { } recipe)
+        {
+            foreach (var alias in recipe.Aliases)
+            {
+                yield return alias;
+            }
+
+            yield break;
+        }
+
         switch (platform)
         {
-            case "Ubisoft Connect":
-                yield return "Ubisoft";
-                yield return "Uplay";
-                yield return "UbisoftConnect";
-                break;
-            case "Battle.net":
-                yield return "Battlenet";
-                yield return "Blizzard";
-                break;
-            case "EA App":
-                yield return "EA";
-                yield return "EADesktop";
-                yield return "Origin";
-                break;
             case "GOG Galaxy":
                 yield return "GOG";
                 yield return "Galaxy";
-                break;
-            case "Epic":
-                yield return "EpicGames";
                 break;
         }
     }
