@@ -35,6 +35,11 @@ public sealed class LinkerSettings
     // CLI берёт --in-image, без ответа собирается полный с предупреждением.
     public string LaunchersInImage { get; set; } = "unknown";
 
+    // Эффекты нового окна (звёзды, кометы, солнце, плавные появления). Переключаются в визитке
+    // ZAKAT. По умолчанию включены — системную «анимацию Windows» не слушаем: на серверных
+    // образах она выключена, и эффекты пропадали без объяснений.
+    public bool Effects { get; set; } = true;
+
     private static string SettingsPath =>
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
