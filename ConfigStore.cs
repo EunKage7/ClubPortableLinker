@@ -309,6 +309,8 @@ public static class ConfigStore
             if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { } }
         }
 
+        // Манифест записали мы сами — его сумма в контроле целостности должна это знать.
+        PackageIntegrity.RefreshEntry(root, manifestPath);
         return manifestPath;
     }
 

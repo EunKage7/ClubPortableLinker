@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly TaskCompletionSource _firstScan = new();
     private readonly WizardView _wizard;
     private readonly LaunchersView _launchers;
+    private readonly PackageCard _card;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -65,6 +66,10 @@ public partial class MainWindow : Window
         _launchers.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _launchers.PortRequested += folder => { ShowSection("wizard"); _wizard.Prepare(folder); };
         LaunchersHost.Content = _launchers;
+        _card = new PackageCard(_lib);
+        _card.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
+        _card.CloseRequested += CloseDrawer;
+        DrawerContent.Content = _card;
         Closing += OnClosingWindow;
 
         BuildNav();
@@ -218,7 +223,7 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape)
         {
             if (AboutHost.Visibility == Visibility.Visible) { AboutHost.Visibility = Visibility.Collapsed; e.Handled = true; }
-            else if (DrawerHost.Visibility == Visibility.Visible) { CloseDrawer(); e.Handled = true; }
+            else if (DrawerHost.Visibility == Visibility.Visible) { if (!_card.HandleEscape()) CloseDrawer(); e.Handled = true; }
         }
         else if (e.Key == Key.F1)
         {
@@ -280,7 +285,12 @@ public partial class MainWindow : Window
     // Для снимка окна: открыть карточку первого пакета или визитку без мыши.
     internal void ShowForShot(string what)
     {
-        if (what == "drawer" && _lib.Items.FirstOrDefault() is { } first) OpenDrawer(first);
+        if (what.StartsWith("drawer", StringComparison.Ordinal) && _lib.Items.FirstOrDefault() is { } first)
+        {
+            // drawer, drawer-games, drawer-actions — карточка первого пакета на нужной вкладке
+            OpenDrawer(first);
+            _card.ShowTab(what switch { "drawer-games" => "games", "drawer-actions" => "actions", _ => "overview" });
+        }
         else if (what == "about") Zakat_Click(this, new RoutedEventArgs());
         else if (what is "health" or "launchers" or "journal" or "wizard") ShowSection(what);
     }
@@ -564,7 +574,7 @@ public partial class MainWindow : Window
             {
                 VerifyAllButton.Content = $"Проверяю {i + 1} из {all.Count}…";
                 await _lib.VerifyAsync(all[i]);
-                if (_selected == all[i]) FillDrawer(all[i]);
+                if (_selected == all[i]) _card.Refresh();
             }
         }
         finally
@@ -579,6 +589,13 @@ public partial class MainWindow : Window
     private void Tile_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: PackageItem item }) OpenDrawer(item);
+    }
+
+    // Иконка папки на плитке: Проводник сразу, карточку не открываем.
+    private void TileFolder_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: PackageItem item }) _card.OpenInExplorer(item.Path);
     }
 
     // Плитки появляются лесенкой: каждая следующая на 40 мс позже, с подъёмом и проявлением.
@@ -638,7 +655,7 @@ public partial class MainWindow : Window
         if (_selected is not null) _selected.PropertyChanged -= SelectedChanged;
         _selected = item;
         item.PropertyChanged += SelectedChanged;
-        FillDrawer(item);
+        _card.Show(item);
         DrawerHost.Visibility = Visibility.Visible;
         if (!Motion.On) return;
         DrawerBackdrop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
@@ -648,6 +665,9 @@ public partial class MainWindow : Window
 
     private void CloseDrawer()
     {
+        // Операция в карточке идёт в фоне и закончится сама; карточку можно закрыть,
+        // вывод останется в «Журнале».
+        _card.HandleEscape();
         DrawerHost.Visibility = Visibility.Collapsed;
         if (_selected is not null) _selected.PropertyChanged -= SelectedChanged;
         _selected = null;
@@ -656,134 +676,10 @@ public partial class MainWindow : Window
     // Манифест и размер дочитываются в фоне: карточка обновляется, пока открыта.
     private void SelectedChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is PackageItem item && item == _selected) FillDrawer(item);
+        if (sender is PackageItem item && item == _selected) _card.Refresh();
     }
-
-    private void CloseDrawer_Click(object sender, RoutedEventArgs e) => CloseDrawer();
 
     private void DrawerBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => CloseDrawer();
-
-    private void FillDrawer(PackageItem item)
-    {
-        DIcon.Background = item.IconBrush;
-        DMono.Text = item.Mono;
-        DName.Text = item.Name;
-        DSub.Text = $"{item.ModeLabel}, {item.Path}";
-        DStatus.Text = item.StatusLabel;
-        DExplain.Text = item.LoadError is null ? item.Explain : "Манифест пакета не читается: " + item.LoadError;
-        DChecked.Text = "Проверка: " + item.CheckedText;
-        (DState.Background, DState.BorderBrush, DStatus.Foreground) = item.Status switch
-        {
-            TileStatus.Broken => ((Brush)new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0x6B, 0x81)), (Brush)FindResource("Rose"), (Brush)FindResource("Rose")),
-            TileStatus.Check => (new SolidColorBrush(Color.FromArgb(0x0A, 0xFF, 0xB8, 0x6B)), (Brush)FindResource("Amber"), (Brush)FindResource("Amber")),
-            TileStatus.Busy => (new SolidColorBrush(Color.FromArgb(0x12, 0xB4, 0x8C, 0xFF)), (Brush)FindResource("Violet"), (Brush)FindResource("Violet")),
-            _ => ((Brush)FindResource("Surface2"), (Brush)FindResource("Line"), (Brush)FindResource("Text"))
-        };
-        DVerify.IsEnabled = item.Status != TileStatus.Busy;
-        DVerify.Content = item.Status == TileStatus.Busy ? "Проверяю…" : "Проверить пакет";
-
-        var issues = new List<Tuple<string, string, Brush>>();
-        if (item.LastReport is null)
-        {
-            issues.Add(Tuple.Create("·", "В этой сессии пакет ещё не проверяли. Проверка только читает пакет и ничего не меняет.", (Brush)FindResource("Muted")));
-        }
-        else if (item.LastReport.Issues.Count == 0)
-        {
-            issues.Add(Tuple.Create("✓", "Проблем нет: ссылки, реестр, Run.bat и Stop.bat на месте.", (Brush)FindResource("Text")));
-        }
-        else
-        {
-            foreach (var issue in item.LastReport.Issues.Take(30))
-            {
-                var (glyph, brush) = issue.Severity.ToLowerInvariant() switch
-                {
-                    "error" => ("×", (Brush)FindResource("Rose")),
-                    "warning" => ("!", (Brush)FindResource("Amber")),
-                    "pending" => ("…", (Brush)FindResource("Violet")),
-                    _ => ("·", (Brush)FindResource("Muted"))
-                };
-                issues.Add(Tuple.Create(glyph, issue.Message, brush));
-            }
-        }
-
-        DIssues.ItemsSource = issues;
-        DLinks.ItemsSource = DescribeLinks(item);
-    }
-
-    // Состояние ссылок на этом ПК: только чтение атрибутов, внутрь junction не заходим.
-    private List<Tuple<string, string, string, Brush>> DescribeLinks(PackageItem item)
-    {
-        var list = new List<Tuple<string, string, string, Brush>>();
-        if (item.Profile is null) return list;
-        foreach (var link in item.Profile.AllLinks().Take(20))
-        {
-            string source, target;
-            try
-            {
-                source = PathTokens.Expand(link.Source, item.Profile);
-                target = PathTokens.Expand(link.Target, item.Profile);
-            }
-            catch
-            {
-                source = link.Source;
-                target = link.Target;
-            }
-
-            string state; Brush brush;
-            try
-            {
-                var info = new DirectoryInfo(source);
-                if (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint)) { state = "на месте"; brush = (Brush)FindResource("Text"); }
-                else if (info.Exists) { state = "папка, не ссылка"; brush = (Brush)FindResource("Amber"); }
-                else if (File.Exists(source)) { state = "файл"; brush = (Brush)FindResource("Muted"); }
-                else { state = item.Status == TileStatus.Check ? "не применена" : "нет ссылки"; brush = item.Status == TileStatus.Check ? (Brush)FindResource("Ash") : (Brush)FindResource("Rose"); }
-            }
-            catch
-            {
-                state = "нет доступа"; brush = (Brush)FindResource("Ash");
-            }
-
-            list.Add(Tuple.Create(source, target, state, brush));
-        }
-
-        return list;
-    }
-
-    private async void DVerify_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is not { } item) return;
-        FillDrawer(item);
-        DVerify.IsEnabled = false;
-        DVerify.Content = "Проверяю…";
-        await _lib.VerifyAsync(item);
-        if (_selected == item) FillDrawer(item);
-    }
-
-    private void DOpenFolder_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is { } item) OpenInExplorer(item.Path);
-    }
-
-    private void DOpenReg_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is not { } item) return;
-        var reg = Path.Combine(item.Path, ConfigStore.PortableDirectoryName, "Registry");
-        OpenInExplorer(Directory.Exists(reg) ? reg : item.Path);
-    }
-
-    private void DLegacy_Click(object sender, RoutedEventArgs e) => Legacy();
-
-    private void OpenInExplorer(string path)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            _log.Add($"[{DateTime.Now:HH:mm:ss}] ✖ Не открылась папка {path}: {ex.Message}");
-        }
-    }
 
     private void CopyLog_Click(object sender, RoutedEventArgs e)
     {
