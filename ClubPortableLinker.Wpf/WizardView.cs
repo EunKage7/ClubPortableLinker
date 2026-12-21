@@ -24,10 +24,12 @@ public sealed class WizardView : UserControl, IWizardHost
     ];
 
     private readonly TextBox _source = new();
-    private readonly TextBox _name = new();
     private readonly TextBlock _sourceHint = new() { Text = "exe программы, установщик, папка или ссылка на установщик" };
-    private readonly TextBlock _nameHint = new() { Text = "имя (необязательно)" };
     private readonly CheckBox _silent = new() { Content = "Тихая установка (если установщик умеет)" };
+    private readonly CheckBox _planOnly = new() { Content = "Только решить — ничего не ставить и не переносить", ToolTip = "Мастер распознает программу и скажет, нужен ли пакет и какой. На диске ничего не меняется." };
+    private readonly CheckBox _skipFirstRun = new() { Content = "Без первого запуска", ToolTip = "Не запускать программу перед сборкой. Настройки и вход, которые создаются при первом старте, в пакет не попадут." };
+    private readonly CheckBox _skipDrill = new() { Content = "Без репетиции чистого ПК", ToolTip = "Не прогонять откат и запуск Run.bat после сборки. Быстрее, но без доказательства, что пакет поднимется." };
+    private readonly CheckBox _forceFull = new() { Content = "Полный пакет, даже если линкер не нужен", ToolTip = "Вердикт «не нужен» или «только reg» не спрашивать — сразу собрать полный пакет." };
     private readonly Button _go = new() { Content = "Портировать" };
     private readonly Button _resume = new() { Content = "Продолжить прерванное" };
     private readonly Button _openPackage = new() { Content = "Открыть пакет" };
@@ -43,6 +45,11 @@ public sealed class WizardView : UserControl, IWizardHost
 
     public bool IsBusy => _worker is { IsAlive: true };
 
+    // Название и «Куда собрать» живут в общей карточке раздела «Создать пакет».
+    public Func<string>? NameText { get; set; }
+    public Func<string>? DestinationText { get; set; }
+    public Action<string, string>? FillTarget { get; set; }
+
     // Мастер закончил: окно обновляет библиотеку и пишет итог в свой журнал.
     public event Action<WizardReport>? Finished;
 
@@ -51,15 +58,14 @@ public sealed class WizardView : UserControl, IWizardHost
 
     public WizardView()
     {
-        var root = new DockPanel { Margin = new Thickness(28, 24, 28, 24) };
+        // Заголовок раздела рисует CreateView, здесь только сам мастер.
+        var root = new DockPanel();
 
-        var header = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
-        header.Children.Add(new TextBlock { Text = "Портировать программу", Style = Res<Style>("H1") });
-        header.Children.Add(new TextBlock
+        var header = new TextBlock
         {
             Text = "Выбери exe, установщик или папку — дальше линкер сам: решит, нужен ли пакет, поставит, запустит, соберёт, проверит и отрепетирует чистый ПК.",
-            Style = Res<Style>("MutedText"), FontSize = 14, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap
-        });
+            Style = Res<Style>("MutedText"), FontSize = 13.5, Margin = new Thickness(0, 0, 0, 12), TextWrapping = TextWrapping.Wrap
+        };
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
@@ -68,7 +74,6 @@ public sealed class WizardView : UserControl, IWizardHost
         input.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         input.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         input.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        input.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
         input.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var pickFile = new Button { Content = "Файл…", Style = Res<Style>("Ghost"), Margin = new Thickness(8, 0, 0, 0) };
         var pickFolder = new Button { Content = "Папка…", Style = Res<Style>("Ghost"), Margin = new Thickness(8, 0, 0, 0) };
@@ -81,19 +86,26 @@ public sealed class WizardView : UserControl, IWizardHost
         Place(input, Field(_source, _sourceHint), 0);
         Place(input, pickFile, 1);
         Place(input, pickFolder, 2);
-        Place(input, Field(_name, _nameHint, new Thickness(10, 0, 0, 0)), 3);
-        Place(input, _go, 4);
+        Place(input, _go, 3);
         DockPanel.SetDock(input, Dock.Top);
         root.Children.Add(input);
 
         var options = new DockPanel { Margin = new Thickness(0, 0, 0, 20) };
-        _silent.Foreground = Res<Brush>("Soft");
-        _silent.VerticalAlignment = VerticalAlignment.Center;
+        var checks = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        foreach (var box in new[] { _silent, _planOnly, _skipFirstRun, _skipDrill, _forceFull })
+        {
+            box.Foreground = Res<Brush>("Soft");
+            box.VerticalAlignment = VerticalAlignment.Center;
+            box.Margin = new Thickness(0, 4, 22, 4);
+            checks.Children.Add(box);
+        }
+
         _resume.Style = Res<Style>("Ghost");
         _resume.Click += (_, _) => ResumeLast();
+        _resume.VerticalAlignment = VerticalAlignment.Top;
         DockPanel.SetDock(_resume, Dock.Right);
         options.Children.Add(_resume);
-        options.Children.Add(_silent);
+        options.Children.Add(checks);
         DockPanel.SetDock(options, Dock.Top);
         root.Children.Add(options);
 
@@ -131,12 +143,13 @@ public sealed class WizardView : UserControl, IWizardHost
         root.Children.Add(new Border
         {
             Background = Res<Brush>("Panel"), BorderBrush = Res<Brush>("LineSoft"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14), Padding = new Thickness(16), Child = _logScroll
+            CornerRadius = new CornerRadius(14), Padding = new Thickness(16), Child = _logScroll,
+            // Мастер живёт в прокручиваемом разделе: без потолка журнал рос бы бесконечно.
+            MinHeight = 200, MaxHeight = 420
         });
 
         Content = root;
         System.Windows.Automation.AutomationProperties.SetName(_source, "Что портировать: exe, установщик, папка или ссылка");
-        System.Windows.Automation.AutomationProperties.SetName(_name, "Имя пакета");
         ResetView();
         Loaded += (_, _) => _resume.Visibility = SafeHasUnfinished() ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -196,7 +209,7 @@ public sealed class WizardView : UserControl, IWizardHost
 
         var (folder, state) = unfinished[0];
         _source.Text = state.Source;
-        _name.Text = state.Name;
+        FillTarget?.Invoke(state.Name, state.Destination);
         Start(state, folder);
     }
 
@@ -209,13 +222,27 @@ public sealed class WizardView : UserControl, IWizardHost
             return;
         }
 
+        var name = NameText?.Invoke();
+        var destination = DestinationText?.Invoke()?.Trim().Trim('"');
         var request = new WizardRequest
         {
             Source = resume?.Source ?? _source.Text.Trim().Trim('"'),
-            Name = string.IsNullOrWhiteSpace(_name.Text) ? null : _name.Text.Trim(),
+            Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(),
+            Destination = string.IsNullOrWhiteSpace(destination) ? null : destination,
             Silent = _silent.IsChecked == true,
+            PlanOnly = _planOnly.IsChecked == true,
+            SkipFirstRun = _skipFirstRun.IsChecked == true,
+            SkipDrill = _skipDrill.IsChecked == true,
+            ForceFull = _forceFull.IsChecked == true,
             InImage = ModeDecider.ParseInImage(LinkerSettings.Load().LaunchersInImage)
         };
+
+        // Одна тяжёлая операция на окно: мастер не стартует поверх сборки/применения.
+        if (!OperationGate.TryEnter("мастер «Портировать программу»"))
+        {
+            SetSummary($"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.", "Amber");
+            return;
+        }
 
         _go.IsEnabled = false;
         _resume.Visibility = Visibility.Collapsed;
@@ -250,6 +277,7 @@ public sealed class WizardView : UserControl, IWizardHost
 
     private void OnFinished(WizardReport report)
     {
+        OperationGate.Leave();
         Report = report;
         _go.IsEnabled = true;
         var failed = report.Stages.Any(s => s.State == StageState.Failed);
