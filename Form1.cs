@@ -2346,6 +2346,8 @@ public partial class Form1 : Form
                 () =>
                 {
                     ConfigStore.SavePackage(profile.ConfigDirectory, config);
+                    // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
+                    GameRegistryToggle.Apply(profile, Append);
                     // Раньше результат игнорировался: при провале пересборки Run.bat (диск с
                     // пакетом отвалился, батник залочен запущенным лаунчером) в журнал летели
                     // «ОШИБКА», а итог печатался зелёным «сохранено» — оператор увозил пакет

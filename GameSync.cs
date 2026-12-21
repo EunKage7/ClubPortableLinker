@@ -152,6 +152,14 @@ public static class GameSync
 
             Directory.CreateDirectory(gamesDir);
             var module = profile.Games.FirstOrDefault(g => g.Name.Equals(game.Name, StringComparison.OrdinalIgnoreCase));
+            if (module is { Enabled: false })
+            {
+                // Игру выключили галочкой — её reg лежит *.reg.off. Новый экспорт в *.reg тайком
+                // вернул бы её на клиент: Run.bat импортирует все *.reg глобом.
+                log($"  · {game.Name}: выключена в пакете галочкой — не захватываю. Включи галочку, если нужна.");
+                continue;
+            }
+
             if (module is null)
             {
                 module = new GameModule { Name = game.Name, Enabled = true };

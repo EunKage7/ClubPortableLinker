@@ -138,7 +138,9 @@ public static class GameStalenessCheck
         var roots = CandidateRoots(systemRoot);
         var result = new List<GameStaleness>();
 
-        foreach (var game in profile.Games)
+        // Выключенные галочкой игры не проверяем: их reg лежит *.reg.off и не импортируется,
+        // а «файла reg нет» по ним — не находка (и чистка не должна вычёркивать их из манифеста).
+        foreach (var game in profile.Games.Where(g => g.Enabled))
         {
             var paths = game.RegistryFiles
                 .Select(entry => SafeFullPath(PathTokens.Expand(entry, profile)))
