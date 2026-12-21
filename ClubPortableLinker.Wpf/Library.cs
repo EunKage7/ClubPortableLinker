@@ -71,6 +71,10 @@ public sealed class Library
         }
     }
 
+    // Перечитать манифест одного пакета после операции из карточки (захват игр, правила,
+    // применение): счётчики ссылок, reg и игр на плитке должны совпадать с пакетом.
+    public Task ReloadAsync(PackageItem item) => Task.Run(() => LoadManifests([item]));
+
     private void LoadManifests(List<PackageItem> items)
     {
         foreach (var item in items)

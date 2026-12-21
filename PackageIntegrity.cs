@@ -71,6 +71,48 @@ public sealed class PackageIntegrity
         return integrity;
     }
 
+    // Обновить сумму ОДНОГО файла, который линкер только что записал сам (манифест после
+    // SavePackage). Без этого любое штатное сохранение манифеста — галочки игр, захват reg,
+    // отметки версий лаунчера — превращало исправный пакет в «Сломан: файл изменился
+    // manifest.json», и снять это можно было только ручной перепечаткой. Остальные суммы
+    // (.reg, скрипты) не трогаем: подмену в них проверка по-прежнему ловит.
+    // Нет integrity.json или файла в нём нет — ничего не делаем (старые пакеты как были).
+    public static void RefreshEntry(string portableRoot, string file)
+    {
+        try
+        {
+            var root = Path.GetFullPath(portableRoot).TrimEnd('\\');
+            var path = GetPath(root);
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var stored = JsonSerializer.Deserialize<PackageIntegrity>(File.ReadAllText(path), JsonOptions);
+            var relative = Path.GetRelativePath(root, Path.GetFullPath(file));
+            if (stored?.Files is null || !stored.Files.ContainsKey(relative))
+            {
+                return;
+            }
+
+            var hash = TryHash(file);
+            if (hash is null || string.Equals(stored.Files[relative], hash, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            // Словарь из JSON регистрозависимый — пересобираем с тем же сравнением, что у класса.
+            stored.Files = new Dictionary<string, string>(stored.Files, StringComparer.OrdinalIgnoreCase) { [relative] = hash };
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(stored, JsonOptions));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // Не смогли обновить сумму — проверка честно скажет «файл изменился», это не авария.
+        }
+    }
+
     // Проверяет пакет. Возвращает список проблем (пустой = всё сходится).
     // Отсутствие integrity.json — не проблема: пакеты, собранные старой версией, должны
     // применяться как раньше.
