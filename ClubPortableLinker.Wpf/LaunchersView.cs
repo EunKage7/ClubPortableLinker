@@ -12,7 +12,7 @@ using System.Windows.Media;
 public sealed class LaunchersView : UserControl
 {
     private readonly LinkerSettings _settings = LinkerSettings.Load();
-    private readonly StackPanel _rows = new();
+    private readonly StackPanel _rows = CreateRows();
     private readonly TextBox _filter = new();
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
     private readonly Button _scan = new() { Content = "Сканировать ПК" };
@@ -20,6 +20,14 @@ public sealed class LaunchersView : UserControl
     private List<LauncherStatus> _statuses = [];
     private Dictionary<string, LauncherVerdict> _verdicts = new(StringComparer.OrdinalIgnoreCase);
     private bool _scanned;
+    private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
+
+    private static StackPanel CreateRows()
+    {
+        var rows = new StackPanel();
+        Grid.SetIsSharedSizeScope(rows, true);
+        return rows;
+    }
 
     // Портировать папку лаунчера мастером (окно открывает раздел мастера с готовым путём).
     public event Action<string>? PortRequested;
@@ -101,6 +109,13 @@ public sealed class LaunchersView : UserControl
         if (!_scanned) await ScanAsync();
     }
 
+    // Для снимка окна: раскрыть подробности лаунчера без мыши.
+    internal void ExpandForShot(string name)
+    {
+        _open.Add(name);
+        Render();
+    }
+
     private InImageAnswer InImage => ModeDecider.ParseInImage(_settings.LaunchersInImage);
 
     private async Task ScanAsync()
@@ -119,7 +134,9 @@ public sealed class LaunchersView : UserControl
             _verdicts = verdicts;
             _scanned = true;
             var here = _statuses.Count(s => s.Installed);
-            _summary.Text = $"Известно лаунчеров: {_statuses.Count}, на этом ПК: {here}. Наведи на строку — почему такой режим.";
+            var portable = _verdicts.Values.Count(v => v.IsPortableNow);
+            var needless = _statuses.Count(st => st.Installed && _verdicts.GetValueOrDefault(st.Launcher.Name) is { Effective: LauncherMode.None, IsPortableNow: false });
+            _summary.Text = $"Известно лаунчеров: {_statuses.Count}, на этом ПК: {here}, из них уже в пакете: {portable}, пакет не нужен: {needless}. Щёлкни строку — почему такой режим.";
             Logged?.Invoke($"Лаунчеры: известно {_statuses.Count}, найдено {here}.");
         }
         catch (Exception ex)
@@ -199,10 +216,12 @@ public sealed class LaunchersView : UserControl
     private static Grid Columns()
     {
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 90 });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        // Кнопки у строк разные (у портабельных их три), а колонки должны стоять ровно:
+        // общая ширина по самой широкой строке через SharedSizeGroup.
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "LauncherActions" });
         return grid;
     }
 
@@ -210,10 +229,11 @@ public sealed class LaunchersView : UserControl
     {
         var grid = Columns();
         grid.Margin = new Thickness(14, 0, 14, 6);
-        string[] heads = ["ЛАУНЧЕР", "ПУТЬ НА ЭТОМ ПК", "РЕЖИМ", ""];
+        string[] heads = ["ЛАУНЧЕР", "ПУТЬ НА ЭТОМ ПК", "РЕЖИМ", "ДЕЙСТВИЯ"];
         for (var i = 0; i < heads.Length; i++)
         {
             var t = new TextBlock { Text = heads[i], FontSize = 11, FontWeight = FontWeights.Bold, Foreground = Res<Brush>("Ash") };
+            if (i == 3) t.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(t, i);
             grid.Children.Add(t);
         }
@@ -224,18 +244,26 @@ public sealed class LaunchersView : UserControl
     private UIElement Row(LauncherStatus s, LauncherVerdict? verdict)
     {
         var grid = Columns();
-        var name = new TextBlock { Text = s.Launcher.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var nameBox = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var open = _open.Contains(s.Launcher.Name);
+        var name = s.Launcher.Name;
+        var toggle = new Button { Style = Res<Style>("Bare"), Width = 18, Content = new TextBlock { Text = open ? "▾" : "▸", Foreground = Res<Brush>("Ash") }, ToolTip = "Почему такой режим и что делать" };
+        System.Windows.Automation.AutomationProperties.SetName(toggle, "Подробнее: " + name);
+        toggle.Click += (_, _) => { if (!_open.Add(name)) _open.Remove(name); Render(); };
+        nameBox.Children.Add(toggle);
+        nameBox.Children.Add(new TextBlock { Text = s.Launcher.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150, ToolTip = s.Launcher.Name });
         var path = new TextBlock
         {
-            Text = s.Installed ? s.Folder : "не найден",
+            Text = s.Installed ? s.Folder : "не найден в типовых папках",
             Style = Res<Style>("PathText"),
             Foreground = Res<Brush>(s.Installed ? "Soft" : "Ash"),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 0, 12, 0)
+            Margin = new Thickness(0, 0, 12, 0),
+            ToolTip = s.Installed ? s.Folder : s.Launcher.Hint
         };
         Grid.SetColumn(path, 1);
-        grid.Children.Add(name);
+        grid.Children.Add(nameBox);
         grid.Children.Add(path);
 
         if (verdict is not null)
@@ -245,11 +273,12 @@ public sealed class LaunchersView : UserControl
                 CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 3), BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
                 BorderBrush = Res<Brush>(verdict.Effective switch { LauncherMode.Full => "Silver", LauncherMode.Reg => "Amber", _ => "Line" }),
-                Child = new TextBlock { Text = verdict.Pill, FontSize = 12, Foreground = Res<Brush>(verdict.Effective == LauncherMode.None ? "Muted" : "Text") }
+                Child = new TextBlock { Text = verdict.Pill, FontSize = 12, Foreground = Res<Brush>(verdict.Effective == LauncherMode.None ? "Muted" : "Text"), TextTrimming = TextTrimming.CharacterEllipsis },
+                Margin = new Thickness(0, 0, 10, 0)
             };
             if (!verdict.Verified && verdict.Recommended != LauncherMode.Full)
             {
-                // Непроверенный на откате режим — пунктиром, как «нужна проверка» в библиотеке.
+                // Непроверенный на откате режим — янтарём, как «нужна проверка» в библиотеке.
                 pill.BorderBrush = Res<Brush>("Amber");
             }
 
@@ -257,50 +286,164 @@ public sealed class LaunchersView : UserControl
             grid.Children.Add(pill);
         }
 
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (s.Installed)
         {
+            var folder = s.Folder!;
+            actions.Children.Add(Small("Папка", "Открыть папку лаунчера в Проводнике: " + folder, () => OpenFolder(folder)));
             // Уже в пакете — мастер не пересобирает, а проверяет и репетирует этот пакет.
             var portable = verdict?.IsPortableNow == true;
-            var port = new Button
+            if (portable)
             {
-                Content = portable ? "Проверить пакет" : "Портировать", Style = Res<Style>("Ghost"),
-                Padding = new Thickness(14, 7, 14, 7), HorizontalAlignment = HorizontalAlignment.Right,
-                ToolTip = portable ? "Мастер найдёт пакет этого лаунчера, проверит его и отрепетирует чистый ПК" : "Мастер решит режим, соберёт пакет, проверит и отрепетирует чистый ПК"
-            };
-            var folder = s.Folder!;
-            port.Click += (_, _) => PortRequested?.Invoke(folder);
-            Grid.SetColumn(port, 3);
-            grid.Children.Add(port);
+                actions.Children.Add(Small("Пакет", "Открыть папку пакета, в котором живёт лаунчер (куда ведёт ссылка с C:)", () => OpenPackage(s.Launcher.Name, folder)));
+            }
+
+            actions.Children.Add(Small(portable ? "Проверить" : "Собрать",
+                portable ? "Проверить пакет: мастер найдёт пакет этого лаунчера, проверит его и отрепетирует чистый ПК" : "Найти и собрать: мастер решит режим, соберёт пакет, проверит и отрепетирует чистый ПК",
+                () => PortRequested?.Invoke(folder), primary: !portable));
         }
+        else
+        {
+            // Стоит не в типовой папке — даём указать её руками, дальше тот же мастер.
+            actions.Children.Add(Small("Указать…", "Лаунчер стоит в другом месте? Укажи его папку — мастер соберёт пакет", () => PickFolder(s.Launcher.Name)));
+        }
+
+        Grid.SetColumn(actions, 3);
+        grid.Children.Add(actions);
+
+        var body = new StackPanel();
+        body.Children.Add(grid);
+        if (open) body.Children.Add(Details(s, verdict));
 
         var row = new Border
         {
-            Background = Res<Brush>(s.Installed ? "Panel" : "Bg"), BorderBrush = Res<Brush>("LineSoft"), BorderThickness = new Thickness(1),
+            Background = Res<Brush>(s.Installed ? "Panel" : "Bg"), BorderBrush = Res<Brush>(open ? "Line" : "LineSoft"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 0, 0, 6),
-            Child = grid, ToolTip = Tip(s, verdict), Opacity = s.Installed ? 1 : 0.7
+            Child = body, Opacity = s.Installed ? 1 : 0.75, Cursor = Cursors.Hand,
+            ToolTip = open ? null : "Щёлкни — почему такой режим и что делать"
         };
-        ToolTipService.SetShowDuration(row, 60000);
+        System.Windows.Automation.AutomationProperties.SetName(row, s.Launcher.Name);
+        // Клик по строке (не по кнопке) раскрывает подробности: подсказка-тултип не годится для
+        // главного — почему такой режим и что будет, если лаунчер в образе / не в образе.
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject d && FindButton(d)) return;
+            if (!_open.Add(name)) _open.Remove(name);
+            Render();
+        };
         return row;
     }
 
-    // Почему такой режим и оба варианта «в образе / не в образе» — до сборки, а не после.
-    private static string Tip(LauncherStatus s, LauncherVerdict? verdict)
+    private static bool FindButton(DependencyObject d)
     {
-        var tip = string.IsNullOrWhiteSpace(s.Launcher.Notes) ? s.Launcher.Hint : s.Launcher.Hint + Environment.NewLine + s.Launcher.Notes;
-        if (verdict is null) return tip;
-        tip += Environment.NewLine + Environment.NewLine + "Режим: " + verdict.Pill + " — " + verdict.Reason;
-        if (verdict.Recommended != LauncherMode.Full)
+        for (var x = d; x is not null; x = VisualTreeHelper.GetParent(x) ?? LogicalTreeHelper.GetParent(x))
         {
-            tip += Environment.NewLine + verdict.IfInImage + Environment.NewLine + verdict.IfNotInImage;
+            if (x is Button) return true;
+            if (x is Border { Child: StackPanel }) return false;
         }
 
-        if (!verdict.Verified && verdict.Recommended != LauncherMode.Full)
+        return false;
+    }
+
+    private UIElement Details(LauncherStatus s, LauncherVerdict? verdict)
+    {
+        var box = new StackPanel { Margin = new Thickness(16, 12, 0, 2) };
+        void Line(string text, string brush = "Soft", bool bold = false)
         {
-            tip += Environment.NewLine + "Режим не проверен на откате — гипотеза.";
+            if (string.IsNullOrWhiteSpace(text)) return;
+            box.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Res<Brush>(brush), FontSize = 13, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(0, 0, 0, 5) });
         }
 
-        foreach (var w in verdict.Warnings) tip += Environment.NewLine + "⚠ " + w;
-        return tip;
+        if (verdict is not null)
+        {
+            Line("Режим: " + verdict.Pill + " — " + verdict.Reason, "Text", bold: true);
+            if (verdict.Recommended != LauncherMode.Full)
+            {
+                Line("• " + verdict.IfInImage);
+                Line("• " + verdict.IfNotInImage);
+            }
+
+            // Предупреждение «не проверен» вердикт уже кладёт в Warnings — второй строкой не дублируем.
+            if (!verdict.Verified && verdict.Recommended != LauncherMode.Full && !verdict.Warnings.Any(w => w.Contains("не проверен", StringComparison.OrdinalIgnoreCase)))
+            {
+                Line("Режим не проверен на откате — гипотеза." + (string.IsNullOrWhiteSpace(verdict.ToVerify) ? "" : " Проверить: " + verdict.ToVerify), "Amber");
+            }
+
+            foreach (var a in verdict.Advice) Line("→ " + a);
+            foreach (var w in verdict.Warnings) Line("⚠ " + w, "Amber");
+            Line("Откуда знание: " + verdict.Source + (verdict.VariantLabel is null ? "" : " · версия: " + verdict.VariantLabel), "Ash");
+        }
+
+        Line(s.Launcher.Hint, "Muted");
+        Line(s.Launcher.Notes, "Muted");
+        if (s.Installed)
+        {
+            var copy = Small("Копировать путь", "Скопировать путь лаунчера в буфер", () => { try { Clipboard.SetText(s.Folder!); } catch { } });
+            copy.HorizontalAlignment = HorizontalAlignment.Left;
+            copy.Margin = new Thickness(0, 4, 0, 0);
+            box.Children.Add(copy);
+        }
+
+        return box;
+    }
+
+    private static Button Small(string text, string tip, Action click, bool primary = false)
+    {
+        var b = new Button { Content = text, Style = Res<Style>(primary ? "Primary" : "Ghost"), Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(6, 0, 0, 0), ToolTip = tip };
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    private void OpenFolder(string path)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Logged?.Invoke($"✖ Не открылась папка {path}: {ex.Message}");
+        }
+    }
+
+    // Лаунчер живёт ссылкой в пакете: открываем корень пакета (где Run.bat), а не Data\…\.
+    private void OpenPackage(string name, string folder)
+    {
+        var package = new WizardBackend().ExistingPackageFor(folder);
+        if (package is null)
+        {
+            Logged?.Invoke($"«{name}»: ссылка с C: есть, но манифеста пакета по ней не нашёл — открываю, куда она ведёт.");
+            try
+            {
+                for (var dir = new System.IO.DirectoryInfo(folder); dir is not null; dir = dir.Parent)
+                {
+                    if (dir.Exists && dir.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint))
+                    {
+                        var target = dir.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                        if (target is not null) { OpenFolder(target); return; }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logged?.Invoke($"✖ Не разобрал ссылку {folder}: {ex.Message}");
+            }
+
+            OpenFolder(folder);
+            return;
+        }
+
+        OpenFolder(package);
+    }
+
+    private void PickFolder(string name)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = $"Папка, где стоит {name}" };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true)
+        {
+            Logged?.Invoke($"«{name}»: папка указана вручную — {dialog.FolderName}");
+            PortRequested?.Invoke(dialog.FolderName);
+        }
     }
 
     private static T Res<T>(string key) where T : class => (T)Application.Current.FindResource(key);
