@@ -195,7 +195,7 @@ public sealed class GamesView : UserControl
         body.Children.Add(_gameRows);
         _gamesHint.Style = Res<Style>("MutedText");
         body.Children.Add(_gamesHint);
-        return Card("Игры в пакете", "Галочка — игра включена: Run.bat импортирует её reg на каждом запуске.", body);
+        return Card("Игры в пакете", "Галочка — игра включена: Run.bat импортирует её reg на каждом запуске. Снятая галочка после «Сохранить» убирает reg игры в *.reg.off, её ссылки и батники тоже выключаются.", body);
     }
 
     private static Grid GameColumns()
@@ -237,7 +237,7 @@ public sealed class GamesView : UserControl
         foreach (var game in _profile.Games)
         {
             _coverage.TryGetValue(game.Name, out var cov);
-            _gameRows.Children.Add(GameRow(game.Name, game.Links.FirstOrDefault()?.Source ?? cov?.Game.InstallDir ?? "", game.RegistryFiles.FirstOrDefault(), cov, inPackage: true));
+            _gameRows.Children.Add(GameRow(game.Name, game.Links.FirstOrDefault()?.Source ?? cov?.Game.InstallDir ?? "", game.RegistryFiles.FirstOrDefault(), cov, inPackage: true, off: !game.Enabled));
         }
 
         // Игры, которые платформа помнит, а пакет — нет. В манифест их не пишем (раньше «Найти игры»
@@ -248,7 +248,7 @@ public sealed class GamesView : UserControl
             _gameRows.Children.Add(GameRow(cov.Game.Name, cov.Game.InstallDir ?? "", null, cov, inPackage: false));
         }
 
-        var blind = _coverage.Values.Count(c => !c.VisibleOnClient);
+        var blind = _coverage.Values.Count(c => !c.VisibleOnClient && !_profile.Games.Any(g => !g.Enabled && g.Name.Equals(c.Game.Name, StringComparison.OrdinalIgnoreCase)));
         _gamesHint.Text = _profile.Games.Count == 0 && _coverage.Count == 0
             ? "В пакете игр нет. Поставь игру через лаунчер на игровой диск и нажми «Найти игры платформы» — линкер сам спросит у лаунчера его список."
             : _coverage.Count == 0
@@ -258,7 +258,7 @@ public sealed class GamesView : UserControl
                     : $"Все игры платформы ({_coverage.Count}) чистый ПК увидит.";
     }
 
-    private UIElement GameRow(string name, string folder, string? reg, GameCoverage? cov, bool inPackage)
+    private UIElement GameRow(string name, string folder, string? reg, GameCoverage? cov, bool inPackage, bool off = false)
     {
         var grid = GameColumns();
         if (inPackage)
@@ -289,8 +289,9 @@ public sealed class GamesView : UserControl
         grid.Children.Add(regText);
         var verdict = new TextBlock
         {
-            Text = cov is null ? "нажми «Найти игры»" : cov.Verdict,
-            Foreground = Res<Brush>(cov is null ? "Ash" : !cov.VisibleOnClient ? "Rose" : cov.InstallDirKnown ? "Green" : "Amber"),
+            // Выключенная галочкой игра на чистом ПК не видна намеренно — это не ошибка.
+            Text = off ? "выключена галочкой — reg в *.reg.off" : cov is null ? "нажми «Найти игры»" : cov.Verdict,
+            Foreground = Res<Brush>(off ? "Ash" : cov is null ? "Ash" : !cov.VisibleOnClient ? "Rose" : cov.InstallDirKnown ? "Green" : "Amber"),
             FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
             ToolTip = cov is null ? null : $"{cov.Game.Source}{Environment.NewLine}{string.Join(Environment.NewLine, cov.Game.RegistryKeys.Take(6))}"
         };
@@ -379,10 +380,14 @@ public sealed class GamesView : UserControl
         var profile = _profile;
         var config = _config;
         foreach (var g in profile.Games) g.Enabled = _checks.GetValueOrDefault(g.Name, g.Enabled);
+        var root = Root;
         await RunAsync("Сохраняю, какие игры включены, и пересобираю Run.bat…", log =>
         {
             ConfigStore.SavePackage(ConfigDir(profile), config);
+            // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
+            GameRegistryToggle.Apply(profile, log);
             var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+            PackageIntegrity.Write(root, log);
             return (enabled: profile.Games.Count(g => g.Enabled), ok: res.Success);
         }, r => Say(r.ok
             ? $"✔ Сохранено. Включено игр: {r.enabled} из {profile.Games.Count}."
@@ -507,6 +512,8 @@ public sealed class GamesView : UserControl
         {
             var count = RegistryGameCollector.CaptureGameRegistry(path, profileName, name, folder, snapshot, log);
             var profile = ConfigStore.Load(path).FindProfile(profileName);
+            // Захват в выключенную галочкой игру не должен тайком включить её reg.
+            GameRegistryToggle.Apply(profile, log);
             var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
             return (count, ok: res.Success);
         }, r => Say(r.ok
