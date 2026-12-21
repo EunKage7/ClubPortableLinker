@@ -265,8 +265,9 @@
           <!-- Обслуживание (MaintenanceView, строится в коде). -->
           <ContentControl x:Name="MaintenanceHost" Visibility="Collapsed" Focusable="False" />
 
-          <!-- Мастер «портировать программу» (WizardView, строится в коде). -->
-          <ContentControl x:Name="WizardHost" Visibility="Collapsed" Focusable="False" />
+          <!-- «Создать пакет» (CreateView с мастером внутри) и «Применить / Проверить» (ApplyView), строятся в коде. -->
+          <ContentControl x:Name="CreateHost" Visibility="Collapsed" Focusable="False" />
+          <ContentControl x:Name="ApplyHost" Visibility="Collapsed" Focusable="False" />
           <!-- Лаунчеры на ПК (LaunchersView, строится в коде). -->
           <ContentControl x:Name="LaunchersHost" Visibility="Collapsed" Focusable="False" />
           <!-- Игры и reg (GamesView, строится в коде). -->
@@ -352,7 +353,7 @@
               <Button Content="Папка реестра" Margin="4,0,0,8" Click="DOpenReg_Click" />
               <Button Content="Игры и reg" Margin="0,0,4,8" Click="DGames_Click" ToolTip="Игры пакета: найти, захватить reg, снимок, галочки" />
             </UniformGrid>
-            <Button Style="{StaticResource Ghost}" Content="Остальные действия в прежнем окне" ToolTip="Применить, обновить по рецепту, ZIP, ярлык, вернуть программу на C:" Click="DLegacy_Click" HorizontalContentAlignment="Center" />
+            <Button Style="{StaticResource Ghost}" Content="Применить, ZIP, ярлык, вернуть как было…" ToolTip="Открыть пакет в «Применить / Проверить»: применить, только ссылки или реестр, пересобрать Run.bat, ZIP, ярлык, вернуть программу на C:" Click="DLegacy_Click" HorizontalContentAlignment="Center" />
           </StackPanel>
         </ScrollViewer>
       </Border>

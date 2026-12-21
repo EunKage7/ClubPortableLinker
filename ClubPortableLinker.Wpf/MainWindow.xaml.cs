@@ -33,6 +33,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _countUp;
     private readonly TaskCompletionSource _firstScan = new();
     private readonly WizardView _wizard;
+    private readonly CreateView _create;
+    private readonly ApplyView _apply;
     private readonly LaunchersView _launchers;
     private readonly JournalView _journal;
     private readonly MaintenanceView _maintenance;
@@ -46,6 +48,8 @@ public partial class MainWindow : Window
     private static readonly (string Key, string Label, string Icon)[] NavDefs =
     [
         ("library", "Пакеты", "M12,3 L3,7.5 L12,12 L21,7.5 Z M3,12 L12,16.5 L21,12 M3,16.5 L12,21 L21,16.5"),
+        ("create", "Создать пакет", "M5,3 H19 A2,2 0 0 1 21,5 V19 A2,2 0 0 1 19,21 H5 A2,2 0 0 1 3,19 V5 A2,2 0 0 1 5,3 Z M12,8 V16 M8,12 H16"),
+        ("apply", "Применить", "M12,3 A9,9 0 1 1 11.99,3 Z M8,12.5 L11,15.5 L16.5,9.5"),
         ("health", "Обслуживание", "M12,3 L20,6 L20,12 C20,16.5 16.6,20.2 12,21 C7.4,20.2 4,16.5 4,12 L4,6 Z M8.5,12 L11,14.5 L15.5,9.5"),
         ("launchers", "Лаунчеры на ПК", "M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z"),
         ("games", "Игры и reg", "M7,8 H17 A4,4 0 0 1 21,12 V14 A4,4 0 0 1 17,18 H7 A4,4 0 0 1 3,14 V12 A4,4 0 0 1 7,8 Z M8,11 V15 M6,13 H10 M15,12 H15.01 M17,14 H17.01"),
@@ -64,10 +68,18 @@ public partial class MainWindow : Window
         _lib.Changed += RefreshSummary;
 
         _wizard = CreateWizard();
-        WizardHost.Content = _wizard;
+        _create = new CreateView(_wizard);
+        _create.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
+        _create.OpenInApply += OpenInApply;
+        _create.PackageBuilt += async folder => { await RescanAsync(); OpenInApply(folder); };
+        CreateHost.Content = _create;
+        _apply = new ApplyView();
+        _apply.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
+        _apply.PackageChanged += async _ => await RescanAsync();
+        ApplyHost.Content = _apply;
         _launchers = new LaunchersView();
         _launchers.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
-        _launchers.PortRequested += folder => { ShowSection("wizard"); _wizard.Prepare(folder); };
+        _launchers.PortRequested += folder => { ShowSection("create"); _create.Prepare(folder); };
         LaunchersHost.Content = _launchers;
         _journal = new JournalView(_log);
         _journal.GuideRequested += section => OpenGuide(section);
@@ -154,12 +166,14 @@ public partial class MainWindow : Window
 
     private void ShowSection(string key)
     {
+        if (key == "wizard") key = "create"; // мастер живёт внутри «Создать пакет»
         _section = key;
         PaintNav(animate: true);
         LibraryView.Visibility = key == "library" ? Visibility.Visible : Visibility.Collapsed;
         JournalHost.Visibility = key == "journal" ? Visibility.Visible : Visibility.Collapsed;
         MaintenanceHost.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
-        WizardHost.Visibility = key == "wizard" ? Visibility.Visible : Visibility.Collapsed;
+        CreateHost.Visibility = key == "create" ? Visibility.Visible : Visibility.Collapsed;
+        ApplyHost.Visibility = key == "apply" ? Visibility.Visible : Visibility.Collapsed;
         LaunchersHost.Visibility = key == "launchers" ? Visibility.Visible : Visibility.Collapsed;
         GamesHost.Visibility = key == "games" ? Visibility.Visible : Visibility.Collapsed;
         GuideHost.Visibility = key == "guide" ? Visibility.Visible : Visibility.Collapsed;
@@ -169,7 +183,7 @@ public partial class MainWindow : Window
         else if (key == "health") _maintenance.OnShown();
         else if (key == "journal") _journal.OnShown();
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalHost, "health" => MaintenanceHost, "wizard" => WizardHost, "launchers" => LaunchersHost, "games" => GamesHost, "guide" => GuideHost, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalHost, "health" => MaintenanceHost, "create" => CreateHost, "apply" => ApplyHost, "launchers" => LaunchersHost, "games" => GamesHost, "guide" => GuideHost, _ => LegacyView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
@@ -274,12 +288,19 @@ public partial class MainWindow : Window
         guide.FocusSearch();
     }
 
-    // Мастер «нажал и забыл»: свой раздел в правой части окна (не пункт меню — вход по
-    // главной кнопке). Ручная сборка по-прежнему в прежнем окне.
+    // Главная кнопка шапки: «Создать пакет» на мастере «нажал и забыл».
     private void Port_Click(object sender, RoutedEventArgs e)
     {
-        ShowSection("wizard");
-        _wizard.Prepare();
+        ShowSection("create");
+        _create.Prepare();
+    }
+
+    // Пакет из сборки, перетаскивания или карточки — в «Применить / Проверить».
+    internal void OpenInApply(string folder)
+    {
+        CloseDrawer();
+        ShowSection("apply");
+        _apply.Open(folder);
     }
 
     private WizardView CreateWizard()
@@ -298,7 +319,20 @@ public partial class MainWindow : Window
     // Закрытие окна посреди мастера: спросить, остановить между этапами.
     private void OnClosingWindow(object? sender, CancelEventArgs e)
     {
-        if (!_wizard.ConfirmStop()) e.Cancel = true;
+        if (!_wizard.ConfirmStop())
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        // Сборка, применение, откат или ZIP идут в фоне: закрытие оборвало бы перенос на
+        // середине (данные между старым путём и пакетом, ссылки ещё нет). Мастер уже спрошен выше.
+        if (OperationGate.Busy && !_wizard.IsBusy)
+        {
+            e.Cancel = true;
+            Ui.Tell(this, "Идёт работа — закрывать нельзя",
+                $"Сейчас выполняется: {OperationGate.What}\n\nЗакрытие окна прервёт операцию на середине — данные могут остаться между старым путём и пакетом. Дождись строки «Готово» в журнале.");
+        }
     }
 
     // Для снимка окна: открыть карточку первого пакета или визитку без мыши.
@@ -306,11 +340,12 @@ public partial class MainWindow : Window
     {
         if (what == "drawer" && _lib.Items.FirstOrDefault() is { } first) OpenDrawer(first);
         else if (what == "about") Zakat_Click(this, new RoutedEventArgs());
-        else if (what is "health" or "launchers" or "journal" or "wizard" or "games") ShowSection(what);
+        else if (what is "health" or "launchers" or "journal" or "wizard" or "games" or "create" or "apply") ShowSection(what);
         else if (what.StartsWith("games:", StringComparison.Ordinal)) { ShowSection("games"); _ = _games.SelectAsync(what["games:".Length..]); }
         else if (what.StartsWith("launchers-open:", StringComparison.Ordinal)) { ShowSection("launchers"); _launchers.ExpandForShot(what["launchers-open:".Length..]); }
         else if (what == "guide") OpenGuide();
-    }
+        else if (what is "folder" or "installer") { ShowSection("create"); _create.Prepare(null, what); }
+        else if (what == "apply-first" && _lib.Items.FirstOrDefault() is { } pkg) OpenInApply(pkg.Path);    }
 
     private void Zakat_Click(object sender, RoutedEventArgs e)
     {
@@ -798,7 +833,12 @@ public partial class MainWindow : Window
         OpenInExplorer(Directory.Exists(reg) ? reg : item.Path);
     }
 
-    private void DLegacy_Click(object sender, RoutedEventArgs e) => Legacy();
+    // Все действия с пакетом (применить, ссылки, реестр, ZIP, ярлык, вернуть как было) — в
+    // «Применить / Проверить» нового окна, а не в прежнем.
+    private void DLegacy_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is { } item) OpenInApply(item.Path);
+    }
 
     // «Игры и reg» пакета: раздел нового окна с уже выбранным пакетом.
     private async void DGames_Click(object sender, RoutedEventArgs e)
