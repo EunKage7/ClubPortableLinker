@@ -283,12 +283,6 @@
           <!-- Справка (GuideView, строится при первом открытии). -->
           <ContentControl x:Name="GuideHost" Visibility="Collapsed" Focusable="False" />
 
-          <!-- Раздел, который ещё переезжает: честно говорим и открываем прежнее окно. -->
-          <StackPanel x:Name="LegacyView" Visibility="Collapsed" Margin="28,24" MaxWidth="640" HorizontalAlignment="Left">
-            <TextBlock x:Name="LegacyTitle" Style="{StaticResource H1}" />
-            <TextBlock x:Name="LegacyText" Style="{StaticResource MutedText}" FontSize="14" Margin="0,12,0,18" />
-            <Button Style="{StaticResource Primary}" Content="Открыть в прежнем окне" HorizontalAlignment="Left" Padding="20,11" Click="Legacy_Click" />
-          </StackPanel>
         </Grid>
       </Grid>
     </DockPanel>

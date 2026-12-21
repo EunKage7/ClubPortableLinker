@@ -26,7 +26,6 @@ public partial class MainWindow : Window
     private string _section = "library";
     private string _filter = "all";
     private PackageItem? _selected;
-    private Form1? _legacy;
     private int _tileSeq;
     private bool _segsGrown;
     private double _diskShown;
@@ -182,13 +181,12 @@ public partial class MainWindow : Window
         LaunchersHost.Visibility = key == "launchers" ? Visibility.Visible : Visibility.Collapsed;
         GamesHost.Visibility = key == "games" ? Visibility.Visible : Visibility.Collapsed;
         GuideHost.Visibility = key == "guide" ? Visibility.Visible : Visibility.Collapsed;
-        LegacyView.Visibility = Visibility.Collapsed;
         if (key == "launchers") _ = _launchers.EnsureScannedAsync();
         else if (key == "games") _games.RefreshPackages();
         else if (key == "health") _maintenance.OnShown();
         else if (key == "journal") _journal.OnShown();
 
-        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalHost, "health" => MaintenanceHost, "create" => CreateHost, "apply" => ApplyHost, "launchers" => LaunchersHost, "games" => GamesHost, "guide" => GuideHost, _ => LegacyView };
+        var shown = key switch { "library" => (FrameworkElement)LibraryView, "journal" => JournalHost, "health" => MaintenanceHost, "create" => CreateHost, "apply" => ApplyHost, "launchers" => LaunchersHost, "games" => GamesHost, "guide" => GuideHost, _ => LibraryView };
         if (Motion.On)
         {
             shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
@@ -259,27 +257,6 @@ public partial class MainWindow : Window
             e.Handled = true;
         }
     }
-
-    // ───────────── прежнее окно ─────────────
-
-    private Form1 Legacy()
-    {
-        if (_legacy is null || _legacy.IsDisposed)
-        {
-            _legacy = new Form1();
-        }
-
-        _legacy.Show();
-        if (_legacy.WindowState == System.Windows.Forms.FormWindowState.Minimized)
-        {
-            _legacy.WindowState = System.Windows.Forms.FormWindowState.Normal;
-        }
-
-        _legacy.Activate();
-        return _legacy;
-    }
-
-    private void Legacy_Click(object sender, RoutedEventArgs e) => Legacy();
 
     // Справка — раздел нового окна (GUIDE.md + «Если что-то пошло не так»), а не окно старого.
     private void Help_Click(object sender, RoutedEventArgs e) => OpenGuide();
