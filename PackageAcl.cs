@@ -152,7 +152,7 @@ public static class PackageAcl
             yield return (portable, "служебная папка (.reg, скрипты запуска)");
         }
 
-        foreach (var name in new[] { "Run.bat", "Stop.bat" })
+        foreach (var name in new[] { "Run.bat", "Stop.bat", "Run.cmd", "Stop.cmd" })
         {
             var file = Path.Combine(root, name);
             if (File.Exists(file))

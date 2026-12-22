@@ -8,6 +8,34 @@ namespace ClubPortableLinker.Tests;
 // и Stop.bat одного пакета убивал одноимённые exe соседних (launcher.exe, app.exe…).
 public class StopBatScopeTests
 {
+    // Пакет прошлой версии с Run.cmd: его Stop.cmd убивал по имени и не обновлялся вовсе.
+    [Theory]
+    [InlineData("rem  Club Portable Linker — закрытие пакета\r\ntaskkill /F /T /IM \"updater.exe\"\r\n", true)]
+    [InlineData("rem мой скрипт\r\necho hi\r\n", false)]
+    public void Package_with_run_cmd_gets_a_fresh_stop_script(string old, bool replaced)
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-stop-cmd-").FullName;
+        try
+        {
+            var package = Path.Combine(root, "Пакет");
+            Directory.CreateDirectory(package);
+            File.WriteAllText(Path.Combine(package, "Stop.cmd"), old);
+            var profile = Profile(package);
+            profile.Batches[0].Path = @"{portableRoot}\Run.cmd";
+
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+
+            Assert.True(File.Exists(Path.Combine(package, "Stop.bat")));
+            var now = File.ReadAllText(Path.Combine(package, "Stop.cmd"));
+            Assert.Equal(replaced, now != old);
+            Assert.Equal(replaced, now.Contains("call \"%~dp0Stop.bat\""));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Stop_bat_kills_by_pid_inside_the_package_not_by_image_name()
     {

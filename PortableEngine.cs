@@ -1484,9 +1484,12 @@ public static class PortableEngine
 
         // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
         // (службы + процессы), чтобы папку можно было перенести/удалить.
-        if (string.Equals(Path.GetFileName(path), "Run.bat", StringComparison.OrdinalIgnoreCase))
+        // Run.cmd — главный файл пакетов прошлых версий: их Stop.cmd закрывал процессы по имени
+        // (taskkill /IM), то есть и чужие, поэтому он становится переходником на новый Stop.bat.
+        if (Path.GetFileName(path).ToLowerInvariant() is "run.bat" or "run.cmd")
         {
             WriteStopBatch(profile, path, log);
+            PackageLayout.RetireScript(Path.GetDirectoryName(path)!, "Stop.cmd", "Stop.bat", log);
         }
     }
 
