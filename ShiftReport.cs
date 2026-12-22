@@ -41,7 +41,8 @@ public static class ShiftReport
             return new ShiftVerdict(ShiftLevel.Stop, "Клиентов пускать нельзя");
         }
 
-        if (input.Dangling.Count > 0 || input.Foreign > 0 || input.Versioned > 0 || input.Stale > 0)
+        if (input.Packages.Any(p => p.WatchNotes.Any(n => n.Kind == WatchKind.NeedsYou))
+            || input.Dangling.Count > 0 || input.Foreign > 0 || input.Versioned > 0 || input.Stale > 0)
         {
             return new ShiftVerdict(ShiftLevel.Attention, "Работает, но есть что починить");
         }
@@ -92,6 +93,17 @@ public static class ShiftReport
         if (input.Stale > 0)
         {
             sb.AppendLine($"Устарело в пакетах: {input.Stale} (лаунчер обновился, удалённые игры, не та буква диска)");
+        }
+
+        foreach (var (title, kind) in new[] { ("Поправил сам", WatchKind.Fixed), ("Нужен ты", WatchKind.NeedsYou) })
+        {
+            // Сломанные пакеты ниже отдельным списком с причинами — здесь их не повторяем.
+            var lines = WatchSummary.Lines(input.Packages.Where(p => kind == WatchKind.Fixed || p.State != PackageState.Broken), kind);
+            if (lines.Count == 0) continue;
+            sb.AppendLine();
+            sb.AppendLine(title + ":");
+            foreach (var line in lines.Take(10)) sb.AppendLine("• " + Shorten(line, 240));
+            if (lines.Count > 10) sb.AppendLine($"  и ещё {lines.Count - 10}");
         }
 
         foreach (var item in broken)

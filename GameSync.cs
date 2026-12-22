@@ -126,12 +126,15 @@ public static class GameSync
 
     // Захватить в пакет то, чего в нём не хватает: ветки реестра новых игр.
     // Файлы игры не трогаем: она может лежать на игровом диске — там ей и место.
-    public static int Sync(AppProfile profile, string portableRoot, Action<string> log)
+    public static int Sync(AppProfile profile, string portableRoot, Action<string> log) =>
+        Sync(profile, portableRoot, Analyze(profile, log), log);
+
+    internal static int Sync(AppProfile profile, string portableRoot, IReadOnlyList<GameCoverage> games, Action<string> log)
     {
         var added = 0;
         var gamesDir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "Registry", "Games");
 
-        foreach (var coverage in Analyze(profile, log))
+        foreach (var coverage in games)
         {
             var game = coverage.Game;
             if (coverage.VisibleOnClient && coverage.InManifest)

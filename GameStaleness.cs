@@ -224,6 +224,8 @@ public static class GameStalenessCheck
     /// </summary>
     /// <param name="onlyToRoot">Переписывать букву только на этот диск (обслуживание: туда,
     /// где лежит сам пакет). null — на любой, где нашлась игра.</param>
+    /// <param name="pruneOnly">Какие из удалённых игр убирать (слежение: только те, чей срок
+    /// вышел). null — все.</param>
     public static TidyResult Tidy(
         AppProfile profile,
         string portableRoot,
@@ -231,7 +233,8 @@ public static class GameStalenessCheck
         bool apply,
         Action<string> log,
         bool force = false,
-        string? onlyToRoot = null)
+        string? onlyToRoot = null,
+        Func<GameStaleness, bool>? pruneOnly = null)
     {
         var retargeted = 0;
         var pruned = 0;
@@ -304,7 +307,7 @@ public static class GameStalenessCheck
                 case GamePathState.Missing:
                 {
                     var where = Normalize(item.Primary!.Path);
-                    if (!prune)
+                    if (!prune || pruneOnly?.Invoke(item) == false)
                     {
                         log($"  ✖ {name}: папки игры нет ({where}) — лаунчер покажет её установленной и начнёт качать заново. Убрать регистрацию: --sync-games --prune");
                         skipped++;

@@ -94,6 +94,7 @@ public static class PackageAcl
         // Пакет старого вида, где сама папка пакета и есть данные программы (цель ссылки):
         // закрыть корень = запретить программе писать свои файлы. Такой не трогаем.
         var dataTargets = DataTargets(root, profile);
+        dataTargets.AddRange(ProgramFolders(root, profile, dataTargets));
         if (dataTargets.Any(t => string.Equals(t, root, StringComparison.OrdinalIgnoreCase)))
         {
             log("Права не выставлены: папка пакета сама является папкой данных программы (старая раскладка). Переложите пакет в Data\\ (--relayout).");
@@ -105,6 +106,15 @@ public static class PackageAcl
         var system = Sid(LocalSystem);
         var users = Sid(Users);
         var broadExceptUsers = string.Join(' ', BroadGroups.Where(g => g != Users).Select(Sid));
+
+        // Права «как было» — до первой правки: по ним «Открыть обратно» вернёт всё на место.
+        // Куда программа пишет внутри папок служб, тоже выясняем до правок.
+        var services = ServiceFolders(root, profile).Where(Directory.Exists).ToList();
+        var writable = services.SelectMany(WritableInside).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (!RememberAcl(root, [root, .. dataTargets, .. services, .. writable], log))
+        {
+            return false;
+        }
 
         // 1. Корень: свои явные права, наследование с диска отключено. Дети, у которых
         //    права унаследованы, пересчитываются Windows сами — /T не нужен (и не нужен
@@ -121,11 +131,20 @@ public static class PackageAcl
 
         // 3. Папки exe служб — как Program Files: только чтение. Последним шагом, потому что
         //    папка службы может лежать внутри (или совпадать с) папкой данных из шага 2.
-        foreach (var folder in ServiceFolders(root, profile).Where(Directory.Exists))
+        foreach (var folder in services)
         {
             ok &= Icacls(log, folder, "/grant:r", $"{admins}:(OI)(CI)F", $"{system}:(OI)(CI)F", $"{users}:(OI)(CI)RX");
             ok &= Icacls(log, folder, "/inheritance:r");
             ok &= Icacls(log, folder, "/remove:g", broadExceptUsers);
+        }
+
+        // 4. Но логи, кэш и настройки внутри папки службы программа пишет без админа (в Program
+        //    Files такие права ей выдаёт установщик, а при переезде они теряются). Исполняемых
+        //    файлов там нет — службу через них не подменить.
+        foreach (var place in writable)
+        {
+            ok &= Icacls(log, place, "/grant", Directory.Exists(place) ? $"{users}:(OI)(CI)M" : $"{users}:M");
+            log($"  программа сюда пишет, оставляю открытым: {place}");
         }
 
         var left = FindWeakSpots(root, profile);
@@ -141,6 +160,198 @@ public static class PackageAcl
 
         return ok && left.Count == 0;
     }
+
+    // Программа, которая запускается прямо из пакета, а не из Data\ (портативная сборка в
+    // <пакет>\App\…): она пишет рядом с собой, и закрыть её папку — сломать её. Папка — верхняя
+    // под корнем. exe в самом корне = корень и есть данные, такой пакет не закрываем.
+    internal static List<string> ProgramFolders(string root, AppProfile? profile, IReadOnlyCollection<string> dataTargets)
+    {
+        var result = new List<string>();
+        foreach (var batch in profile?.AllBatches() ?? [])
+        {
+            string exe;
+            try
+            {
+                exe = Path.GetFullPath(PathTokens.Expand(batch.TargetExe, profile!));
+            }
+            catch
+            {
+                continue;   // битый путь поймает verify
+            }
+
+            if (!IsSameOrUnder(exe, root) || dataTargets.Any(t => IsSameOrUnder(exe, t))
+                || IsSameOrUnder(exe, Path.Combine(root, ConfigStore.PortableDirectoryName)))
+            {
+                continue;
+            }
+
+            var top = exe[(root.Length + 1)..].Split('\\')[0];
+            result.Add(exe.Length == root.Length + 1 + top.Length ? root : Path.Combine(root, top));
+        }
+
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static readonly HashSet<string> CodeExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".dll", ".sys", ".ocx", ".cpl", ".drv", ".node", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".com", ".jar", ".py"
+    };
+
+    private static readonly HashSet<string> WritableNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "logs", "log", "cache", "webcache", "temp", "tmp", "crashes", "crashdumps", "dumps", "saves", "savegames", "screenshots", "settings", "config", "userdata"
+    };
+
+    /// <summary>
+    /// Куда программа пишет внутри папки службы: подпапки и файлы первого уровня без кода, у
+    /// которых говорящее имя или есть данные новее самой программы (установщик кладёт всё разом,
+    /// значит более новое записала она сама).
+    /// </summary>
+    internal static List<string> WritableInside(string folder)
+    {
+        var result = new List<string>();
+        try
+        {
+            var code = Directory.EnumerateFiles(folder).Where(f => CodeExtensions.Contains(Path.GetExtension(f))).ToList();
+            var installed = (code.Count == 0
+                ? Directory.GetCreationTimeUtc(folder)
+                : code.Max(f => Later(File.GetLastWriteTimeUtc(f), File.GetCreationTimeUtc(f)))).AddMinutes(10);
+
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                if (!CodeExtensions.Contains(Path.GetExtension(file)) && File.GetLastWriteTimeUtc(file) > installed)
+                {
+                    result.Add(file);
+                }
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(folder))
+            {
+                if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue;
+                // Не досмотрели (слишком много файлов) — считаем, что код там есть, и не открываем.
+                var files = Directory.EnumerateFiles(sub, "*", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
+                }).Take(20001).ToList();
+                if (files.Count > 20000 || files.Any(f => CodeExtensions.Contains(Path.GetExtension(f)))) continue;
+                if (WritableNames.Contains(Path.GetFileName(sub)) || files.Any(f => File.GetLastWriteTimeUtc(f) > installed))
+                {
+                    result.Add(sub);
+                }
+            }
+        }
+        catch
+        {
+            // не прочитали — лишнего не открываем
+        }
+
+        return result;
+    }
+
+    private static DateTime Later(DateTime a, DateTime b) => a > b ? a : b;
+
+    // SDDL мест пакета до закрытия. Уже запомнены — новые места дописываем, старые не трогаем:
+    // повторное закрытие не должно затереть исходные права закрытыми.
+    private static bool RememberAcl(string root, IEnumerable<string> places, Action<string> log)
+    {
+        try
+        {
+            var state = PackageWatchState.Load(root);
+            var before = new Dictionary<string, string>(state.AclBefore ?? [], StringComparer.OrdinalIgnoreCase);
+            foreach (var place in places)
+            {
+                var relative = Path.GetRelativePath(root, place);
+                if (!before.ContainsKey(relative))
+                {
+                    before[relative] = Security(place).GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+                }
+            }
+
+            state.AclBefore = before;
+            state.KeepOpen = false;
+            state.Save(root);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log($"Права не меняю: не удалось запомнить прежние, вернуть их было бы нечем ({ex.Message}).");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Вернуть права, которые были до закрытия, и больше не закрывать пакет самому. Для случая,
+    /// когда программа после закрытия ругается, что не может писать.
+    /// </summary>
+    public static bool Reopen(string portableRoot, Action<string> log)
+    {
+        var root = Path.GetFullPath(portableRoot).TrimEnd('\\');
+        var state = PackageWatchState.Load(root);
+        if (state.AclBefore is not { Count: > 0 } before)
+        {
+            log("Прежние права не записаны: этот линкер пакет не закрывал.");
+            return false;
+        }
+
+        var ok = true;
+        // Сначала корень: вложенные места могли наследовать от него.
+        foreach (var (relative, sddl) in before.OrderBy(p => p.Key == "." ? 0 : p.Key.Length))
+        {
+            var place = Path.GetFullPath(Path.Combine(root, relative));
+            if (!IsSameOrUnder(place, root) || (!Directory.Exists(place) && !File.Exists(place)))
+            {
+                continue;
+            }
+
+            // watch.json лежал в открытом пакете: через подложенную ссылку права ушли бы на чужую папку.
+            if (HasLinkInside(root, place))
+            {
+                ok = false;
+                log($"  права не вернул, на пути ссылка: {place}");
+                continue;
+            }
+
+            try
+            {
+                var security = Security(place);
+                security.SetSecurityDescriptorSddlForm(sddl, AccessControlSections.Access);
+                if (security is DirectorySecurity folder) new DirectoryInfo(place).SetAccessControl(folder);
+                else new FileInfo(place).SetAccessControl((FileSecurity)security);
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                log($"  права не вернулись: {place}: {ex.Message}");
+            }
+        }
+
+        if (ok)
+        {
+            state.AclBefore = null;
+            state.KeepOpen = true;
+            state.Save(root);
+            log("Права пакета вернул как были. Сам больше не закрываю.");
+        }
+
+        return ok;
+    }
+
+    private static bool HasLinkInside(string root, string place)
+    {
+        for (var path = place; path.Length > root.Length; path = Path.GetDirectoryName(path)!)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Пакет закрывал линкер, и прежние права записаны.</summary>
+    public static bool CanReopen(string portableRoot) => PackageWatchState.Load(portableRoot).AclBefore is { Count: > 0 };
+
+    private static FileSystemSecurity Security(string path) => Directory.Exists(path)
+        ? new DirectoryInfo(path).GetAccessControl(AccessControlSections.Access)
+        : new FileInfo(path).GetAccessControl(AccessControlSections.Access);
 
     // Что проверяем и как это назвать в отчёте.
     private static IEnumerable<(string Path, string What)> ProtectedPlaces(string root, AppProfile? profile)

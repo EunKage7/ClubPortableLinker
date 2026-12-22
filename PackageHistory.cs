@@ -207,4 +207,7 @@ public static class HistoryOperations
     // В журнале нужна, чтобы потом не гадать, кто снёс ссылки и ветки в этот час.
     public const string DrillStarted = "drill_started";
     public const string DrillFinished = "drill_finished";
+
+    // Слежение поправило пакет само: что именно — в Note.
+    public const string WatchFixed = "watch_fixed";
 }
