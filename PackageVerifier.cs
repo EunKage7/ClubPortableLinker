@@ -920,7 +920,7 @@ public static class PackageVerifier
     }
 
     // Верхний уровень системных корней, куда пакеты ставят ссылки.
-    private static IEnumerable<string> OrphanScanRoots()
+    internal static IEnumerable<string> OrphanScanRoots()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return new[]

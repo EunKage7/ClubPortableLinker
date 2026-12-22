@@ -71,7 +71,11 @@ public sealed class LinkerSettings
     {
         try
         {
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            // Через временный файл: оборванная запись оставляла битый json, Load молча отдавал
+            // настройки по умолчанию, и следующий Save стирал папки каталога и Telegram.
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, SettingsPath, overwrite: true);
             LastSaveError = null;
         }
         catch (Exception ex)

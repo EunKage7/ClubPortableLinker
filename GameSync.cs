@@ -278,6 +278,10 @@ public static class GameSync
                 return false;
             }
 
+            // Потоки обязательно вычитываем: заполненный pipe подвесил бы и reg.exe, и нас.
+            var error = process.StandardError.ReadToEndAsync();
+            process.StandardOutput.ReadToEnd();
+            error.GetAwaiter().GetResult();
             process.WaitForExit();
             return process.ExitCode == 0;
         }

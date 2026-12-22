@@ -25,13 +25,16 @@ public static class PackageTrust
     internal static readonly string[] ForbiddenRegistryFragments =
     [
         // Автозапуск
+        // Без «]» на конце: «reg import» принимает и «…\Run\]», и «…\Run<NUL>]» — оба ложатся
+        // ровно в Run, а точное «Run]» их пропускало (проверено вживую 22.12).
+        @"\Windows\CurrentVersion\Run",
         @"\CurrentVersion\Run]",
         @"\CurrentVersion\RunOnce",
         @"\CurrentVersion\RunServices",
         @"\Active Setup\Installed Components",
         @"\Command Processor",
         @"\Windows NT\CurrentVersion\Winlogon",
-        @"\Windows NT\CurrentVersion\Windows]",
+        @"\Windows NT\CurrentVersion\Windows",
         @"\ShellServiceObjectDelayLoad",
         @"\Explorer\ShellExecuteHooks",
         @"\Browser Helper Objects",
@@ -68,6 +71,8 @@ public static class PackageTrust
         @"\.scr]",
         @"\.pif]",
         @"\.hta]",
+        // Скрипт входа и переменные, через которые в процессы подсаживают чужой код
+        @"UserInitMprLogonScript",
         // Ядро, вход в систему, политики, защитник
         @"\Control\Session Manager",
         @"\Control\Lsa",
@@ -104,7 +109,34 @@ public static class PackageTrust
             }
         }
 
+        if (MalformedKey.IsMatch(text))
+        {
+            hits.Add("кривая запись ключа или подключ исполняемого расширения");
+        }
+
         return hits;
+    }
+
+    // Кривые записи ключа. «reg import» схлопывает лишние «\\», отбрасывает хвостовую «\» и
+    // обрезает имя на NUL — и пишет ровно туда, куда нельзя, а поиск фрагмента такую строку не
+    // видит (проверено вживую 22.12). reg export так не пишет никогда: файл подложен или
+    // испорчен. Сюда же — подключи «.exe\shell…». Правило одно на сервер (regex) и Run.bat.
+    private static readonly string[] ExecutableExtensions = ["exe", "bat", "cmd", "com", "lnk", "scr", "pif", "hta"];
+
+    private static readonly System.Text.RegularExpressions.Regex MalformedKey = new(
+        @"^[ \t]*\[-*HKEY_.*(?:\\\\|\\\]|\\\.(?:" + string.Join('|', ExecutableExtensions) + @")[^a-z0-9])",
+        System.Text.RegularExpressions.RegexOptions.Multiline
+        | System.Text.RegularExpressions.RegexOptions.IgnoreCase
+        | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>То же правило для findstr /i /r. Шаблоны не кончаются косой чертой: перед
+    /// кавычкой командная строка съела бы половину.</summary>
+    internal static string MalformedKeyFindstrArguments()
+    {
+        const string key = @"^[ " + "\t" + @"]*\[-*HKEY_.*";
+        return string.Join(' ', new[] { key + @"\\\\.", key + @"\\]" }
+            .Concat(ExecutableExtensions.Select(ext => key + @"\\\." + ext + "[^a-z0-9]"))
+            .Select(pattern => $"/c:\"{pattern}\""));
     }
 
     /// <summary>

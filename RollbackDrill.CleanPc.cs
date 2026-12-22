@@ -404,7 +404,9 @@ public static partial class RollbackDrill
         if (found is null)
         {
             var started = NewProcessesUnder(roots, pidsBefore);
-            return new LaunchProbe(started.Count > 0, started.Count > 0, "", string.Join(", ", started), "",
+            // Процесс без окна — не «открыла окно»: так выглядит и лаунчер, который завис или
+            // молча ждёт недостающую службу. Раньше такая проверка проходила зелёной.
+            return new LaunchProbe(started.Count > 0, false, "", string.Join(", ", started), "",
                 started.Count > 0
                     ? $"процессы есть ({string.Join(", ", started)}), но окна за {timeoutSeconds} с не появилось"
                     : $"за {timeoutSeconds} с не запустился ни один процесс программы");
