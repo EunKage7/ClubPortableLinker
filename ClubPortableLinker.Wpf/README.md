@@ -53,5 +53,20 @@ dotnet build ..\ClubPortableLinker.csproj -c Release
 
 ## Шрифты
 
-`Assets\Fonts`: Onest и Didact Gothic под SIL Open Font License (тексты лицензий рядом).
+`Assets\Fonts`: Golos Text и Didact Gothic под SIL Open Font License (тексты лицензий рядом).
 Нет файла шрифта — тема падает на Segoe UI / Century Gothic.
+
+Golos Text лежит четырьмя **статичными** файлами (Regular/Medium/SemiBold/Bold), собранными из
+variable-версии Google Fonts (`fontTools.varLib.instancer`) и прохинтованными `ttfautohint`.
+Variable-шрифты WPF не понимает: жирные начертания он рисует сам, размазывая контур, а без
+хинтов мелкая кириллица мылится. Так было с прежним Onest — не возвращать variable-файлы.
+
+Чёткость текста — `Crisp.Apply()` (Effects.cs) на всё приложение: Display + ClearType, крупные
+заголовки — Ideal (`Crisp.Large`, стиль H1).
+
+## Эффекты
+
+Звёзды, кометы, «дышащее» солнце, луч по рамке главной кнопки, пружины и всплытия.
+Включаются и выключаются в визитке ZAKAT («эффекты включены · выключить»), выбор хранится в
+`linker.settings.json` (`Effects`). Системную «анимацию Windows» окно не слушает: на серверных
+образах она выключена, и эффекты пропадали.

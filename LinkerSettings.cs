@@ -38,6 +38,10 @@ public sealed class LinkerSettings
     // «Обслуживание» → «Автоподхват новых игр»: проверка забирает в пакеты реестр игр,
     // поставленных после сборки (выключено — как --serve --no-capture).
     public bool MaintenanceCaptureGames { get; set; } = true;
+    // Эффекты нового окна (звёзды, кометы, солнце, плавные появления). Переключаются в визитке
+    // ZAKAT. По умолчанию включены — системную «анимацию Windows» не слушаем: на серверных
+    // образах она выключена, и эффекты пропадали без объяснений.
+    public bool Effects { get; set; } = true;
 
     private static string SettingsPath =>
         System.IO.Path.Combine(

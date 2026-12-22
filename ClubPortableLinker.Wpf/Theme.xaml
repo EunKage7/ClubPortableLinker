@@ -55,18 +55,23 @@
     <GradientStop Color="#0A0A0B" Offset="1" />
   </LinearGradientBrush>
 
-  <!-- Шрифты лежат в Assets\Fonts. Нет файла — WPF берёт следующий в списке. -->
-  <FontFamily x:Key="Body">pack://application:,,,/Assets/Fonts/#Onest, Segoe UI</FontFamily>
+  <!-- Шрифты лежат в Assets\Fonts. Нет файла — WPF берёт следующий в списке.
+       Body = Golos Text (ParaType делал его под экранную кириллицу). Именно статичные начертания
+       Regular/Medium/SemiBold/Bold с хинтингом: прежний Onest был ОДНИМ variable-файлом без
+       хинтов, WPF не умеет оси variable-шрифта — SemiBold/Bold он «жирнил» сам размазыванием
+       контура, а без хинтов глифы в режиме Display прыгали по пикселям («мыло и квадратики»). -->
+  <FontFamily x:Key="Body">pack://application:,,,/Assets/Fonts/#Golos Text, Segoe UI</FontFamily>
   <FontFamily x:Key="Display">pack://application:,,,/Assets/Fonts/#Didact Gothic, Century Gothic, Segoe UI Light</FontFamily>
   <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
-  <FontFamily x:Key="Kana">Yu Gothic UI Light, Meiryo UI, MS Gothic</FontFamily>
+  <!-- Segoe UI в хвосте — для ꜱᴍᴀʟʟ ᴄᴀᴘꜱ: в японских шрифтах их нет, были квадратики. -->
+  <FontFamily x:Key="Kana">Yu Gothic UI Light, Meiryo UI, Segoe UI, Segoe UI Symbol, MS Gothic</FontFamily>
 
   <!-- Без Foreground: неявный стиль TextBlock применяется и к тексту внутри кнопок и перебил
        бы тёмный текст на белой кнопке. Цвет текста наследуется от окна. -->
   <Style TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource Body}" />
     <Setter Property="FontSize" Value="14" />
-    <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
+    <!-- Чёткость текста задаётся на всё приложение в App (Crisp.Apply): Display + ClearType. -->
   </Style>
   <Style x:Key="MutedText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
     <Setter Property="Foreground" Value="{StaticResource Muted}" />
@@ -76,6 +81,8 @@
   <Style x:Key="H1" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
     <Setter Property="FontFamily" Value="{StaticResource Display}" />
     <Setter Property="FontSize" Value="30" />
+    <!-- Крупный кегль: в Display контур рубится по пикселям и становится угловатым. -->
+    <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
   </Style>
   <Style x:Key="PathText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
     <Setter Property="FontFamily" Value="{StaticResource Mono}" />

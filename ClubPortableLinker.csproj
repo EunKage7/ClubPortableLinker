@@ -42,7 +42,7 @@
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
-    <!-- Шрифты нового окна (OFL): Onest — текст, Didact Gothic — заголовки и «Z A K A T».
+    <!-- Шрифты нового окна (OFL): Golos Text (4 статичных начертания с хинтингом) — текст, Didact Gothic — заголовки и «Z A K A T».
          Нет файла — тема падает на Segoe UI / Century Gothic, сборка не ломается. -->
     <Resource Include="ClubPortableLinker.Wpf\Assets\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
     <!-- Следы прежнего отдельного WPF-проекта (его bin/obj) не должны попасть в сборку. -->

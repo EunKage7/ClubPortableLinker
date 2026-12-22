@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private readonly MaintenanceView _maintenance;
     private readonly GamesView _games;
     private readonly PackageCard _card;
+    private readonly Comets _comets;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -105,9 +106,13 @@ public partial class MainWindow : Window
         PortButton.BorderBrush = BeamBrush(3.2);
         ZakatBeam.Background = BeamBrush(7);
         SourceInitialized += (_, _) => UseDarkTitleBar();
+        // Кометы — в верхней половине неба, за содержимым (Stars лежит под всеми панелями).
+        _comets = new Comets(Stars, () => new Size(Math.Max(ActualWidth, 800), Math.Max(ActualHeight * 0.5, 300)));
+        About.EffectsToggled += (_, on) => SetEffects(on);
         Loaded += async (_, _) =>
         {
             Starfield.Fill(Stars, 70, Math.Max(ActualWidth, 1440), Math.Max(ActualHeight, 920), seed: 4);
+            _comets.Start();
             NavSun.Rise(0, 1, 1400, 300);
             await RescanAsync();
             _firstScan.TrySetResult();
@@ -341,6 +346,31 @@ public partial class MainWindow : Window
     }
 
     private void About_CloseRequested(object? sender, EventArgs e) => AboutHost.Visibility = Visibility.Collapsed;
+
+    // «Эффекты» из визитки: запомнить выбор и сразу перерисовать декор. Анимации, которые уже
+    // доиграли (появление плиток и т.п.), не трогаем — следующие просто идут без движения.
+    private void SetEffects(bool on)
+    {
+        Motion.On = on;
+        _lib.Settings.Effects = on;
+        _lib.Settings.Save();
+        if (_lib.Settings.LastSaveError is not null)
+        {
+            _log.Add($"[{DateTime.Now:HH:mm:ss}] ✖ Выбор «Эффекты» не сохранён: {_lib.Settings.LastSaveError}");
+        }
+        else
+        {
+            _log.Add($"[{DateTime.Now:HH:mm:ss}] Эффекты окна {(on ? "включены" : "выключены")}.");
+        }
+
+        Stars.Children.Clear();
+        Starfield.Fill(Stars, 70, Math.Max(ActualWidth, 1440), Math.Max(ActualHeight, 920), seed: 4);
+        _comets.Start();
+        PortButton.BorderBrush = BeamBrush(3.2);
+        ZakatBeam.Background = BeamBrush(7);
+        NavSun.Rise(NavSun.Lift, 1, 1);
+        About.RefreshEffects();
+    }
 
     private void AboutBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => AboutHost.Visibility = Visibility.Collapsed;
 
