@@ -14,11 +14,11 @@ if (-not (Test-Path -LiteralPath $Exe)) { throw "Не найден exe: $Exe. С
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path -LiteralPath $Out).Path
 
-$sections = 'library', 'drawer', 'drawer-games', 'drawer-actions', 'create', 'folder', 'installer', 'apply', 'health', 'launchers', 'games', 'journal', 'guide', 'toast', 'about'
+$sections = 'library', 'drawer', 'drawer-games', 'drawer-actions', 'create', 'folder', 'installer', 'apply', 'health', 'launchers', 'games', 'journal', 'guide', 'toast', 'command:почин', 'about'
 $failed = 0
 foreach ($width in $Widths) {
     foreach ($section in $sections) {
-        $file = Join-Path $Out "$section-$width.png"
+        $file = Join-Path $Out "$($section -replace ':.*')-$width.png"
         Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
         # GUI-приложение: PowerShell сам его не ждёт, поэтому Start-Process -Wait.
         $p = Start-Process -FilePath $Exe -ArgumentList '--wpf-shot', "`"$file`"", $section, $width -Wait -PassThru

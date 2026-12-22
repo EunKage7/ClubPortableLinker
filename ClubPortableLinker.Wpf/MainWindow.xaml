@@ -48,9 +48,7 @@
             <DockPanel>
               <Border x:Name="Pill" CornerRadius="10" Padding="8,3,10,3" Background="#14FFFFFF" BorderThickness="1" BorderBrush="Transparent">
                 <StackPanel Orientation="Horizontal">
-                  <Border x:Name="Led" Width="8" Height="8" CornerRadius="4" Background="{StaticResource Text}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                    <Border.RenderTransform><RotateTransform /></Border.RenderTransform>
-                  </Border>
+                  <local:StatusSun x:Name="Sun" Status="{Binding Status}" />
                   <TextBlock x:Name="PillText" Text="{Binding StatusLabel}" FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0" />
                 </StackPanel>
               </Border>
@@ -73,25 +71,17 @@
           <Setter TargetName="Pill" Property="Background" Value="{StaticResource Rose}" />
           <Setter TargetName="PillText" Property="Foreground" Value="#1A0A0E" />
           <Setter TargetName="PillText" Property="FontWeight" Value="Bold" />
-          <Setter TargetName="Led" Property="Background" Value="#1A0A0E" />
-          <Setter TargetName="Led" Property="CornerRadius" Value="1" />
-          <Setter TargetName="Led" Property="Width" Value="7" />
-          <Setter TargetName="Led" Property="Height" Value="7" />
-          <Setter TargetName="Led" Property="RenderTransform"><Setter.Value><RotateTransform Angle="45" /></Setter.Value></Setter>
+          <Setter TargetName="Sun" Property="Ink" Value="#1A0A0E" />
         </DataTrigger>
         <DataTrigger Binding="{Binding Status}" Value="Check">
           <Setter TargetName="Frame" Property="BorderBrush" Value="#44FFB86B" />
           <Setter TargetName="Pill" Property="Background" Value="#10FFB86B" />
           <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource Amber}" />
           <Setter TargetName="PillText" Property="Foreground" Value="#FFD3A1" />
-          <Setter TargetName="Led" Property="Background" Value="Transparent" />
-          <Setter TargetName="Led" Property="BorderBrush" Value="{StaticResource Amber}" />
-          <Setter TargetName="Led" Property="BorderThickness" Value="1.5" />
         </DataTrigger>
         <DataTrigger Binding="{Binding Status}" Value="Busy">
           <Setter TargetName="Frame" Property="BorderBrush" Value="#66B48CFF" />
           <Setter TargetName="Pill" Property="Background" Value="#22B48CFF" />
-          <Setter TargetName="Led" Property="Background" Value="{StaticResource Violet}" />
         </DataTrigger>
       </DataTemplate.Triggers>
     </DataTemplate>
@@ -145,7 +135,7 @@
               <TextBlock Text="Сборщик портабл-пакетов" Foreground="{StaticResource Muted}" FontSize="12.5" />
             </StackPanel>
           </StackPanel>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
             <Border x:Name="AdminChip" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="11,4" Margin="0,0,10,0" VerticalAlignment="Center"
                     ToolTip="Права администратора нужны для junction-ссылок и импорта .reg">
               <StackPanel Orientation="Horizontal">
@@ -162,6 +152,8 @@
               </StackPanel>
             </Button>
           </StackPanel>
+          <!-- Командная строка (CommandBar): пакет, раздел или действие с клавиатуры, Ctrl+K. -->
+          <ContentControl x:Name="CommandHost" Margin="28,0,20,0" Focusable="False" />
         </DockPanel>
       </Border>
 
@@ -247,7 +239,7 @@
               <!-- Здоровье -->
               <Border x:Name="Health" CornerRadius="16" Padding="18,16" Margin="0,0,0,18" BorderThickness="1">
                 <DockPanel>
-                  <Border x:Name="HealthLed" Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,16,0" RenderTransformOrigin="0.5,0.5" />
+                  <local:StatusSun x:Name="HealthSun" Width="48" Height="22" Margin="0,0,16,0" />
                   <Button x:Name="VerifyAllButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Проверить все пакеты" Padding="18,10" Click="VerifyAll_Click" />
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock x:Name="HealthTitle" FontWeight="SemiBold" FontSize="15" />
@@ -297,6 +289,9 @@
         </Grid>
       </Grid>
     </DockPanel>
+
+    <!-- Результаты командной строки: поверх разделов, под карточкой пакета. -->
+    <Canvas x:Name="CommandLayer" />
 
     <!-- Карточка пакета -->
     <Grid x:Name="DrawerHost" Visibility="Collapsed">
