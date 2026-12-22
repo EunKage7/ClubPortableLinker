@@ -381,7 +381,10 @@ public static class ReadinessAudit
             return false;
         }
 
-        foreach (var variant in new[] { path, path.Replace("\\", "\\\\"), path.Replace("\\", "/") })
+        var escaped = path.Replace("\\", "\\\\");
+        // JSON многих лаунчеров пишет кириллицу кодами \u0410, а не буквами.
+        var ascii = string.Concat(escaped.Select(ch => ch < 128 ? ch.ToString() : "\\u" + ((int)ch).ToString("x4")));
+        foreach (var variant in new[] { path, escaped, path.Replace("\\", "/"), ascii })
         {
             if (text.Contains(variant, StringComparison.OrdinalIgnoreCase))
             {
@@ -390,6 +393,22 @@ public static class ReadinessAudit
         }
 
         return false;
+    }
+
+    // ini старых программ пишутся в cp1251: как UTF-8 «Администратор» превращался в мусор, и путь
+    // профиля не находился. Не читается как UTF-8 — значит ANSI.
+    internal static string DecodeText(byte[] bytes)
+    {
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes),
+                new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true), detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch (System.Text.DecoderFallbackException)
+        {
+            return System.Text.CodePagesEncodingProvider.Instance.GetEncoding(1251)!.GetString(bytes);
+        }
     }
 
     // Файл — шум, если это служебный артефакт линкера, лог или кэш.
@@ -485,7 +504,7 @@ public static class ReadinessAudit
                     continue;
                 }
 
-                text = File.ReadAllText(file);
+                text = DecodeText(File.ReadAllBytes(file));
             }
             catch
             {

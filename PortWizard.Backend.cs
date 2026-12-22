@@ -215,10 +215,11 @@ public sealed class WizardBackend : IWizardBackend
         return data.AsSpan().IndexOf(pattern) >= 0;
     }
 
-    public string Download(string url, string nameHint, Action<string> log)
+    // Качаем в рабочую папку мастера на игровом диске, а не в %TEMP%: после отката C: файла
+    // там уже нет, и --resume не мог запустить установщик снова.
+    public string Download(string url, string nameHint, string folder, Action<string> log)
     {
         var uri = new Uri(url);
-        var folder = Path.Combine(Path.GetTempPath(), "ClubPortableLinker", "Downloads");
         Directory.CreateDirectory(folder);
         var fileName = Path.GetFileName(uri.LocalPath);
         if (string.IsNullOrWhiteSpace(fileName) || string.IsNullOrWhiteSpace(Path.GetExtension(fileName)))
@@ -226,17 +227,9 @@ public sealed class WizardBackend : IWizardBackend
             fileName = PortWizard.SafeName(nameHint) + "-installer.exe";
         }
 
-        var target = Path.Combine(folder, fileName);
+        var target = Path.Combine(folder, PackageOps.SafeFileName(fileName));
         log("Скачиваю установщик: " + uri);
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-        using var response = http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-        response.EnsureSuccessStatusCode();
-        using (var input = response.Content.ReadAsStream())
-        using (var output = File.Create(target))
-        {
-            input.CopyTo(output);
-        }
-
+        PackageOps.DownloadTo(uri, target, TimeSpan.FromSeconds(60), log);
         log("Установщик скачан: " + target);
         return target;
     }
@@ -267,7 +260,7 @@ public sealed class WizardBackend : IWizardBackend
 
             var rest = start[(root.TrimEnd('\\').Length + 1)..].Split('\\');
             var first = Path.Combine(root, rest[0]);
-            if (rest.Length >= 2 && IsVendorWrapper(first))
+            if (rest.Length >= 2 && (IsSharedContainer(first) || IsVendorWrapper(first)))
             {
                 return Path.Combine(first, rest[1]);
             }
@@ -275,10 +268,62 @@ public sealed class WizardBackend : IWizardBackend
             return first;
         }
 
-        // Не в известном корне (C:\RAGEMP, D:\Launchers\X): папка верхнего уровня на диске.
+        return ProgramFolderOutsideRoots(start, HasTopExe);
+    }
+
+    // Не в известном корне (C:\RAGEMP, D:\Games\Foo). Раньше брали верхний уровень диска:
+    // программа с рабочего стола давала «C:\Users», игра — «D:\Games», и мастер закрывал все
+    // процессы под этой папкой. Идём сверху вниз: общие папки пропускаем, первая за ними и есть
+    // программа. Незнакомый верхний уровень (D:\Клуб\Foo) — первая папка, где лежит exe.
+    internal static string ProgramFolderOutsideRoots(string start, Func<string, bool> hasExe)
+    {
         var drive = Path.GetPathRoot(start)!;
-        var top = start[drive.Length..].Split('\\')[0];
-        return top.Length == 0 ? start : Path.Combine(drive, top);
+        var current = drive;
+        var chain = new List<string>();
+        foreach (var part in start[drive.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            chain.Add(current);
+        }
+
+        var own = chain.SkipWhile(IsSharedContainer).ToList();
+        if (own.Count == 0)
+        {
+            return start;   // сама общая папка — мастер откажется с объяснением
+        }
+
+        return own.Count < chain.Count ? own[0] : own.FirstOrDefault(hasExe) ?? start;
+    }
+
+    private static readonly HashSet<string> ContainerNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Games", "Game", "Игры", "OnlineGames", "Online Games", "Programs", "Программы", "Launchers", "Лаунчеры",
+        "Program Files", "Program Files (x86)", "ProgramData", "Common Files", "Users", "Portable", "Soft", "Software",
+        "Desktop", "Downloads", "Documents", "Рабочий стол", "Загрузки", "Документы", "AppData", "Local", "LocalLow", "Roaming"
+    };
+
+    /// <summary>Общая папка, где живут разные программы: переносить или закрывать её целиком нельзя.</summary>
+    internal static bool IsSharedContainer(string folder)
+    {
+        var full = Path.GetFullPath(folder).TrimEnd('\\');
+        var parent = Path.GetDirectoryName(full);
+        return parent is null
+               || PortableEngine.IsDangerousRoot(full)
+               || ContainerNames.Contains(Path.GetFileName(full))
+               // Профиль любого пользователя: C:\Users\<имя>.
+               || string.Equals(Path.GetFileName(parent), "Users", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasTopExe(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*.exe").Any();
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     internal static IEnumerable<string> KnownRoots()

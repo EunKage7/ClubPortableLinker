@@ -189,6 +189,49 @@ public class PortWizardTests : IDisposable
         Assert.True(report.Success, report.Summary);
     }
 
+    // Сбой записывает этапы за собой как «не дошли». Продолжение обязано их пройти, а не
+    // отрапортовать успех без пакета и стереть снимок «до установки».
+    [Fact]
+    public void Resume_after_failed_stage_runs_everything_after_it()
+    {
+        var setup = MakeFile("AppSetup.exe");
+        var state = new WizardState { Source = setup };
+        var broken = new FakeBackend(_temp) { Kind = WizardInputKind.Installer, InstallFails = true };
+        var first = Make(broken).Wizard.Run(new WizardRequest { Source = setup }, state, broken.Work);
+        Assert.False(first.Success);
+        Assert.Equal(StageState.Skipped, state.StageOf(WizardStage.Build).State);
+        Assert.DoesNotContain("DeleteFolder", broken.Calls);
+
+        var backend = new FakeBackend(_temp) { Kind = WizardInputKind.Installer };
+        var second = Make(backend).Wizard.Run(new WizardRequest { Source = setup }, state, backend.Work);
+
+        Assert.True(second.Success, second.Summary);
+        Assert.NotNull(second.PackageFolder);
+        Assert.Contains("BuildFromSnapshot", backend.Calls);
+        Assert.Contains("Verify", backend.Calls);
+        Assert.Contains("Drill", backend.Calls);
+    }
+
+    [Fact]
+    public void Resume_after_crash_mid_drill_repeats_verify_and_drill()
+    {
+        var exe = MakeFile("app.exe");
+        var state = new WizardState { Source = exe, Name = "App", PackageFolder = Path.Combine(_temp, "Programs", "App") };
+        foreach (var stage in Enum.GetValues<WizardStage>().Where(s => s < WizardStage.Drill))
+        {
+            state.StageOf(stage).State = StageState.Done;
+        }
+
+        state.StageOf(WizardStage.Drill).State = StageState.Running;
+        var backend = new FakeBackend(_temp) { Kind = WizardInputKind.InstalledExe, ExistingPackage = true };
+
+        var report = Make(backend).Wizard.Run(new WizardRequest { Source = exe }, state, backend.Work);
+
+        Assert.True(report.Success, report.Summary);
+        Assert.True(report.DrillPassed);
+        Assert.DoesNotContain("BuildFromFolder", backend.Calls);
+    }
+
     [Fact]
     public void Busy_folders_are_closed_before_moving()
     {
@@ -287,6 +330,7 @@ public class PortWizardTests : IDisposable
         public LauncherVerdict? Verdict { get; init; }
         public bool Admin { get; init; } = true;
         public bool BuildThrows { get; init; }
+        public bool InstallFails { get; init; }
         public bool PackageAfterFailure { get; init; }
         public bool ExistingPackage { get; init; }
         public bool DrillOk { get; init; } = true;
@@ -300,7 +344,7 @@ public class PortWizardTests : IDisposable
         public string WorkFolder(string gamesDisk, string key) { Directory.CreateDirectory(Work); return Work; }
 
         public (WizardInputKind Kind, InstallerFamily Family, string? ProductName) Classify(string path) => (Kind, Family, null);
-        public string Download(string url, string nameHint, Action<string> log) => throw new NotSupportedException();
+        public string Download(string url, string nameHint, string folder, Action<string> log) => throw new NotSupportedException();
         public string MainFolderFor(string exeOrFolder) => Path.Combine(temp, "App");
         public string? FindMainExe(string mainFolder, string name)
         {
@@ -314,6 +358,7 @@ public class PortWizardTests : IDisposable
         public void CaptureSnapshots(string fsPath, string regPath, Action<string> log)
         {
             Calls.Add("CaptureSnapshots");
+            Directory.CreateDirectory(Path.GetDirectoryName(fsPath)!);
             File.WriteAllText(fsPath, "{}");
         }
 
@@ -326,6 +371,11 @@ public class PortWizardTests : IDisposable
         public (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, Action<string> log)
         {
             Calls.Add("FindInstalled");
+            if (InstallFails)
+            {
+                return null;
+            }
+
             return (Path.Combine(temp, "CoolApp"), [Path.Combine(temp, "CoolApp")]);
         }
 

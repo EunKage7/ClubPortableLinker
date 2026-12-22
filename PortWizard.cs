@@ -11,7 +11,7 @@ public interface IWizardBackend
     string WorkFolder(string gamesDisk, string key);
 
     (WizardInputKind Kind, InstallerFamily Family, string? ProductName) Classify(string path);
-    string Download(string url, string nameHint, Action<string> log);
+    string Download(string url, string nameHint, string folder, Action<string> log);
     string MainFolderFor(string exeOrFolder);
     string? FindMainExe(string mainFolder, string name);
     LauncherVerdict? Decide(string name, string? folder, InImageAnswer inImage);
@@ -87,6 +87,10 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         _state = resume ?? new WizardState { Source = request.Source.Trim().Trim('"') };
         _workFolder = resumeFolder;
         _report = new WizardReport { Source = _state.Source };
+        if (resume is not null)
+        {
+            ReopenUnreachedStages();
+        }
 
         try
         {
@@ -118,9 +122,11 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
                 Set(stage, state, text);
             }
 
+            // Успех — это проверенный пакет либо честная остановка (план, «линкер не нужен»).
+            // «Проверки не было» успехом не считается.
             _report.Success = _state.Stages.All(s => s.State != StageState.Failed) &&
                               _report.DrillPassed != false &&
-                              _report.VerifyState is "" or "исправен";
+                              (_stop || (_state.PackageFolder is not null && _report.VerifyState == "исправен"));
         }
         catch (WizardStageException ex)
         {
@@ -142,6 +148,28 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         }
 
         return _report;
+    }
+
+    // После сбоя все этапы за упавшим записаны в состояние как «не дошли» (Skipped). Продолжение
+    // считало их пройденными: доделывало один этап, рапортовало успех без пакета и стирало
+    // снимок «до установки». Возвращаем в очередь всё после места остановки, и проверку —
+    // всегда: её итог живёт только в отчёте, а без него репетиция пропускалась.
+    private void ReopenUnreachedStages()
+    {
+        var stopped = Order.FirstOrDefault(
+            s => _state.StageOf(s).State is StageState.Failed or StageState.Running or StageState.WaitingOperator or StageState.Pending,
+            WizardStage.Verify);
+        foreach (var stage in Order.Where(s => s > stopped || s >= WizardStage.Verify))
+        {
+            var result = _state.StageOf(stage);
+            result.State = StageState.Pending;
+            result.Text = "";
+        }
+
+        foreach (var result in _state.Stages)
+        {
+            result.Failure = null;
+        }
     }
 
     // ---------- этапы ----------
@@ -242,7 +270,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
                 return (StageState.Done, "установщик по ссылке (в плане не скачиваю)");
             }
 
-            _state.LocalInstaller ??= backend.Download(source, _state.Name, host.Log);
+            _state.LocalInstaller ??= backend.Download(source, _state.Name, RequireWork(), host.Log);
             source = _state.LocalInstaller;
         }
 
@@ -263,6 +291,13 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         else
         {
             _state.MainFolder = backend.MainFolderFor(source);
+            // Дальше мастер закрывает процессы этой папки и переносит её целиком.
+            if (WizardBackend.IsSharedContainer(_state.MainFolder))
+            {
+                throw Stop($"«{_state.MainFolder}» — общая папка, а не папка одной программы.",
+                    @"Положи программу в свою папку (например D:\Games\Название) или укажи папку самой программы.");
+            }
+
             _state.MainExe = kind == WizardInputKind.InstalledExe ? source : backend.FindMainExe(_state.MainFolder, _state.Name);
             if (_request.Name is null)
             {
@@ -402,6 +437,12 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
     private void RunInstaller()
     {
         var installer = _state.LocalInstaller ?? _state.Source;
+        if (IsUrl(_state.Source) && !File.Exists(installer))
+        {
+            installer = _state.LocalInstaller = backend.Download(_state.Source, _state.Name, RequireWork(), host.Log);
+            SaveState();
+        }
+
         var silent = _request.Silent && _state.InstallerFamily is InstallerFamily.Msi or InstallerFamily.Nsis or InstallerFamily.Inno;
         if (_request.Silent && !silent)
         {
