@@ -46,6 +46,12 @@ public static partial class Cli
                 return RunDecide(args, output);
             }
 
+            // Проверка лаунчера живым откатом: режим по опыту, а не по записи (Cli.Check.cs).
+            if (args.Contains("--check-launcher", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunCheckLauncher(args, output);
+            }
+
             // Незнакомая программа: разведка, выученная схема игр, знания PortableApps (Cli.Footprint.cs).
             if (args.Contains("--footprint", StringComparer.OrdinalIgnoreCase))
             {
@@ -1335,7 +1341,7 @@ public static partial class Cli
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
         "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
-        "--decide", "--all", "--in-image", "--strict",
+        "--decide", "--all", "--in-image", "--strict", "--check-launcher", "--undo",
         "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full",
         "--footprint", "--write-recipe", "--learn-games", "--import-paf", "--installed"
     };
@@ -1635,6 +1641,8 @@ public static partial class Cli
         output.WriteLine("  ClubPortableLinker.exe --decide Ubisoft                (не нужен / только reg / полный + почему и что делать)");
         output.WriteLine("  ClubPortableLinker.exe --decide --all                  (таблица по всем известным лаунчерам)");
         output.WriteLine("  ClubPortableLinker.exe --decide Wargaming --in-image yes   (лаунчеры стоят в образе C: клуба; no — не стоят)");
+        output.WriteLine("  ClubPortableLinker.exe --check-launcher Ubisoft        (живой откат: что лаунчер забыл, и режим по опыту; всё вернёт назад)");
+        output.WriteLine("  ClubPortableLinker.exe --check-launcher \"C:\\папка лаунчера\" --plan   (показать, что будет отложено; --undo — вернуть после обрыва)");
         output.WriteLine("  Без ответа про образ вердикт берёт полный: он работает в обоих случаях. Знания — recipes\\<id>.json");
         output.WriteLine("  (свои кладите в папку recipes рядом с exe). --auto-folder печатает вердикт, если он не «полный»;");
         output.WriteLine("  с --strict не собирает пакет, которому вердикт говорит «не нужен» (код 2).");

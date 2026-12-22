@@ -186,6 +186,18 @@ Program Files / ProgramData / AppData / LocalLow / Документах, вет�
     cpl.cmd --footprint "C:\Program Files\Lesta Games" [--json] [--write-recipe]
     cpl.cmd --decide "C:\Users\Админ\AppData\Local\eve-online"
 
+Не гадать, а проверить: «Лаунчеры на ПК» → «Проверить лаунчер». Линкер
+запустит лаунчер, на время уберёт его данные с C:, как после перезагрузки
+клубного ПК, и посмотрит, найдёт ли он игру. От тебя — войти в аккаунт и
+ответить, видна ли игра. Потом он по очереди вернёт ветки реестра и файлы,
+запишет режим (не нужен, только reg или полный) и объяснит почему. Всё
+возвращается на место. Незнакомый или новый лаунчер — «Проверить другой
+лаунчер…». Нужна хотя бы одна установленная игра на игровом диске.
+
+    cpl.cmd --check-launcher "EVE Online"
+    cpl.cmd --check-launcher "C:\папка лаунчера" --game "D:\Games\Игра"
+    cpl.cmd --check-launcher "C:\папка лаунчера" --plan   (ничего не менять)
+    cpl.cmd --check-launcher --undo   (вернуть всё, если ПК выключился)
 Профиль из PortableApps.com: «Из PortableApps» или --import-paf берёт
 App\AppInfo\Launcher\<имя>.ini (секции DirectoriesMove и RegistryKeys)
 и делает из него профиль profiles\<имя>.json. Папки вне профиля и

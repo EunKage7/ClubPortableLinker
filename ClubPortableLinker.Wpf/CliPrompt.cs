@@ -35,8 +35,11 @@ internal static class CliPrompt
         {
             try
             {
-                var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var app = new App();
                 app.InitializeComponent();
+                // Только после InitializeComponent: XAML ставит свой ShutdownMode, и с ним приложение гасло
+                // вместе с первым окном, а второй вопрос молча становился «отменой».
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 dispatcher = Dispatcher.CurrentDispatcher;
             }
             catch (Exception ex)

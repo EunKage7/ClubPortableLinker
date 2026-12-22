@@ -94,11 +94,22 @@ public sealed class LaunchersView : UserControl
         _filter.TextChanged += (_, _) => { hint.Visibility = _filter.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; Render(); };
         System.Windows.Automation.AutomationProperties.SetName(_filter, "Фильтр лаунчеров");
         filterBox.Child = new Grid { Children = { hint, _filter } };
-        DockPanel.SetDock(filterBox, Dock.Top);
-        root.Children.Add(filterBox);
+        var filterRow = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        filterBox.Margin = new Thickness(0);
+        filterRow.Children.Add(filterBox);
+        DockPanel.SetDock(filterRow, Dock.Top);
+        root.Children.Add(filterRow);
 
         root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _rows });
         Content = root;
+        // Лаунчера нет в списке (новый Epic, что-то местное) — проверяем по папке.
+        var other = Small("Проверить другой лаунчер…", "Лаунчера нет в списке? Укажи его папку: линкер сам разберётся, что он хранит на C:, и проверит его откатом.", () =>
+        {
+            if (Ui.PickFolder(this, "Папка, где стоит лаунчер", null) is { } picked) _ = CheckAsync(null, picked);
+        });
+        other.HorizontalAlignment = HorizontalAlignment.Right;
+        DockPanel.SetDock(other, Dock.Right);
+        filterRow.Children.Insert(0, other);
         PaintInImage();
         _summary.Text = "Нажми «Сканировать ПК»: линкер проверит типовые папки известных лаунчеров и скажет, какой режим нужен каждому.";
     }
@@ -171,6 +182,84 @@ public sealed class LaunchersView : UserControl
         }
 
         return result;
+    }
+
+    // Свет погас посреди проверки: данные лаунчера лежат в стороне, и человек об этом не знает.
+    public async Task OfferUndoAsync()
+    {
+        string? name;
+        try
+        {
+            name = await Task.Run(() => CheckRollback.Interrupted(CheckRollback.DefaultRoot));
+        }
+        catch (Exception ex)
+        {
+            Logged?.Invoke("✖ Журнал оборванной проверки лаунчера не читается: " + ex.Message);
+            return;
+        }
+
+        if (name is null || !Ui.Confirm(this, "Проверка лаунчера оборвалась",
+                $"Данные «{name}» временно убраны с C:. Вернуть их на место? Лаунчер закроется, а то, что появилось в нём после обрыва, останется рядом в папке с датой.",
+                "Вернуть", "Позже", true))
+        {
+            return;
+        }
+
+        if (!OperationGate.TryEnter($"возврат данных «{name}»")) return;
+        void Log(string line) => Dispatcher.BeginInvoke(() => Logged?.Invoke(line));
+        try
+        {
+            var back = await Task.Run(() => LauncherCheck.Undo(new LauncherRunner(), Log));
+            Ui.Tell(this, back == false ? "Вернулось не всё" : "Готово", back == false ? "Подробности в журнале. Закрой лаунчер и перезапусти линкер." : $"Данные «{name}» на месте.");
+        }
+        catch (Exception ex)
+        {
+            Ui.Tell(this, "Вернуть не удалось", ex.Message);
+        }
+        finally
+        {
+            OperationGate.Leave();
+        }
+    }
+
+    // Проверка живым откатом. Вопросы («войди», «видит ли игру?») — окнами поверх, ход — в подписи
+    // раздела и в журнале, итог — окном и сразу в таблице.
+    private async Task CheckAsync(string? name, string folder)
+    {
+        var title = name ?? System.IO.Path.GetFileName(folder.TrimEnd('\\'));
+        if (!OperationGate.TryEnter($"проверка лаунчера «{title}»"))
+        {
+            Ui.Tell(this, "Идёт другая операция", $"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return;
+        }
+
+        void Log(string line) => Dispatcher.BeginInvoke(() =>
+        {
+            _summary.Text = $"Проверяю «{title}»: {line.Trim()}";
+            Logged?.Invoke(line);
+        });
+        string Ask(WizardPrompt prompt) => Dispatcher.Invoke(() => PromptWindow.Ask(Window.GetWindow(this), prompt));
+
+        CheckResult result;
+        try
+        {
+            result = await Task.Run(() => new LauncherCheck(new LauncherRunner(), Ask, Log).Run(new CheckRequest { Folder = folder, Name = name }));
+        }
+        catch (Exception ex)
+        {
+            result = new CheckResult(CheckOutcome.Inconclusive, null, "Проверка не удалась: " + ex.Message, CheckRollback.IsClean());
+        }
+        finally
+        {
+            OperationGate.Leave();
+        }
+
+        var lines = LauncherCheck.Describe(result).ToList();
+        lines.ForEach(l => Logged?.Invoke(l));
+        await ScanAsync();
+        if (result.Record is not null) _open.Add(result.Record.Name);
+        Render();
+        Ui.Tell(this, result.Record is null ? $"«{title}»: режим не записан" : $"«{title}»: проверено", string.Join("\n", lines));
     }
 
     private void SetInImage(InImageAnswer value)
@@ -303,6 +392,11 @@ public sealed class LaunchersView : UserControl
             actions.Children.Add(Small(portable ? "Проверить" : "Собрать",
                 portable ? "Проверить пакет: мастер найдёт пакет этого лаунчера, проверит его и отрепетирует чистый ПК" : "Найти и собрать: мастер решит режим, соберёт пакет, проверит и отрепетирует чистый ПК",
                 () => PortRequested?.Invoke(folder)));
+            if (!portable)
+            {
+                actions.Children.Add(Small("Проверить лаунчер", "Живой откат: линкер на время уберёт данные лаунчера с C:, посмотрит, что он забыл, и запишет режим. Всё вернёт на место.",
+                    async () => await CheckAsync(s.Launcher.Name, folder)));
+            }
         }
         else
         {

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -558,7 +558,11 @@ public sealed class WizardBackend : IWizardBackend
 
     // Закрыть по-хорошему (окно получает WM_CLOSE — лаунчер успевает сохранить настройки и
     // токен входа), через 15 секунд — принудительно, всем деревом.
-    public int CloseProcesses(IReadOnlyCollection<string> folders, Action<string> log)
+    public int CloseProcesses(IReadOnlyCollection<string> folders, Action<string> log) => CloseProcesses(folders, log, wholeTree: true);
+
+    // wholeTree: false — только процессы из этих папок. Иначе вместе с лаунчером закрылись бы игра
+    // и браузер, который он открыл для входа.
+    internal int CloseProcesses(IReadOnlyCollection<string> folders, Action<string> log, bool wholeTree)
     {
         var targets = ProcessesUnder(folders).ToList();
         if (targets.Count == 0)
@@ -589,7 +593,7 @@ public sealed class WizardBackend : IWizardBackend
             try
             {
                 using var process = Process.GetProcessById(pid);
-                process.Kill(entireProcessTree: true);
+                process.Kill(entireProcessTree: wholeTree);
                 log($"  закрыт принудительно: {Path.GetFileName(path)} (pid {pid})");
             }
             catch
