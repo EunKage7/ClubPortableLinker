@@ -10,7 +10,12 @@ public sealed record PackageServiceResult(
     int GamesCaptured,
     IReadOnlyList<string> Problems,
     IReadOnlyList<string> PortabilityIssues,
-    IReadOnlyList<string> ImageNeeds);
+    IReadOnlyList<string> ImageNeeds,
+    IReadOnlyList<WatchNote>? Notes = null)
+{
+    /// <summary>Что линкер поправил сам и что осталось человеку — по-русски, для итога.</summary>
+    public IReadOnlyList<WatchNote> WatchNotes => Notes ?? [];
+}
 
 // Ежедневное обслуживание игрового сервера одной командой.
 //
@@ -27,15 +32,26 @@ public static class ServerMaintenance
     public static IReadOnlyList<PackageServiceResult> Run(
         IReadOnlyList<string> packages,
         bool captureNewGames,
-        Action<string> log)
+        Action<string> log,
+        WatchOptions? options = null)
     {
+        options ??= new WatchOptions();
         var results = new List<PackageServiceResult>();
+
+        // Какие пути Windows уже занял каждый пакет: новую папку соседа своей не считаем.
+        Dictionary<string, List<string>>? claims = null;
+        IReadOnlyCollection<string> OthersPaths(string package)
+        {
+            claims ??= packages.Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(p => p, SourcesOf, StringComparer.OrdinalIgnoreCase);
+            return claims.Where(c => !c.Key.Equals(package, StringComparison.OrdinalIgnoreCase)).SelectMany(c => c.Value).ToList();
+        }
 
         foreach (var package in packages)
         {
             log("");
             log($"=== {package}");
             var problems = new List<string>();
+            var notes = new List<WatchNote>();
             var profileName = Path.GetFileName(package.TrimEnd('\\'));
             var state = PackageState.Broken;
             var total = 0;
@@ -49,19 +65,10 @@ public static class ServerMaintenance
                 profileName = report.ProfileName ?? profileName;
                 log($"  состояние: {report.StateText}");
 
-                foreach (var issue in report.Issues.Where(i =>
-                             i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase)))
+                problems = ProblemsOf(report);
+                foreach (var problem in problems)
                 {
-                    problems.Add($"{issue.Code}: {issue.Message}");
-                    log($"  ✖ {issue.Code}: {issue.Message}");
-                }
-
-                // Заготовка, вытесненная другим пакетом: не ошибка, но оператору надо видеть
-                // и строку, и что её можно убрать — иначе «не применён» вечно висит без причины.
-                foreach (var issue in report.Issues.Where(i => i.Code is "package_superseded" or "package_empty"))
-                {
-                    problems.Add($"{issue.Code}: {issue.Message}");
-                    log($"  ⚠ {issue.Message}");
+                    log("  ✖ " + problem);
                 }
 
                 var config = ConfigStore.Load(package);
@@ -69,115 +76,56 @@ public static class ServerMaintenance
                 var coverage = GameSync.Analyze(profile);
                 total = coverage.Count;
                 invisibleBefore = coverage.Count(c => !c.VisibleOnClient);
-
                 if (total > 0)
                 {
                     log($"  игр в платформе: {total}, не увидит клиент: {invisibleBefore}");
                 }
 
-                // Захват только если пакет цел: у сломанного сначала чинят ссылки, иначе
-                // reg-файлы лягут в пакет, которым всё равно нельзя пользоваться.
-                if (captureNewGames && invisibleBefore > 0 && state != PackageState.Broken)
+                // Менять пакет можно, только если он цел и файлы в нём те, что записал линкер:
+                // иначе мы бы «узаконили» подложенный файл новыми суммами. У сломанного сначала
+                // чинят ссылки. --no-capture = «только отчёт»: ничего не меняем.
+                var trusted = !report.Issues.Any(i => i.Code is "integrity_mismatch" or "registry_forbidden_key");
+                if (captureNewGames && state != PackageState.Broken && trusted)
                 {
-                    var portableRoot = PathTokens.Expand(profile.PortableRoot, profile);
-                    captured = GameSync.Sync(profile, portableRoot, line => log("  " + line));
-                    if (captured > 0)
+                    var fixes = new PackageFixes(package, config, profile, coverage, report, options, OthersPaths(package), notes, log);
+                    captured = fixes.Run();
+                    if (fixes.Failure is { } failure)
                     {
-                        ConfigStore.SavePackage(profile.ConfigDirectory, config);
-                        var batch = PortableEngine.Execute(
-                            profile, new ExecutionOptions(true, OperationMode.Batches), line => log("  " + line));
-                        PackageIntegrity.Write(portableRoot, line => log("  " + line));
-
-                        if (batch.Success)
-                        {
-                            log($"  + захвачено игр: {captured}, Run.bat пересобран");
-                        }
-                        else
-                        {
-                            // Захват без пересборки батника бесполезен: на клиенте reg не применится.
-                            problems.Add("reg игр захвачен, но Run.bat пересобрать не удалось");
-                            state = PackageState.Broken;
-                            log("  ✖ reg игр захвачен, но Run.bat пересобрать не удалось — пакет неполный");
-                        }
+                        // Захват без пересборки батника бесполезен: на клиенте reg не применится.
+                        problems.Add(failure);
+                        state = PackageState.Broken;
+                        log("  ✖ " + failure);
+                    }
+                    else if (fixes.Changed)
+                    {
+                        // Итог — по пакету ПОСЛЕ правок, а не до них.
+                        report = PackageVerifier.Verify(package);
+                        state = report.State;
+                        problems = ProblemsOf(report);
+                        log($"  после правок: {report.StateText}");
                     }
                 }
-                else if (invisibleBefore > 0 && state == PackageState.Broken)
+                else if (captureNewGames && invisibleBefore > 0)
                 {
-                    log("  захват пропущен: сначала почините пакет");
+                    log("  захват игр пропущен: сначала почините пакет");
                 }
 
-                // Пакет не протухает: игры не на месте и обновившийся лаунчер.
-                //  • Игру, уехавшую на другую букву, переписываем сами, но только на диск, где
-                //    лежит САМ пакет: значит, переназвали весь игровой диск. Нашлась на чужом
-                //    диске — это может быть временно воткнутая флешка/USB-диск, решает оператор.
-                //  • Удалённые игры ночью НЕ убираем: это решение оператора (--sync-games --prune
-                //    или кнопка «Исправить»), обход только говорит о них.
-                if (state != PackageState.Broken)
+                if (!trusted)
                 {
-                    var tidyRoot = PathTokens.Expand(profile.PortableRoot, profile);
-                    var tidy = GameStalenessCheck.Tidy(
-                        profile, tidyRoot, prune: false, apply: captureNewGames, line => log(line),
-                        onlyToRoot: Path.GetPathRoot(Path.GetFullPath(package)));
-                    if (captureNewGames && tidy.Retargeted > 0)
-                    {
-                        ConfigStore.SavePackage(profile.ConfigDirectory, config);
-                        PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), line => log("  " + line));
-                        PackageIntegrity.Write(tidyRoot, line => log("  " + line));
-                        log($"  ↻ игр переписано на диск пакета: {tidy.Retargeted}");
-                    }
+                    notes.Add(new WatchNote(WatchKind.NeedsYou, "integrity_mismatch",
+                        "Файлы пакета изменил не линкер, поэтому сам я его не трогаю.",
+                        "Перекопируй пакет заново. Если правил его сам, проверь список в журнале и выполни --reseal."));
+                }
+                else if (state == PackageState.Broken)
+                {
+                    notes.Add(new WatchNote(WatchKind.NeedsYou, "package_broken",
+                        "Пакет сломан: " + (problems.FirstOrDefault() ?? "подробности в журнале"),
+                        "Закрой программу и нажми «Починить»."));
                 }
 
-                foreach (var issue in report.Issues.Where(i => i.Code == "launcher_updated"))
+                foreach (var note in notes)
                 {
-                    log($"  ⚠ {issue.Message}");
-                }
-
-                // Доверие: только у пакета, чья целостность сошлась, — иначе мы бы «узаконили»
-                // подложенный файл новыми суммами и закрытыми правами. --no-capture = «только
-                // отчёт»: тогда ничего не меняем, находка остаётся в проверке.
-                if (captureNewGames && !report.Issues.Any(i => i.Code is "integrity_mismatch" or "registry_forbidden_key"))
-                {
-                    var trustRoot = PathTokens.Expand(profile.PortableRoot, profile);
-                    if (PackageIntegrity.NeedsUpgrade(trustRoot))
-                    {
-                        PackageIntegrity.Write(trustRoot, _ => { });
-                        log("  контроль целостности расширен: скрипты запуска .portable теперь под ним");
-                    }
-
-                    // Старый пакет без отметки версии лаунчера — ставим (только целому пакету:
-                    // у сломанного exe может быть не тот, и мы «запомнили» бы мусор).
-                    if (state != PackageState.Broken && profile.LauncherStamps is not { Count: > 0 }
-                        && LauncherStamps.EnsureStamped(profile) > 0)
-                    {
-                        ConfigStore.SavePackage(profile.ConfigDirectory, config);
-                        PackageIntegrity.Write(trustRoot, _ => { });
-                        log("  запомнил версию лаунчера: теперь проверка заметит его обновление");
-                    }
-
-                    // Run.bat старого поколения — пересобрать: данные не трогаются, меняются только
-                    // батники. Сломанный пакет не трогаем — сначала его чинят.
-                    if (state != PackageState.Broken && report.Issues.Any(i => i.Code == "batch_outdated"))
-                    {
-                        var rebuilt = PortableEngine.Execute(
-                            profile, new ExecutionOptions(true, OperationMode.Batches), line => log("  " + line));
-                        PackageIntegrity.Write(trustRoot, _ => { });
-                        log(rebuilt.Success
-                            ? "  Run.bat был старой версии — пересобран (защита robocopy, автоподключение, фильтр .reg)"
-                            : "  ✖ Run.bat старой версии пересобрать не удалось");
-                        if (!rebuilt.Success)
-                        {
-                            problems.Add("batch_outdated: Run.bat старой версии пересобрать не удалось");
-                        }
-                    }
-
-                    if (report.Issues.Any(i => i.Code == "package_acl_weak"))
-                    {
-                        log("  пакет был открыт юзерам на запись — закрываю (служебные файлы и папки служб)");
-                        if (!PackageAcl.Harden(trustRoot, profile, line => log("  " + line)))
-                        {
-                            problems.Add("package_acl_weak: не удалось закрыть пакет от записи юзерами");
-                        }
-                    }
+                    log($"  {(note.Kind == WatchKind.Fixed ? "✔" : note.Kind == WatchKind.Waiting ? "⏳" : "⚠")} {note.Line}");
                 }
             }
             catch (Exception ex)
@@ -195,7 +143,7 @@ public static class ServerMaintenance
             // а на клиентах программа ищет данные по пути сборщика.
             var portability = new List<string>();
             var imageNeeds = new List<string>();
-            try
+            if (!options.Quick) try
             {
                 var readiness = ReadinessAudit.Inspect(package, _ => { });
 
@@ -233,10 +181,31 @@ public static class ServerMaintenance
             }
 
             results.Add(new PackageServiceResult(
-                package, profileName, state, total, invisibleBefore, captured, problems, portability, imageNeeds));
+                package, profileName, state, total, invisibleBefore, captured, problems, portability, imageNeeds, notes));
         }
 
         return results;
+    }
+
+    // Ошибки пакета. Заготовка, вытесненная другим пакетом, — не ошибка, но оператору надо видеть
+    // и её: иначе «не применён» вечно висит без причины.
+    private static List<string> ProblemsOf(PackageVerificationReport report) => report.Issues
+        .Where(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) || i.Code is "package_superseded" or "package_empty")
+        .Select(i => $"{i.Code}: {i.Message}")
+        .ToList();
+
+    private static List<string> SourcesOf(string package)
+    {
+        try
+        {
+            return ConfigStore.Load(package).Profiles
+                .SelectMany(p => p.AllLinks().Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, p)).TrimEnd('\\')))
+                .ToList();
+        }
+        catch
+        {
+            return [];   // нечитаемый пакет ни на что не претендует
+        }
     }
 
     // Два пакета, претендующие на один путь Windows, — тихий способ потерять игру: второй

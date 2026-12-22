@@ -21,6 +21,9 @@ public static partial class Cli
             // «--флаг» — явная ошибка (значения путей/имён с «--» не начинаются).
             ValidateKnownFlags(args);
 
+            // Фоновое слежение не должно влезть посреди этой команды (сборка, репетиция отката).
+            using var work = args.Contains("--watch", StringComparer.OrdinalIgnoreCase) ? null : MachineGate.HoldWork();
+
             var configPath = ValueAfter(args, "--config") ?? "profiles.json";
 
             if (args.Contains("--init", StringComparer.OrdinalIgnoreCase))
@@ -177,6 +180,24 @@ public static partial class Cli
             if (args.Contains("--client-up-remove", StringComparer.OrdinalIgnoreCase))
             {
                 return ClientUp.Remove(output.WriteLine) ? 0 : 2;
+            }
+
+            if (args.Contains("--watch-install", StringComparer.OrdinalIgnoreCase))
+            {
+                return WatchTask.Install(output.WriteLine) ? 0 : 2;
+            }
+
+            if (args.Contains("--watch-remove", StringComparer.OrdinalIgnoreCase))
+            {
+                return WatchTask.Remove(output.WriteLine) ? 0 : 2;
+            }
+
+            // Программа после закрытия пакета ругается на запись — вернуть права как были.
+            if (args.Contains("--unharden-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var openFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --unharden-package.");
+                return PackageAcl.Reopen(ConfigStore.ResolvePortableRoot(openFolder), output.WriteLine) ? 0 : 2;
             }
 
             // Закрыть пакет от записи юзерами клуба: служебные файлы, .reg, скрипты запуска и
@@ -511,7 +532,8 @@ public static partial class Cli
 
             // Ежедневное обслуживание сервера одной командой: обойти все пакеты, проверить,
             // забрать реестр новых игр, пересобрать батники и сказать, что клиенты не увидят.
-            if (args.Contains("--serve", StringComparer.OrdinalIgnoreCase))
+            // --watch — то же самое, но быстро и молча: это фоновый обход по расписанию.
+            if (args.Contains("--serve", StringComparer.OrdinalIgnoreCase) || args.Contains("--watch", StringComparer.OrdinalIgnoreCase))
             {
                 var extraRoots = new List<string>();
                 var rootValue = ValueAfter(args, "--roots");
@@ -558,7 +580,13 @@ public static partial class Cli
                     output.WriteLine("  конфликтов нет");
                 }
 
-                var results = ServerMaintenance.Run(packages, capture, output.WriteLine);
+                var harden = args.Contains("--harden", StringComparer.OrdinalIgnoreCase) ? true : LinkerSettings.Load().MaintenanceHarden;
+                if (args.Contains("--watch", StringComparer.OrdinalIgnoreCase))
+                {
+                    return WatchTask.RunOnce(packages, string.IsNullOrWhiteSpace(single), harden, output.WriteLine);
+                }
+
+                var results = ServerMaintenance.Run(packages, capture, output.WriteLine, new WatchOptions(Harden: harden));
 
                 // Автоподключение на клиентах: если включено — держим список пакетов свежим
                 // (новый пакет иначе не подключится при загрузке, пока не вспомнят про команду).
@@ -606,6 +634,11 @@ public static partial class Cli
                 if (allNeeds.Count > 0)
                 {
                     output.WriteLine($"Нужно в образе клуба: {string.Join(", ", allNeeds)}");
+                }
+
+                foreach (var line in WatchSummary.From(results, DateTime.UtcNow).Describe())
+                {
+                    output.WriteLine(line);
                 }
 
                 foreach (var item in broken)
@@ -1302,7 +1335,7 @@ public static partial class Cli
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
         "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
         "--profiles", "--check-recipes", "--accept-launcher", "--prune", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
-        "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
+        "--scan-games", "--sync-games", "--list-games", "--serve", "--watch", "--watch-install", "--watch-remove", "--unharden-package", "--harden", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
@@ -1629,6 +1662,10 @@ public static partial class Cli
         output.WriteLine("  ClubPortableLinker.exe --serve                      (найти пакеты, проверить, забрать reg новых игр)");
         output.WriteLine(@"  ClubPortableLinker.exe --serve --roots ""D:\Programs;E:\Programs""");
         output.WriteLine("  ClubPortableLinker.exe --serve --no-capture         (только отчёт, ничего не менять)");
+        output.WriteLine("  ClubPortableLinker.exe --serve --harden             (заодно закрыть открытые пакеты от записи; иначе решает переключатель в «Обслуживании»)");
+        output.WriteLine("  ClubPortableLinker.exe --watch                      (быстрый обход: заметить и поправить; его зовёт задача планировщика)");
+        output.WriteLine("  ClubPortableLinker.exe --watch-install              (следить в фоне раз в час; выключить: --watch-remove)");
+        output.WriteLine(@"  ClubPortableLinker.exe --unharden-package --package ""D:\Programs\Steam""   (вернуть права, какими были до закрытия)");
         output.WriteLine("  код 2 = есть проблемы, конфликты путей или игры, которых клиент не увидит");
         output.WriteLine();
         output.WriteLine("Автоподключение на клиентах (задача при загрузке ПК, от SYSTEM; потом сохранить образ C:):");
