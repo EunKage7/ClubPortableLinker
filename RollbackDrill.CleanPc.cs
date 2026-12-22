@@ -471,6 +471,31 @@ public static partial class RollbackDrill
         return new LaunchProbe(true, alive && crash == 0, title, processPath, shot, detail);
     }
 
+    // Дождаться окна программы из этих папок. Программа до запуска закрыта, поэтому любое её
+    // окно — новое. Даём ему ещё 5 секунд: окно-заставка, за которым всё упало, не считается.
+    internal static bool WaitForWindow(IReadOnlyCollection<string> roots, int timeoutSeconds)
+    {
+        bool Visible() => VisibleWindows().Any(w => ProcessPath(w.Pid) is { Length: > 0 } path &&
+            roots.Any(root => path.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)));
+
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (Visible())
+            {
+                Thread.Sleep(5000);
+                if (Visible())
+                {
+                    return true;
+                }
+            }
+
+            Thread.Sleep(1000);
+        }
+
+        return false;
+    }
+
     private static long WindowArea(IntPtr handle)
     {
         return GetWindowRect(handle, out var rect) ? (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top) : 0;

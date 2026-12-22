@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -552,6 +552,12 @@ public static class ModeDecider
     // а не слепое «full». Это всё ещё гипотеза — Verified=false, none без подтверждения не выбрать.
     public static LauncherVerdict Explore(string name, string folder, InImageAnswer inImage, FootprintReport? report = null)
     {
+        // Незнакомый лаунчер, который уже проверили откатом, — больше не догадка.
+        if (LauncherCheckStore.Find(LauncherCheckStore.Load(), null, folder) is { } check)
+        {
+            return Build(check.Name, check.Id, null, null, folder, inImage, Probe, [check]);
+        }
+
         report ??= ProgramFootprint.Analyze(folder, name);
         var mode = ParseMode(report.ModeGuess) ?? LauncherMode.Full;
         var placement = Probe(folder);
@@ -601,7 +607,7 @@ public static class ModeDecider
     }
 
     private static LauncherVerdict Build(string name, string? id, KnownLauncher? launcher, LauncherRecipeInfo? recipe,
-        string? folder, InImageAnswer inImage, Func<string?, LauncherPlacement> probe)
+        string? folder, InImageAnswer inImage, Func<string?, LauncherPlacement> probe, IReadOnlyList<LauncherCheckRecord>? checks = null)
     {
         LauncherMode mode;
         string reason, source;
@@ -656,6 +662,20 @@ public static class ModeDecider
                 unknownVersion = true;
                 verified = false;
             }
+        }
+
+        // Живая проверка на этом ПК (--check-launcher) сильнее рецепта: она опыт, а рецепт — запись.
+        var check = LauncherCheckStore.Find(checks ?? LauncherCheckStore.Load(), id, folder);
+        var staleCheck = check is not null && LauncherCheckStore.IsStale(check, LauncherCheckStore.VersionNow(check));
+        if (check is not null)
+        {
+            mode = ParseMode(check.Mode)!.Value;
+            reason = check.Reason;
+            source = $"живая проверка {check.CheckedUtc}" + (check.Version.Length > 0 ? $", версия {check.Version}" : "");
+            verified = !staleCheck;
+            unknownVersion = false;
+            toVerify = staleCheck ? "лаунчер сменил старшую версию — повтори проверку" : null;
+            allowed = allowed.Append(mode).Append(LauncherMode.Full).Distinct().ToList();
         }
 
         var effective = placement switch

@@ -1,4 +1,4 @@
-﻿namespace ClubPortableLinker;
+namespace ClubPortableLinker;
 
 // Каталог «изученных» платформ-лаунчеров: единый список того, что линкер умеет
 // собирать спец-правилами (AutoPortableBuilder.Add*Rules). Используется UI-вкладкой
@@ -146,6 +146,21 @@ public static class LauncherCatalog
         return null;
     }
 
-    public static IReadOnlyList<LauncherStatus> DetectAll() =>
-        All.Select(l => new LauncherStatus(l, TryLocate(l))).ToList();
+    // Каталог плюс лаунчеры, которых в нём нет, но их проверили на этом ПК (--check-launcher).
+    public static IReadOnlyList<LauncherStatus> DetectAll()
+    {
+        var found = All.Select(l => new LauncherStatus(l, TryLocate(l))).ToList();
+        foreach (var check in LauncherCheckStore.Load())
+        {
+            if (Directory.Exists(check.ExpandedFolder) &&
+                !found.Any(s => s.Folder is { } f && (ProgramFootprint.IsUnder(f, check.ExpandedFolder) || ProgramFootprint.IsUnder(check.ExpandedFolder, f))))
+            {
+                // Имя — ключ строки в окне: у нового Epic оно может совпасть со старым.
+                var name = found.Any(s => s.Launcher.Name.Equals(check.Name, StringComparison.OrdinalIgnoreCase)) ? check.Name + " (новый)" : check.Name;
+                found.Add(new LauncherStatus(new KnownLauncher(name, check.Exe, [check.ExpandedFolder], Slug: check.Id), check.ExpandedFolder));
+            }
+        }
+
+        return found;
+    }
 }

@@ -91,7 +91,7 @@ public static class ProgramFootprint
         @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node"
     ];
 
-    private static readonly string[] UninstallRoots =
+    internal static readonly string[] UninstallRoots =
     [
         @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
         @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
