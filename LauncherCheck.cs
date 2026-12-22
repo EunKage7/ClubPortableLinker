@@ -110,8 +110,16 @@ public sealed partial class LauncherCheck(ICheckRunner runner, Func<WizardPrompt
         }
     }
 
+    private const string Busy = "Проверка лаунчера уже идёт в другом окне линкера. Дождись её конца.";
+
     public CheckResult Run(CheckRequest request)
     {
+        using var gate = CheckRollback.TryLock(request.JournalRoot);
+        if (gate is null)
+        {
+            return new(CheckOutcome.Refused, null, Busy, true);
+        }
+
         if (CheckRollback.Pending(request.JournalRoot, log) is { } unfinished)
         {
             log($"Прошлая проверка («{unfinished.Journal.Launcher}») оборвалась. Сначала возвращаю всё на место.");
@@ -174,7 +182,7 @@ public sealed partial class LauncherCheck(ICheckRunner runner, Func<WizardPrompt
         if (Ask("start", $"Проверить «{name}»?",
                 "Линкер закроет лаунчер, на время уберёт его данные с C:, как после перезагрузки клубного ПК, и посмотрит, увидит ли он игру. " +
                 "В конце всё вернётся на место, ничего не удаляется.\n\n" +
-                $"Проверяю на: {games}.\nЛаунчер запустится несколько раз, один раз надо будет войти в аккаунт. Игры в это время не ставь и не удаляй.",
+                $"Проверяю на: {games}.\nУберу на время: {string.Join(", ", state.DataPaths)}. Если тут есть чужая папка, жми «Отмена».\n\nЛаунчер запустится несколько раз, один раз надо будет войти в аккаунт. Игры в это время не ставь и не удаляй.",
                 ("go", "Начать"), ("cancel", "Отмена")) != "go")
         {
             return new(CheckOutcome.Cancelled, null, "Проверка отменена, ничего не менял.", true);
@@ -416,6 +424,13 @@ public sealed partial class LauncherCheck(ICheckRunner runner, Func<WizardPrompt
     /// <summary>Вернуть всё после оборванной проверки. null — возвращать нечего.</summary>
     public static bool? Undo(ICheckRunner runner, Action<string> log, string? root = null)
     {
+        using var gate = CheckRollback.TryLock(root ?? CheckRollback.DefaultRoot);
+        if (gate is null)
+        {
+            log(Busy);
+            return false;
+        }
+
         if (CheckRollback.Pending(root ?? CheckRollback.DefaultRoot, log) is not { } pending)
         {
             return null;
@@ -439,5 +454,5 @@ public sealed class LauncherRunner : ICheckRunner
         return alive;
     }
 
-    public void Close(IReadOnlyCollection<string> folders, Action<string> log) => backend.CloseProcesses(folders, log);
+    public void Close(IReadOnlyCollection<string> folders, Action<string> log) => backend.CloseProcesses(folders, log, wholeTree: false);
 }

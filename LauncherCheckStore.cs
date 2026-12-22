@@ -102,6 +102,22 @@ public static class LauncherCheckStore
         return record.Version.Length > 0 && versionNow is { Length: > 0 } && Major(record.Version) != Major(versionNow);
     }
 
-    public static string? VersionNow(LauncherCheckRecord record) =>
-        LauncherStamps.ReadVersion(Path.Combine(record.ExpandedFolder, record.Exe));
+    public static bool IsStale(LauncherCheckRecord record) =>
+        ExeNow(record) is not { } exe || IsStale(record, LauncherStamps.ReadVersion(exe));
+
+    // Самообновляющиеся лаунчеры держат exe в папке с номером версии: после обновления он в соседней.
+    private static string? ExeNow(LauncherCheckRecord record)
+    {
+        var path = Path.Combine(record.ExpandedFolder, record.Exe);
+        if (File.Exists(path))
+        {
+            return path;
+        }
+
+        return Directory.Exists(record.ExpandedFolder)
+            ? Directory.EnumerateFiles(record.ExpandedFolder, Path.GetFileName(record.Exe),
+                    new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true })
+                .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+            : null;
+    }
 }

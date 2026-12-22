@@ -1,4 +1,4 @@
-namespace ClubPortableLinker;
+﻿namespace ClubPortableLinker;
 
 // Каталог «изученных» платформ-лаунчеров: единый список того, что линкер умеет
 // собирать спец-правилами (AutoPortableBuilder.Add*Rules). Используется UI-вкладкой

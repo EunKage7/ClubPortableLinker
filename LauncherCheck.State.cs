@@ -71,7 +71,8 @@ public sealed partial class LauncherCheck
                 .Select(Environment.ExpandEnvironmentVariables))
             .Select(ProgramFootprint.Norm)
             .Where(f => f.Length > 3 && !f.Contains('%') && OnSystemDrive(f) && Directory.Exists(f))
-            .SelectMany(f => Around(f, main));
+            .SelectMany(f => Around(f, main))
+            .Where(f => !PutThereByInstaller(f));
         foreach (var path in Outermost(folders))
         {
             state.DataPaths.Add(path);
@@ -121,6 +122,14 @@ public sealed partial class LauncherCheck
             return [];
         }
     }
+
+    // Сюда пишут установщики: в образе это есть, откат не тронет, а похожее имя бывает у чужих программ.
+    internal static bool PutThereByInstaller(string path) => new[]
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs")
+    }.Any(root => ProgramFootprint.IsUnder(path, root));
 
     private static IEnumerable<string> Outermost(IEnumerable<string> paths)
     {
@@ -254,6 +263,21 @@ public sealed partial class LauncherCheck
             }
         }
 
+        // Игру издатель записывает и в свою ветку (Respawn\Apex), а не только в ветку лаунчера. Останься
+        // она на месте, лаунчер нашёл бы игру по ней, и проверка соврала бы «не нужен». Чужая ветка,
+        // поэтому снимаем одно значение, а не ключ.
+        foreach (var vendors in new[] { @"HKEY_LOCAL_MACHINE\SOFTWARE", @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node", @"HKEY_CURRENT_USER\SOFTWARE" })
+        {
+            foreach (var root in registry.SubKeyNames(vendors).Where(n => !SystemVendors.Contains(n)).Select(n => vendors + "\\" + n).ToList())
+            {
+                foreach (var (key, name, _) in RegistryStrings(registry, root, 4)
+                             .Where(s => PathValueName.IsMatch(s.Name) && !roots.Any(r => GameSync.KeyCoveredBy(s.Key, r)) && MentionsGame(s.Text)).ToList())
+                {
+                    state.GameValues.Add((key, name));
+                }
+            }
+        }
+
         // Записи «Установка и удаление» самих игр: по ним лаунчеры тоже находят установленное.
         foreach (var uninstall in ProgramFootprint.UninstallRoots)
         {
@@ -279,6 +303,11 @@ public sealed partial class LauncherCheck
             state.UserKeys.Add(root);
         }
     }
+
+    private static readonly HashSet<string> SystemVendors = new(StringComparer.OrdinalIgnoreCase)
+        { "Microsoft", "Classes", "Policies", "WOW6432Node", "Clients", "RegisteredApplications" };
+
+    private static readonly Regex PathValueName = new(@"install|path|dir|location|folder|root", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // ---- файлы ----
 

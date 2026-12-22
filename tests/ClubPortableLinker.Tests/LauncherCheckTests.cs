@@ -188,9 +188,121 @@ public sealed class LauncherCheckTests : IDisposable
         File.WriteAllText(Path.Combine(Data, "new.txt"), "новое");
         Assert.Null(Registry.GetValue(RegRoot, "Lang", null));
 
+        Registry.SetValue(RegRoot, "Later", "после обрыва");
+
+        Assert.Equal("Test", CheckRollback.Interrupted(journal));
         Assert.True(LauncherCheck.Undo(new FakeLauncher(() => true), log.Add, journal));
+        // Нажитое после обрыва не пропадает: лежит рядом с датой.
+        var kept = Assert.Single(Directory.GetDirectories(root, "data.cpl-check-new-*"));
+        Assert.Equal("новое", File.ReadAllText(Path.Combine(kept, "new.txt")));
+        Assert.Contains("Later", File.ReadAllText(Assert.Single(Directory.GetFiles(journal, "registry-before-undo-*.json"))));
+        Directory.Delete(kept, true);
         AssertEverythingBack(registry: true);
         Assert.Null(LauncherCheck.Undo(new FakeLauncher(() => true), log.Add, journal));
+    }
+
+    [Fact]
+    public void Second_try_does_not_roll_registry_back_again()
+    {
+        var journal = Path.Combine(root, "journal");
+        var rollback = new CheckRollback(journal, new CheckJournal(), log.Add);
+        State(registry: true);
+        rollback.SetAside(Data);
+        rollback.RemoveKey(RegRoot);
+        using (File.Open(Path.Combine(Data + ".cpl-check", "deep", "user.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.False(rollback.Restore());
+        }
+
+        Registry.SetValue(RegRoot, "Lang", "kk");
+        Assert.True(CheckRollback.Pending(journal, log.Add)!.Restore());
+        Assert.Equal("kk", Registry.GetValue(RegRoot, "Lang", null));
+        Assert.Equal("мои настройки", File.ReadAllText(Path.Combine(Data, "deep", "user.dat")));
+    }
+
+    [Fact]
+    public void Second_check_waits_for_the_first()
+    {
+        var journal = Path.Combine(root, "journal");
+        var rollback = new CheckRollback(journal, new CheckJournal { Launcher = "Test" }, log.Add);
+        rollback.SetAside(Data);
+        using (CheckRollback.TryLock(journal))
+        {
+            Assert.Null(CheckRollback.Interrupted(journal));
+            Assert.False(LauncherCheck.Undo(new FakeLauncher(() => true), log.Add, journal));
+            Assert.False(Directory.Exists(Data));
+        }
+
+        Assert.True(LauncherCheck.Undo(new FakeLauncher(() => true), log.Add, journal));
+        AssertEverythingBack();
+    }
+
+    [Fact]
+    public void Another_user_cannot_return_foreign_hkcu()
+    {
+        State(registry: true);
+        var rollback = new CheckRollback(Path.Combine(root, "journal"), new CheckJournal { UserSid = "S-1-5-21-1" }, log.Add);
+        rollback.RemoveKey(RegRoot);
+        Assert.False(rollback.Restore());
+        rollback.Journal.UserSid = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        Assert.True(rollback.Restore());
+        AssertEverythingBack(registry: true);
+    }
+
+    [Fact]
+    public void Protected_key_is_refused_before_anything_changes()
+    {
+        State(registry: true);
+        using var key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\" + regName + @"\Installs\7", true)!;
+        var before = key.GetAccessControl();
+        var rights = key.GetAccessControl();
+        rights.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.RegistryRights.Delete, System.Security.AccessControl.AccessControlType.Deny));
+        key.SetAccessControl(rights);
+        try
+        {
+            var rollback = new CheckRollback(Path.Combine(root, "journal"), new CheckJournal(), log.Add);
+            Assert.Throws<InvalidOperationException>(() => rollback.RemoveKey(RegRoot));
+            Assert.Empty(rollback.Journal.Keys);
+            Assert.Equal("ru", Registry.GetValue(RegRoot, "Lang", null));
+        }
+        finally
+        {
+            rights.RemoveAccessRuleAll(new System.Security.AccessControl.RegistryAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+                System.Security.AccessControl.RegistryRights.Delete, System.Security.AccessControl.AccessControlType.Deny));
+            key.SetAccessControl(rights);
+        }
+    }
+
+    [Fact]
+    public void Own_rights_of_a_key_come_back()
+    {
+        State(registry: true);
+        var everyone = new System.Security.Principal.SecurityIdentifier("S-1-1-0");
+        using (var key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\" + regName, true)!)
+        {
+            var rights = key.GetAccessControl();
+            rights.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(everyone,
+                System.Security.AccessControl.RegistryRights.ReadKey, System.Security.AccessControl.AccessControlType.Allow));
+            key.SetAccessControl(rights);
+        }
+
+        var rollback = new CheckRollback(Path.Combine(root, "journal"), new CheckJournal(), log.Add);
+        rollback.RemoveKey(RegRoot);
+        Assert.True(rollback.Restore());
+        using var back = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\" + regName)!;
+        Assert.Contains(back.GetAccessControl().GetAccessRules(true, false, typeof(System.Security.Principal.SecurityIdentifier))
+            .Cast<System.Security.AccessControl.RegistryAccessRule>(), r => r.IdentityReference.Equals(everyone));
+        AssertEverythingBack(registry: true);
+    }
+
+    [Fact]
+    public void Installer_folders_are_not_launcher_data()
+    {
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        Assert.True(LauncherCheck.PutThereByInstaller(Path.Combine(pf, "Common Files", "Epic Online Services")));
+        Assert.True(LauncherCheck.PutThereByInstaller(Path.Combine(pf, "Epic Pen")));
+        Assert.False(LauncherCheck.PutThereByInstaller(@"C:\ProgramData\Epic"));
     }
 
     [Fact]
@@ -238,13 +350,15 @@ public sealed class LauncherCheckTests : IDisposable
             .Set(vendor + @"\Launcher\Installs\7", "InstallDir", "D:/Games/WoT/")
             .Set(@"HKEY_CURRENT_USER\SOFTWARE\Vendor", "Lang", "ru")
             .Set(uninstall + @"\777", "InstallLocation", @"D:\Games\WoT")
+            .Set(@"HKEY_LOCAL_MACHINE\SOFTWARE\Studio\WoT", "Install Dir", @"D:\Games\WoT\")
+            .Set(@"HKEY_LOCAL_MACHINE\SOFTWARE\Archiver\History", "0", @"D:\Games\WoT")
             .Set(uninstall + @"\Other", "InstallLocation", @"D:\Games\Other");
         var state = new CheckState { MainFolder = @"C:\Vendor", Exe = @"C:\Vendor\v.exe" };
         state.Games.Add(new CheckGame("WoT", @"D:\Games\WoT"));
         LauncherCheck.CollectRegistry(state, registry, [vendor, @"HKEY_CURRENT_USER\SOFTWARE\Vendor"]);
 
         Assert.Equal([vendor + @"\Launcher\Installs\7", uninstall + @"\777"], state.GameKeys);
-        Assert.Equal([(vendor + @"\Launcher", "LastGame")], state.GameValues);
+        Assert.Equal([(vendor + @"\Launcher", "LastGame"), (@"HKEY_LOCAL_MACHINE\SOFTWARE\Studio\WoT", "Install Dir")], state.GameValues);
         Assert.Equal([@"HKEY_CURRENT_USER\SOFTWARE\Vendor"], state.UserKeys);
     }
 
@@ -270,6 +384,11 @@ public sealed class LauncherCheckTests : IDisposable
         Assert.Null(LauncherCheckStore.Find(records, "epic", Path.Combine(root, "old")));
         Assert.True(LauncherCheckStore.IsStale(records[0], "4.0.1"));
         Assert.False(LauncherCheckStore.IsStale(records[0], "3.9"));
+        // exe переехал в папку новой версии — ищем его; исчез совсем — запись устарела.
+        records[0].Exe = @"app-1.0\launcher.exe";
+        Assert.False(LauncherCheckStore.IsStale(records[0]));
+        records[0].Exe = @"app-1.0\gone.exe";
+        Assert.True(LauncherCheckStore.IsStale(records[0]));
     }
 
     [Fact]

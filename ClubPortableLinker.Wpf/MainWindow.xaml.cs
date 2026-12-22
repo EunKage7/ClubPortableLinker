@@ -126,6 +126,8 @@ public partial class MainWindow : Window
             await RescanAsync();
             _firstScan.TrySetResult();
             await CheckDiskAsync();
+            // _keepPlace — настоящее окно, а не снимок.
+            if (_keepPlace) await _launchers.OfferUndoAsync();
             _diskTimer.Start();
         };
         KeyDown += OnKeyDown;

@@ -184,6 +184,44 @@ public sealed class LaunchersView : UserControl
         return result;
     }
 
+    // Свет погас посреди проверки: данные лаунчера лежат в стороне, и человек об этом не знает.
+    public async Task OfferUndoAsync()
+    {
+        string? name;
+        try
+        {
+            name = await Task.Run(() => CheckRollback.Interrupted(CheckRollback.DefaultRoot));
+        }
+        catch (Exception ex)
+        {
+            Logged?.Invoke("✖ Журнал оборванной проверки лаунчера не читается: " + ex.Message);
+            return;
+        }
+
+        if (name is null || !Ui.Confirm(this, "Проверка лаунчера оборвалась",
+                $"Данные «{name}» временно убраны с C:. Вернуть их на место? Лаунчер закроется, а то, что появилось в нём после обрыва, останется рядом в папке с датой.",
+                "Вернуть", "Позже", true))
+        {
+            return;
+        }
+
+        if (!OperationGate.TryEnter($"возврат данных «{name}»")) return;
+        void Log(string line) => Dispatcher.BeginInvoke(() => Logged?.Invoke(line));
+        try
+        {
+            var back = await Task.Run(() => LauncherCheck.Undo(new LauncherRunner(), Log));
+            Ui.Tell(this, back == false ? "Вернулось не всё" : "Готово", back == false ? "Подробности в журнале. Закрой лаунчер и перезапусти линкер." : $"Данные «{name}» на месте.");
+        }
+        catch (Exception ex)
+        {
+            Ui.Tell(this, "Вернуть не удалось", ex.Message);
+        }
+        finally
+        {
+            OperationGate.Leave();
+        }
+    }
+
     // Проверка живым откатом. Вопросы («войди», «видит ли игру?») — окнами поверх, ход — в подписи
     // раздела и в журнале, итог — окном и сразу в таблице.
     private async Task CheckAsync(string? name, string folder)

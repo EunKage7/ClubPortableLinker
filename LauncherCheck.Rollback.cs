@@ -1,7 +1,11 @@
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace ClubPortableLinker;
 
@@ -19,6 +23,10 @@ public sealed class CheckJournal
     public string Launcher { get; set; } = "";
     public string Folder { get; set; } = "";
     public string StartedUtc { get; set; } = "";
+    // Чья это ветка HKCU: под другой учёткой возврат записал бы её чужому пользователю.
+    public string UserSid { get; set; } = "";
+    // Реестр уже вернулся, не хватило только папки: повтор не должен откатить его ещё раз.
+    public bool RegistryReturned { get; set; }
     // Папки и файлы, отложенные в сторону.
     public List<string> Moved { get; set; } = [];
     public List<SavedKey> Keys { get; set; } = [];
@@ -41,6 +49,8 @@ public sealed class SavedKey
     public string Key { get; set; } = "";
     public List<SavedValue> Values { get; set; } = [];
     public List<SavedKey> SubKeys { get; set; } = [];
+    // Свои права ключа, если они не просто унаследованы.
+    public string? Sddl { get; set; }
 }
 
 public sealed class CheckRollback
@@ -50,6 +60,8 @@ public sealed class CheckRollback
 
     private readonly string journalPath;
     private readonly Action<string> log;
+    // Возврат после обрыва, а не в конце той же проверки.
+    private bool late;
 
     public CheckJournal Journal { get; }
 
@@ -62,6 +74,45 @@ public sealed class CheckRollback
         Journal = journal;
         Directory.CreateDirectory(root);
         journalPath = Path.Combine(root, "journal.json");
+        if (journal.UserSid.Length == 0)
+        {
+            journal.UserSid = CurrentSid();
+        }
+    }
+
+    private static string CurrentSid()
+    {
+        using var user = WindowsIdentity.GetCurrent();
+        return user.User?.Value ?? "";
+    }
+
+    /// <summary>
+    /// Одна проверка на машину: вторая приняла бы живой журнал первой за обрыв. null — уже идёт.
+    /// Файл, а не mutex: он освобождается сам, если процесс убили, и виден из любой учётной записи.
+    /// </summary>
+    public static IDisposable? TryLock(string root)
+    {
+        Directory.CreateDirectory(root);
+        try
+        {
+            return new FileStream(Path.Combine(root, "check.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Имя лаунчера, проверка которого оборвалась и ждёт возврата. null — всё чисто или проверка ещё идёт.</summary>
+    public static string? Interrupted(string root)
+    {
+        if (!File.Exists(Path.Combine(root, "journal.json")))
+        {
+            return null;
+        }
+
+        using var gate = TryLock(root);
+        return gate is null ? null : Pending(root, _ => { })?.Journal.Launcher;
     }
 
     /// <summary>Нет ли на машине оборванной проверки.</summary>
@@ -79,7 +130,7 @@ public sealed class CheckRollback
         // Битый журнал молча не пропускаем: по нему возвращаются данные лаунчера.
         var journal = JsonSerializer.Deserialize<CheckJournal>(File.ReadAllText(path))
             ?? throw new InvalidOperationException("Журнал проверки пустой: " + path);
-        return new CheckRollback(root, journal, log);
+        return new CheckRollback(root, journal, log) { late = true };
     }
 
     private void Save()
@@ -132,6 +183,9 @@ public sealed class CheckRollback
         {
             return;
         }
+
+        // Ветку, которую Windows не даст удалить, нельзя и вернуть: возврат завис бы навсегда.
+        RegistryTree.EnsureDeletable(key);
 
         Journal.Keys.Add(saved);
         Save();
@@ -208,7 +262,17 @@ public sealed class CheckRollback
     /// <summary>Вернуть машину как было. false — что-то занято: журнал остаётся, возврат можно повторить.</summary>
     public bool Restore()
     {
+        if (Journal.Keys.Any(k => RegistryTree.IsUserKey(k.Key)) || Journal.Values.Any(v => RegistryTree.IsUserKey(v.Key)))
+        {
+            if (Journal.UserSid != CurrentSid())
+            {
+                log("  Проверку начинал другой пользователь Windows. Войди под ним и повтори: --check-launcher --undo");
+                return false;
+            }
+        }
+
         var ok = true;
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
         foreach (var path in Journal.Moved)
         {
             var aside = path + AsideSuffix;
@@ -220,7 +284,7 @@ public sealed class CheckRollback
                     // после того, как настоящее вернулось: ни в один момент данных не ноль.
                     if (Exists(path))
                     {
-                        DeleteAny(path + FreshSuffix);
+                        DropFresh(path, stamp + "-0");
                         Rename(path, path + FreshSuffix);
                     }
 
@@ -237,11 +301,73 @@ public sealed class CheckRollback
 
             try
             {
-                DeleteAny(path + FreshSuffix);
+                DropFresh(path, stamp);
             }
             catch (Exception ex)
             {
                 log($"  след проверки не удалён (не мешает): {path + FreshSuffix} — {ex.Message}");
+            }
+        }
+
+        if (!Journal.RegistryReturned)
+        {
+            var registryOk = RestoreRegistry(stamp);
+            ok &= registryOk;
+            Journal.RegistryReturned = registryOk;
+        }
+
+        if (ok)
+        {
+            File.Delete(journalPath);
+        }
+        else
+        {
+            Save();
+            log($"  Возврат не закончен. Закрой лаунчер и повтори: --check-launcher --undo (журнал: {journalPath})");
+        }
+
+        return ok;
+    }
+
+    // Созданное лаунчером за время проверки. Сразу после проверки это мусор. После обрыва человек мог
+    // пользоваться лаунчером неделю, и там его новые данные: не удаляем, а оставляем рядом с датой.
+    private void DropFresh(string path, string stamp)
+    {
+        var fresh = path + FreshSuffix;
+        if (!Exists(fresh))
+        {
+            return;
+        }
+
+        if (!late)
+        {
+            DeleteAny(fresh);
+            return;
+        }
+
+        Rename(fresh, fresh + "-" + stamp);
+        log($"  новое после обрыва сохранил: {fresh}-{stamp}. Не нужно — удали.");
+    }
+
+    private bool RestoreRegistry(string stamp)
+    {
+        var ok = true;
+        if (late && Journal.Keys.Count > 0)
+        {
+            try
+            {
+                var now = Journal.Keys.Select(k => RegistryTree.Read(k.Key)).OfType<SavedKey>().ToList();
+                if (now.Count > 0)
+                {
+                    var copy = Path.Combine(Path.GetDirectoryName(journalPath)!, $"registry-before-undo-{stamp}.json");
+                    File.WriteAllText(copy, JsonSerializer.Serialize(now, new JsonSerializerOptions { WriteIndented = true }));
+                    log($"  реестр, каким он был до возврата, сохранил: {copy}");
+                }
+            }
+            catch (Exception ex)
+            {
+                log($"  реестр не возвращаю: не сохранилась копия нынешнего — {ex.Message}");
+                return false;
             }
         }
 
@@ -287,13 +413,11 @@ public sealed class CheckRollback
             }
         }
 
-        if (ok)
+        // Windows пишет реестр на диск с задержкой. Журнал удаляем только после записи.
+        if (ok && Journal.Keys.Count + Journal.Values.Count > 0 && !RegistryTree.Flush())
         {
-            File.Delete(journalPath);
-        }
-        else
-        {
-            log($"  Возврат не закончен. Закрой лаунчер и повтори: --check-launcher --undo (журнал: {journalPath})");
+            ok = false;
+            log("  реестр не записался на диск");
         }
 
         return ok;
@@ -387,7 +511,7 @@ internal static class RegistryTree
 
     private static SavedKey Read(RegistryKey opened, string key)
     {
-        var saved = new SavedKey { Key = key };
+        var saved = new SavedKey { Key = key, Sddl = OwnRights(opened) };
         foreach (var name in opened.GetValueNames())
         {
             saved.Values.Add(ReadValue(opened, key, name));
@@ -418,17 +542,88 @@ internal static class RegistryTree
         var saved = new SavedValue { Key = key, Name = name, Kind = (int)kind };
         switch (data)
         {
-            case string text: saved.Text = text; break;
-            case string[] lines: saved.Lines = [.. lines]; break;
+            case string text when WellFormed(text): saved.Text = text; break;
+            case string[] lines when lines.All(WellFormed): saved.Lines = [.. lines]; break;
             case int number: saved.Number = number; break;
             case long number: saved.Number = number; break;
-            case byte[] bytes: saved.Bytes = bytes; break;
+            // Число неправильной длины .NET отдаёт байтами, а назад числом их не запишет.
+            case byte[] bytes when kind is not (RegistryValueKind.DWord or RegistryValueKind.QWord): saved.Bytes = bytes; break;
             default:
                 // REG_LINK, REG_RESOURCE_LIST и подобное .NET назад не запишет — не трогаем.
                 throw new InvalidOperationException($"Значение неизвестного типа: {key} [{name}]");
         }
 
         return saved;
+    }
+
+    // Обрывок суррогатной пары JSON молча заменил бы на «?».
+    private static bool WellFormed(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(text[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string? OwnRights(RegistryKey opened)
+    {
+        try
+        {
+            var rights = opened.GetAccessControl(AccessControlSections.Access);
+            return rights.AreAccessRulesProtected || rights.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count > 0
+                ? rights.GetSecurityDescriptorSddlForm(AccessControlSections.Access)
+                : null;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            throw new InvalidOperationException($"Не читаются права ветки {opened.Name}", ex);
+        }
+    }
+
+    internal static bool IsUserKey(string key) => key.StartsWith("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase);
+
+    // Удаление дерева идёт по одному ключу: отказ на середине оставил бы ветку полуснятой.
+    internal static void EnsureDeletable(string key)
+    {
+        var (hive, sub) = Split(key);
+        void Check(string path)
+        {
+            try
+            {
+                using var opened = hive.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree,
+                    RegistryRights.Delete | RegistryRights.ReadKey | RegistryRights.WriteKey);
+                foreach (var child in opened?.GetSubKeyNames() ?? [])
+                {
+                    Check(path + "\\" + child);
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                throw new InvalidOperationException($"ветка {hive.Name}\\{path} защищена, временно снять её нельзя", ex);
+            }
+        }
+
+        Check(sub);
+    }
+
+    [DllImport("advapi32.dll")]
+    private static extern int RegFlushKey(SafeRegistryHandle key);
+
+    // RegistryKey.Flush молчит, если писали через другой объект, поэтому напрямую.
+    internal static bool Flush()
+    {
+        using var user = Registry.CurrentUser.OpenSubKey("SOFTWARE");
+        using var machine = Registry.LocalMachine.OpenSubKey("SOFTWARE");
+        return (user is null || RegFlushKey(user.Handle) == 0) && (machine is null || RegFlushKey(machine.Handle) == 0);
     }
 
     internal static void Write(SavedKey saved)
@@ -445,6 +640,15 @@ internal static class RegistryTree
         foreach (var child in saved.SubKeys)
         {
             Write(child);
+        }
+
+        // Права — последними: с ними в ключ уже могло бы не записаться.
+        if (saved.Sddl is { Length: > 0 } sddl)
+        {
+            using var opened = hive.OpenSubKey(sub, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ChangePermissions | RegistryRights.ReadKey);
+            var rights = new RegistrySecurity();
+            rights.SetSecurityDescriptorSddlForm(sddl, AccessControlSections.Access);
+            opened?.SetAccessControl(rights);
         }
     }
 
