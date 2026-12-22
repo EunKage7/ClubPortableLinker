@@ -1042,7 +1042,7 @@ public static class PackageVerifier
     // PortableApps\EXBO Launcher, и обе строки означают одно и то же место. Сравнение
     // текстом объявляло это «ссылка ведёт не туда» и «путь занят другим пакетом» —
     // ложная тревога на полностью исправном пакете.
-    private static bool SamePath(string left, string right)
+    internal static bool SamePath(string left, string right)
     {
         if (string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase))
         {
