@@ -77,7 +77,7 @@ public class RestoreSafetyTests : IDisposable
         Put(Source, "settings.ini", "fresh");
         Put(Target, "left.dat", "left");
         Put(Target, "settings.ini", "stale", daysOld: 5);
-        PackageHistory.Append(profile, HistoryOperations.LinkRemoved, Source, Target);
+        PackageHistory.Append(profile, HistoryOperations.RestoreMoveStarted, Source, Target);
 
         Assert.True(PortableEngine.Restore(profile, apply: true, _log.Add).Success, string.Join("\n", _log));
 
@@ -86,6 +86,48 @@ public class RestoreSafetyTests : IDisposable
         Assert.Equal("fresh", File.ReadAllText(Path.Combine(Source, "settings.ini")));
         var aside = Directory.GetFiles(Path.Combine(Package, "_Replaced"), "settings.ini", SearchOption.AllDirectories);
         Assert.Equal("stale", File.ReadAllText(Assert.Single(aside)));
+    }
+
+    // Более старый файл с C: уступает пакетному, но не исчезает.
+    [Fact]
+    public void Interrupted_restore_keeps_the_losing_windows_copy()
+    {
+        var profile = Profile();
+        Put(Source, "a.ini", "old windows", daysOld: 5);
+        Put(Target, "a.ini", "package");
+        PackageHistory.Append(profile, HistoryOperations.RestoreMoveStarted, Source, Target);
+
+        Assert.True(PortableEngine.Restore(profile, apply: true, _log.Add).Success, string.Join("\n", _log));
+
+        Assert.Equal("package", File.ReadAllText(Path.Combine(Source, "a.ini")));
+        var aside = Assert.Single(Directory.GetFiles(Path.Combine(Package, "_Replaced"), "a.ini", SearchOption.AllDirectories));
+        Assert.Equal("old windows", File.ReadAllText(aside));
+    }
+
+    // Ссылку сняли, но перенос не начинался, а потом программу поставили заново.
+    [Fact]
+    public void Removed_link_alone_does_not_merge_into_a_fresh_install()
+    {
+        var profile = Profile();
+        Put(Source, "a.dat", "fresh install", daysOld: 5);
+        Put(Target, "a.dat", "package");
+        PackageHistory.Append(profile, HistoryOperations.LinkRemoved, Source, Target);
+
+        Assert.False(PortableEngine.Restore(profile, apply: true, _log.Add).Success);
+        Assert.Equal("fresh install", File.ReadAllText(Path.Combine(Source, "a.dat")));
+    }
+
+    [Fact]
+    public void Link_into_another_folder_of_the_same_package_is_not_success()
+    {
+        var profile = Profile();
+        var legacy = Path.Combine(Package, "ProgramFiles", "App");
+        Put(legacy, "a.dat", "live");
+        Junction(Source, legacy);
+
+        Assert.False(PortableEngine.Restore(profile, apply: true, _log.Add).Success);
+        Assert.DoesNotContain(_log, l => l.Contains("можно удалить"));
+        Assert.Equal("live", File.ReadAllText(Path.Combine(Source, "a.dat")));
     }
 
     [Fact]

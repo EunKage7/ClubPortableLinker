@@ -308,6 +308,16 @@ public static class PortableEngine
                 throw new InvalidOperationException($"{text}. Данные остались в пакете: {target}");
             }
 
+            // Живая ссылка в старое место ЭТОГО ЖЕ пакета: данные там, и «папку можно удалить»
+            // было бы враньём.
+            if (TryResolveLinkTarget(source) is { Length: > 0 } current
+                && IsSameOrUnder(SafeFullPath(current), SafeFullPath(PathTokens.Expand(profile.PortableRoot, profile)))
+                && Directory.Exists(current) && Directory.EnumerateFileSystemEntries(current).Any())
+            {
+                throw new InvalidOperationException(
+                    $"ссылка ведёт в другую папку этого же пакета ({current}), а не туда, где её ждёт манифест. Данные там — пересоберите пакет и повторите");
+            }
+
             log("  " + text);
             return;
         }
@@ -352,6 +362,12 @@ public static class PortableEngine
 
         if (sourceIsLink)
         {
+            // Место проверяем ДО снятия ссылки: иначе программа оставалась и без ссылки, и без данных.
+            if (targetHasData)
+            {
+                EnsureEnoughFreeSpace(target, source, log);
+            }
+
             // Снимается ТОЛЬКО ссылка (висячая тоже), данные по цели не трогаются.
             DeleteLinkOnly(source);
             log("  ссылка снята");
@@ -368,8 +384,11 @@ public static class PortableEngine
         if (merge)
         {
             SetAsideOlderDuplicates(profile, target, source, log, "на пути Windows новее", "старые копии из пакета");
+            // И наоборот: проигравшие файлы с пути Windows тоже сохраняем, а не затираем.
+            SetAsideOlderDuplicates(profile, source, target, log);
         }
 
+        PackageHistory.Append(profile, HistoryOperations.RestoreMoveStarted, source, target);
         MoveDirectoryResilient(target, source, log);
         log("  данные возвращены на путь Windows");
         PackageHistory.Append(profile, HistoryOperations.DataRestored, source, target,
@@ -403,19 +422,20 @@ public static class PortableEngine
         return null;
     }
 
-    // Последнее, что журнал знает об этом пути НА ЭТОМ ПК: ссылку снял откат, а записи о
-    // возврате данных нет — значит перенос оборвался (занятый файл, питание, кончилось место).
+    // Последнее, что журнал знает об этом пути НА ЭТОМ ПК: откат начал возвращать данные, а
+    // записи о конце нет — перенос оборвался (занятый файл, питание). Одного снятия ссылки мало:
+    // если перенос не начинался, папка на C: — это свежая установка, сливать с ней нельзя.
     private static bool RestoreWasInterrupted(AppProfile profile, string source)
     {
         try
         {
             var last = PackageHistory.Read(PathTokens.Expand(profile.PortableRoot, profile))
                 .LastOrDefault(entry =>
-                    (entry.Operation is HistoryOperations.LinkRemoved or HistoryOperations.DataRestored
+                    (entry.Operation is HistoryOperations.LinkRemoved or HistoryOperations.RestoreMoveStarted or HistoryOperations.DataRestored
                         or HistoryOperations.LinkCreated or HistoryOperations.SourceMoved or HistoryOperations.SourceMerged)
                     && string.Equals(entry.Machine, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(entry.Source?.TrimEnd('\\'), source.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
-            return last?.Operation == HistoryOperations.LinkRemoved;
+            return last?.Operation == HistoryOperations.RestoreMoveStarted;
         }
         catch
         {
@@ -464,7 +484,8 @@ public static class PortableEngine
                 issues.Add(new PlanIssue(
                     "error",
                     "dangerous_source",
-                    $"Опасный Windows-путь для ссылки «{link.Name}». Корневые и системные папки нельзя линковать.",
+                    $"Опасный Windows-путь для ссылки «{link.Name}». Корневые и системные папки нельзя линковать. " +
+                    "Если пакет собран старой версией — верните данные (--restore-package --apply) и соберите его заново.",
                     source));
             }
 

@@ -414,10 +414,10 @@ public static partial class RegistryGameCollector
         var refreshed = 0;
         // Обновляем reg как платформы, так и всех игр (независимо от Enabled —
         // файлы на диске держим актуальными).
-        var allRegFiles = profile.RegistryFiles.Select(file => (file, game: false))
-            .Concat(profile.Games.SelectMany(g => g.RegistryFiles).Select(file => (file, game: true)))
+        var allRegFiles = profile.RegistryFiles.Select(file => (file, game: (string?)null))
+            .Concat(profile.Games.SelectMany(g => g.RegistryFiles.Select(file => (file, game: (string?)g.Name))))
             .ToList();
-        foreach (var (regFile, ofGame) in allRegFiles)
+        foreach (var (regFile, gameName) in allRegFiles)
         {
             var path = PathTokens.Expand(regFile, profile);
             if (!File.Exists(path))
@@ -435,7 +435,7 @@ public static partial class RegistryGameCollector
                 continue;
             }
 
-            if (RefreshRegistryFileBranches(path, branches, ofGame, log))
+            if (RefreshRegistryFileBranches(path, branches, gameName, log))
             {
                 refreshed++;
             }
@@ -493,7 +493,7 @@ public static partial class RegistryGameCollector
 
     // Переэкспортирует файл, СКЛЕИВАЯ все его ветви. Пишем во временный файл и заменяем
     // только после успеха — иначе сбой на середине оставил бы обрезанный .reg вместо рабочего.
-    private static bool RefreshRegistryFileBranches(string path, List<string> branches, bool ofGame, Action<string> log)
+    private static bool RefreshRegistryFileBranches(string path, List<string> branches, string? gameName, Action<string> log)
     {
         var alive = branches.Where(branch => ProcessReturnsZero(RegExePath, $"query \"{branch}\"")).ToList();
         if (alive.Count == 0)
@@ -539,7 +539,15 @@ public static partial class RegistryGameCollector
             var finalTemp = Path.Combine(Path.GetTempPath(), "cpl-reg-" + Guid.NewGuid().ToString("N") + ".reg");
             temps.Add(finalTemp);
             // reg import ждёт UTF-16 LE с BOM — пишем ровно так же, как reg export.
-            var text = ofGame ? DropNewSiblings(merged.ToString(), File.ReadAllText(path)) : merged.ToString();
+            var text = merged.ToString();
+            if (gameName is not null)
+            {
+                var tokens = BuildTokens(gameName);
+                text = DropNewSiblings(text, File.ReadAllText(path), key => MatchesAnyToken(key, tokens),
+                    key => log($"  {Path.GetFileName(path)}: новый подключ не этой игры, не беру — {key}"));
+            }
+
+
             File.WriteAllText(finalTemp, text, new UnicodeEncoding(false, true));
             // Те же фильтры, что при первом экспорте.
             RegistryExportFix.NormalizeMultilineValues(finalTemp);
@@ -567,8 +575,9 @@ public static partial class RegistryGameCollector
 
     // reg export рекурсивен: обновление .reg игры возвращало в файл чужие подключи общих веток
     // лаунчера (Installs\<id> других игр), вырезанные при захвате. Новый подключ оставляем,
-    // только если его ближайший предок в старом файле был листом, то есть целиком наш.
-    internal static string DropNewSiblings(string fresh, string old)
+    // только если он назван по игре (ownKey) или его ближайший предок в старом файле был листом,
+    // то есть целиком наш.
+    internal static string DropNewSiblings(string fresh, string old, Func<string, bool> ownKey, Action<string> dropped)
     {
         static string? KeyOf(string line)
         {
@@ -600,7 +609,7 @@ public static partial class RegistryGameCollector
                 current = current[..cut];
             }
 
-            return current.Length == key.Length || !containers.Contains(current);
+            return current.Length == key.Length || !containers.Contains(current) || ownKey(key);
         }
 
         var kept = new StringBuilder();
@@ -610,6 +619,10 @@ public static partial class RegistryGameCollector
             if (KeyOf(line) is { } key)
             {
                 keep = Keep(key);
+                if (!keep)
+                {
+                    dropped(key);
+                }
             }
 
             if (keep)

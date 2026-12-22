@@ -268,14 +268,16 @@ public sealed class WizardBackend : IWizardBackend
             return first;
         }
 
-        return ProgramFolderOutsideRoots(start, HasTopExe);
+        return ProgramFolderOutsideRoots(start, HasTopExe, CountProducts);
     }
 
     // Не в известном корне (C:\RAGEMP, D:\Games\Foo). Раньше брали верхний уровень диска:
     // программа с рабочего стола давала «C:\Users», игра — «D:\Games», и мастер закрывал все
     // процессы под этой папкой. Идём сверху вниз: общие папки пропускаем, первая за ними и есть
-    // программа. Незнакомый верхний уровень (D:\Клуб\Foo) — первая папка, где лежит exe.
-    internal static string ProgramFolderOutsideRoots(string start, Func<string, bool> hasExe)
+    // программа. Незнакомый верхний уровень (C:\Foo, D:\Клуб) считаем программой, если в нём есть
+    // её exe или дальше идёт техническая папка (C:\Foo\bin\foo.exe: взять только bin — потерять
+    // C:\Foo\data). Глубже спускаемся, только когда внутри лежат несколько программ.
+    internal static string ProgramFolderOutsideRoots(string start, Func<string, bool> hasExe, Func<string, int> countProducts)
     {
         var drive = Path.GetPathRoot(start)!;
         var current = drive;
@@ -292,7 +294,20 @@ public sealed class WizardBackend : IWizardBackend
             return start;   // сама общая папка — мастер откажется с объяснением
         }
 
-        return own.Count < chain.Count ? own[0] : own.FirstOrDefault(hasExe) ?? start;
+        if (own.Count < chain.Count)
+        {
+            return own[0];
+        }
+
+        for (var i = 0; i < own.Count - 1; i++)
+        {
+            if (hasExe(own[i]) || IsTechnicalFolder(own[i + 1]) || countProducts(own[i]) < 2)
+            {
+                return own[i];
+            }
+        }
+
+        return start;
     }
 
     private static readonly HashSet<string> ContainerNames = new(StringComparer.OrdinalIgnoreCase)
@@ -314,17 +329,29 @@ public sealed class WizardBackend : IWizardBackend
                || string.Equals(Path.GetFileName(parent), "Users", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly HashSet<string> TechnicalNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin", "bin32", "bin64", "binaries", "win32", "win64", "x86", "x64", "app", "launcher", "client", "system",
+        "tools", "redist", "_redist", "_commonredist", "support", "resources", "data", "release", "retail", "engine"
+    };
+
+    private static bool IsTechnicalFolder(string folder) => TechnicalNames.Contains(Path.GetFileName(folder));
+
+    // Установщик, забытый рядом с папками программ, не делает общую папку программой.
     private static bool HasTopExe(string folder)
     {
         try
         {
-            return Directory.EnumerateFiles(folder, "*.exe").Any();
+            return Directory.EnumerateFiles(folder, "*.exe").Any(f => !LooksLikeInstaller(Path.GetFileName(f)));
         }
         catch
         {
             return false;
         }
     }
+
+    private static int CountProducts(string folder) =>
+        SafeDirs(folder).Count(d => !IsTechnicalFolder(d) && SafeHasExe(d));
 
     internal static IEnumerable<string> KnownRoots()
     {

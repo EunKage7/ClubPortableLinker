@@ -199,6 +199,7 @@ public static class HistoryOperations
     public const string RegistryImported = "registry_imported";
     public const string RestoreStarted = "restore_started";
     public const string LinkRemoved = "link_removed";
+    public const string RestoreMoveStarted = "restore_move_started";
     public const string DataRestored = "data_restored";
     public const string RestoreFinished = "restore_finished";
 

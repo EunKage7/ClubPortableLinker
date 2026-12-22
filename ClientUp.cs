@@ -152,6 +152,13 @@ public static class ClientUp
             return false;
         }
 
+        // Смена владельца идёт вглубь: подложенная внутри ссылка увела бы её в чужое дерево.
+        if (Directory.Exists(Folder) && PortableEngine.FindReparsePoints(Folder) is { Count: > 0 } planted)
+        {
+            log($"ОТКАЗ: внутри {Folder} лежат ссылки, которых там быть не должно ({planted[0].Path}). Уберите их и повторите.");
+            return false;
+        }
+
         // Сначала права, потом скрипт: файл рождается уже в закрытой папке.
         Directory.CreateDirectory(Folder);
         var ok = Lock(Folder, log);

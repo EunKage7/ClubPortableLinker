@@ -62,11 +62,14 @@ public class BuilderSafetyTests : IDisposable
     [InlineData(@"D:\Games\Foo\bin\x64", @"D:\Games\Foo")]
     [InlineData(@"D:\Programs\X\sub", @"D:\Programs\X")]
     [InlineData(@"C:\RAGEMP", @"C:\RAGEMP")]
-    [InlineData(@"D:\Клуб\Foo\bin", @"D:\Клуб\Foo")]      // exe лежит в Foo
+    [InlineData(@"D:\Клуб\Foo\bin", @"D:\Клуб\Foo")]
     [InlineData(@"D:\Клуб\Bar", @"D:\Клуб\Bar")]
+    [InlineData(@"C:\Foo\bin", @"C:\Foo")]               // exe только в bin, рядом data
+    [InlineData(@"C:\Foo\Binaries\Win64", @"C:\Foo")]
+    [InlineData(@"C:\Solo\Inner", @"C:\Solo")]
     public void Wizard_takes_the_program_folder_not_the_whole_disk_level(string start, string expected)
     {
-        Assert.Equal(expected, WizardBackend.ProgramFolderOutsideRoots(start, f => f == @"D:\Клуб\Foo"));
+        Assert.Equal(expected, WizardBackend.ProgramFolderOutsideRoots(start, _ => false, f => f == @"D:\Клуб" ? 2 : 1));
         Assert.False(WizardBackend.IsSharedContainer(expected));
     }
 
@@ -102,6 +105,36 @@ public class BuilderSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Rebuild_drops_old_links_to_shared_folders()
+    {
+        var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
+        Directory.CreateDirectory(Path.Combine(_root, "Data", "Common"));
+        AppProfile Make(params LinkRule[] links) => new() { Name = "App", PortableRoot = "{configDir}", ConfigDirectory = _root, Links = [.. links] };
+        ConfigStore.SavePackage(_root, new PortableConfig { Profiles = [Make(new LinkRule { Name = "Common", Source = common, Target = @"{portableRoot}\Data\Common" })] });
+
+        var fresh = Make();
+        AutoPortableBuilder.CarryOverPreviousLinks(fresh, _root, _ => { });
+        Assert.Empty(fresh.Links);
+    }
+
+    [Fact]
+    public void Changed_profile_lines_are_not_cut_in_half()
+    {
+        var file = Path.Combine(_root, ".portable", "PortablePreRun.bat");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllLines(file, ["@echo off", "rem --- Foo (профиль из файла) ---", "echo a", "echo old", "exit /b 0"]);
+        var log = new List<string>();
+
+        AutoPortableBuilder.AppendPreRunLines(_root, ["echo a", "echo new"], "Foo", log.Add);
+
+        var lines = File.ReadAllLines(file);
+        Assert.Contains("rem --- Foo (профиль из файла) ---", lines);
+        Assert.Contains("echo old", lines);
+        Assert.Contains("echo new", lines);
+        Assert.Contains(log, l => l.Contains("ВНИМАНИЕ"));
+    }
+
+    [Fact]
     public void Profile_pre_run_lines_do_not_multiply_on_rebuild()
     {
         var file = Path.Combine(_root, ".portable", "PortablePreRun.bat");
@@ -127,18 +160,22 @@ public class BuilderSafetyTests : IDisposable
     public void Registry_refresh_does_not_bring_back_other_games()
     {
         const string h = "Windows Registry Editor Version 5.00\r\n\r\n";
+        var dropped = new List<string>();
         const string installs = @"HKEY_LOCAL_MACHINE\SOFTWARE\Ubi\Installs";
         var old = h + $"[{installs}]\r\n\r\n[{installs}\\80]\r\n\"InstallDir\"=\"D:\\\\Old\"\r\n\r\n";
         var fresh = h + $"[{installs}]\r\n\r\n[{installs}\\1875]\r\n\"InstallDir\"=\"D:\\\\Foreign\"\r\n\r\n" +
                     $"[{installs}\\80]\r\n\"InstallDir\"=\"D:\\\\New\"\r\n\r\n[{installs}\\80\\Dlc]\r\n\"x\"=\"1\"\r\n\r\n";
 
-        var text = RegistryGameCollector.DropNewSiblings(fresh, old);
+        var text = RegistryGameCollector.DropNewSiblings(fresh, old, _ => false, dropped.Add);
 
         Assert.StartsWith(h, text);
         Assert.Contains(@"D:\\New", text);
         Assert.Contains(@"\80\Dlc]", text);
         Assert.DoesNotContain("1875", text);
         Assert.DoesNotContain("Foreign", text);
+        Assert.EndsWith("1875", Assert.Single(dropped));
+        // Подключ, названный по самой игре, остаётся.
+        Assert.Contains("1875", RegistryGameCollector.DropNewSiblings(fresh, old, k => k.EndsWith("1875"), _ => { }));
     }
 
     [Fact]

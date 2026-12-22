@@ -318,6 +318,8 @@ public static partial class AutoPortableBuilder
 
         var config = new PortableConfig { SchemaVersion = PortableConfig.CurrentSchemaVersion, Profiles = [profile, .. others] };
         var configPath = ConfigStore.SavePackage(portableRoot, config);
+        // До применения: если игра запущена и оно откажет, пакет не должен выглядеть битым.
+        PackageIntegrity.Write(portableRoot, log);
 
         if (request.ApplyAfterBuild)
         {
@@ -328,7 +330,6 @@ public static partial class AutoPortableBuilder
             log("Пакет собран, применение не запускалось (--no-apply).");
         }
 
-        PackageIntegrity.Write(portableRoot, log);
         return new PackageBuildResult(portableRoot, configPath, profile);
     }
 
@@ -550,7 +551,17 @@ public static partial class AutoPortableBuilder
         if (skipped.Count > 0 && request.TakeAllNewFolders)
         {
             // Берём всегда, а не только когда по имени не совпало ничего: игра в «WatchGame»
-            // с настройками в «NoNameStudio» теряла настройки.
+            // с настройками в «NoNameStudio» теряла настройки. Известный чужой софт (Discord,
+            // Chrome обновились за это время) не берём никогда.
+            foreach (var path in skipped.ToList())
+            {
+                if (ForeignSoftware.OwnerOfPath(appName, path) is { } owner)
+                {
+                    skipped.Remove(path);
+                    log($"  пропуск (это {owner}): {path}");
+                }
+            }
+
             changed = DeduplicatePaths(changed.Concat(skipped));
             log($"Режим «ставлю сам»: беру и папки с другим именем ({skipped.Count}):");
             foreach (var path in skipped.Take(12))
@@ -970,6 +981,14 @@ public static partial class AutoPortableBuilder
                 continue;
             }
 
+            // Старые сборки сами линковали Common Files и Local\Programs целиком. Такое правило
+            // блокирует пакет, а ссылки на содержимое новая сборка уже положила.
+            if (PortableEngine.IsDangerousRoot(source))
+            {
+                log($"Прежнее правило не переношу: {source} — общая папка Windows, теперь линкуется только её содержимое.");
+                continue;
+            }
+
             profile.Links.Add(link);
             carried++;
         }
@@ -1230,7 +1249,8 @@ public static partial class AutoPortableBuilder
             }
 
             var full = Path.GetFullPath(entry.Path).TrimEnd('\\');
-            if (IsTemporaryInstallerFolder(full) || IsSystemComponentFolder(Path.GetFileName(full)) || MapPortableTarget(full) is null)
+            if (IsTemporaryInstallerFolder(full) || IsSystemComponentFolder(Path.GetFileName(full))
+                || PortableEngine.IsDangerousRoot(full) || MapPortableTarget(full) is null)
             {
                 continue;
             }
@@ -2063,15 +2083,18 @@ public static partial class AutoPortableBuilder
         {
             var existing = File.ReadAllLines(path).ToList();
             var header = $"rem --- {name} (профиль из файла) ---";
-            for (var at = existing.IndexOf(header); at >= 0; at = existing.IndexOf(header))
+            for (var at = existing.IndexOf(header); at >= 0; at = existing.IndexOf(header, at))
             {
-                existing.RemoveAt(at);
-                foreach (var line in block)
+                // Строки профиля с тех пор могли измениться: где кончается старый блок, тогда
+                // не узнать, и половинчатая чистка оставила бы безымянный хвост.
+                if (existing.Skip(at + 1).Take(block.Count).SequenceEqual(block))
                 {
-                    if (at < existing.Count && existing[at] == line)
-                    {
-                        existing.RemoveAt(at);
-                    }
+                    existing.RemoveRange(at, block.Count + 1);
+                }
+                else
+                {
+                    log($"  ВНИМАНИЕ: в PortablePreRun.bat остался блок «{name}» от старой сборки с другими строками — проверьте и уберите лишнее руками.");
+                    at++;
                 }
             }
 
@@ -4867,7 +4890,9 @@ exit /b 0
 
             // Временные папки установщика и компоненты Windows (.NET в Program Files\dotnet,
             // который установщик доставил попутно) — мимо в любом случае.
-            if (IsTemporaryInstallerFolder(entry.Path) || IsSystemComponentFolder(name))
+            // И общие папки (Local\Programs, созданная первым же Electron-установщиком): берём не
+            // их, а содержимое — оно приходит отдельной записью.
+            if (IsTemporaryInstallerFolder(entry.Path) || IsSystemComponentFolder(name) || PortableEngine.IsDangerousRoot(entry.Path))
             {
                 continue;
             }
