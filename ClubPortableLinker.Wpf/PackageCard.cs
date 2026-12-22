@@ -625,6 +625,8 @@ public sealed class PackageCard : UserControl
         var (ok, done) = await RunOp("Сохраняю игры и пересобираю Run.bat", log =>
         {
             ConfigStore.SavePackage(profile.ConfigDirectory, config);
+            // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
+            GameRegistryToggle.Apply(profile, log);
             var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
             // Манифест и Run.bat поменяли мы сами — перепечатываем контроль, иначе проверка
             // справедливо скажет «целостность нарушена» (старое окно здесь пакет ломало).
@@ -986,6 +988,14 @@ public sealed class PackageCard : UserControl
         }
 
         var name = _item?.Name ?? "";
+        // Замок общий на окно: применение из карточки не должно идти поверх мастера или
+        // обслуживания, а закрытие окна — обрывать перенос на середине.
+        if (!OperationGate.TryEnter($"{title} ({name})"))
+        {
+            Say($"⚠ Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return (false, default!);
+        }
+
         _busy = true;
         _out.Clear();
         ShowOut();
@@ -1011,6 +1021,7 @@ public sealed class PackageCard : UserControl
         finally
         {
             _busy = false;
+            OperationGate.Leave();
             _busyBox.Visibility = Visibility.Collapsed;
             PaintActions();
             if (_item is not null) _verify.IsEnabled = _item.Status != TileStatus.Busy;

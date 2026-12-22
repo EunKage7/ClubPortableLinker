@@ -1,25 +1,21 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Один exe: новое окно (WPF, .NET 10) + старое окно (WinForms) + CLI + движок.
-       Без аргументов открывается новый интерфейс (ClubPortableLinker.Wpf\WpfProgram), с
-       аргументами — тот же CLI, что и раньше (Program.Main), ключ classic — старое окно.
+  <!-- Один exe: окно (WPF, .NET 10) + CLI + движок. Без аргументов открывается окно
+       (ClubPortableLinker.Wpf\WpfProgram), с аргументами — командная строка (Program.Main).
        .NET 10: net8 снят с поддержки в ноябре 2026. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
-    <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ClubPortableLinker.ico</ApplicationIcon>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <StartupObject>ClubPortableLinker.Wpf.WpfProgram</StartupObject>
     <!-- App.xaml — обычная страница: Main пишем сами (CLI-режим, журнал падений). -->
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
-    <!-- Движок писался под net8: новые анализаторы не должны ронять сборку (WFO1000 —
-         сериализация свойств своих WinForms-контролов в дизайнере, дизайнером не пользуемся). -->
-    <NoWarn>$(NoWarn);CA1416;SYSLIB0014;CS8981;WFO1000</NoWarn>
+    <!-- Движок писался под net8: новые анализаторы не должны ронять сборку. -->
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0014;CS8981</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -42,7 +38,7 @@
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
-    <!-- Шрифты нового окна (OFL): Golos Text (4 статичных начертания с хинтингом) — текст, Didact Gothic — заголовки и «Z A K A T».
+    <!-- Шрифты окна (OFL): Golos Text (4 статичных начертания с хинтингом) — текст, Didact Gothic — заголовки и «Z A K A T».
          Нет файла — тема падает на Segoe UI / Century Gothic, сборка не ломается. -->
     <Resource Include="ClubPortableLinker.Wpf\Assets\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
     <!-- Следы прежнего отдельного WPF-проекта (его bin/obj) не должны попасть в сборку. -->

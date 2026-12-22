@@ -9,8 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Shapes = System.Windows.Shapes;
 
-// «Обслуживание» в новом окне — то же, что вкладка старого окна (Form1.Maintenance*.cs) и
-// команда --serve, без перехода в старое окно:
+// «Обслуживание» в новом окне — то же, что команда --serve:
 //   • «Проверить сервер»: висячие ссылки на путях Windows, конфликты путей между пакетами,
 //     проход по всем пакетам (реестр новых игр, Run.bat), находки проверки пакета;
 //   • вердикт одной фразой + три счётчика (ссылки / чужие записи / пути запускателей) с
@@ -193,7 +192,7 @@ public sealed class MaintenanceView : UserControl
 
     private static bool IsGame(Finding f) => f.Issue.Code is "game_files_missing" or "game_path_wrong_drive";
 
-    // Коды, которые считает вкладка (как в Form1.RunMaintenance): info не в счёт — версионный
+    // Коды, которые считает вкладка (как --serve): info не в счёт — версионный
     // путь с резолвером в Run.bat проверка помечает info, он уже переживает обновление.
     private static readonly HashSet<string> CountedCodes =
     [
@@ -327,7 +326,7 @@ public sealed class MaintenanceView : UserControl
 
     private static bool IsSuperseded(PackageServiceResult item) => item.Problems.Any(p => p.StartsWith("package_superseded", StringComparison.Ordinal));
 
-    // Порядок как в старом окне: сначала то, что повторное применение НЕ лечит (чужая ветка
+    // Порядок важен: сначала то, что повторное применение НЕ лечит (чужая ветка
     // после «применить заново» снова импортируется Run.bat'ом, протухший путь тоже останется).
     private Fix FixFor(PackageServiceResult item)
     {
@@ -903,7 +902,7 @@ public sealed class MaintenanceView : UserControl
             return;
         }
 
-        var settings = LinkerSettings.Load();
+        var settings = LinkerSettings.Shared;
         if (!ShiftReport.TelegramConfigured(settings))
         {
             Log("Telegram для отчёта не настроен — открываю файл. Бот: ReportTelegramToken и ReportTelegramChatId в linker.settings.json.");
@@ -1012,6 +1011,12 @@ public sealed class MaintenanceView : UserControl
             return failed;
         }
 
+        if (!OperationGate.TryEnter(what.TrimEnd('…')))
+        {
+            Tell($"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.", warning: false);
+            return failed;
+        }
+
         SetBusy(what);
         try
         {
@@ -1026,6 +1031,7 @@ public sealed class MaintenanceView : UserControl
         }
         finally
         {
+            OperationGate.Leave();
             SetBusy(null);
         }
     }

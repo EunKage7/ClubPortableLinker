@@ -8,6 +8,6 @@ public partial class App : Application
     {
         // До создания первого окна: чёткий текст для всех окон и выбор «Эффектов» оператора.
         Crisp.Apply();
-        Motion.On = LinkerSettings.Load().Effects;
+        Motion.On = LinkerSettings.Shared.Effects;
     }
 }

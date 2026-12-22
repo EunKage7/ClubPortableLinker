@@ -11,7 +11,7 @@ using System.Windows.Media;
 // решает режим, спрашивает подтверждение на непроверенном «не нужен» и собирает пакет.
 public sealed class LaunchersView : UserControl
 {
-    private readonly LinkerSettings _settings = LinkerSettings.Load();
+    private readonly LinkerSettings _settings = LinkerSettings.Shared;
     private readonly StackPanel _rows = CreateRows();
     private readonly TextBox _filter = new();
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };

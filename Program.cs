@@ -45,41 +45,11 @@ static class Program
         }
     }
 
-    // internal: новый интерфейс (ClubPortableLinker.Wpf) отдаёт сюда CLI и служебные режимы.
-    [STAThread]
+    // Командная строка. Окно (без аргументов) поднимает WpfProgram — он и есть точка входа exe.
     internal static int Main(string[] args)
     {
-        // Визуальный автотест интерфейса (ops\ROADMAP.md, этап 1). Не часть CLI-контракта
-        // программы — служебный режим для tools\ui-shots.ps1, поэтому перехватываем ДО Cli.Run
-        // с его whitelist флагов. Ничего в системе не меняет: строит окно и снимает его.
-        if (args.Length > 0 && args[0].Equals("--ui-selftest", StringComparison.OrdinalIgnoreCase))
-        {
-            ConfigureCliOutput();
-            return UiSelfTest.Run(args);
-        }
-
-        // Живая проверка оболочки (тосты, шторка журнала, Ctrl+цифры): снимки ЭКРАНА, потому
-        // что тосты — отдельные окна и в PrintWindow главного окна не попадают.
-        if (args.Length > 0 && args[0].Equals("--shell-demo", StringComparison.OrdinalIgnoreCase))
-        {
-            ConfigureCliOutput();
-            return Form1.ShellDemo(args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "shell-demo"));
-        }
-
-        // --classic: старое окно (WinForms) напрямую, мимо нового интерфейса. Запасной выход,
-        // если новое окно на каком-то ПК не поднялось (драйвер видео, урезанная Windows).
-        var classic = args.Length == 1 && args[0].Equals("--classic", StringComparison.OrdinalIgnoreCase);
-        if (args.Length > 0 && !classic)
-        {
-            ConfigureCliOutput();
-            return Cli.Run(args, Console.Out, Console.Error);
-        }
-
-        ApplicationConfiguration.Initialize();
-        InstallCrashLog();
-        Application.Run(new Form1());
-        AppendCrashLog("выход: Application.Run завершился штатно");
-        return 0;
+        ConfigureCliOutput();
+        return Cli.Run(args, Console.Out, Console.Error);
     }
 
     // Чёрный ящик окна. На клубном сервере некому смотреть в отладчик: если программа
@@ -87,26 +57,6 @@ static class Program
     // Windows в журнал не пишет: необработанные исключения фоновых задач и «тихий» выход.
     internal static string CrashLogPath =>
         Path.Combine(Path.GetTempPath(), "cpl-crash.log");
-
-    private static void InstallCrashLog()
-    {
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            AppendCrashLog("НЕОБРАБОТАННОЕ ИСКЛЮЧЕНИЕ: " + (e.ExceptionObject as Exception)?.ToString());
-
-        Application.ThreadException += (_, e) =>
-            AppendCrashLog("ИСКЛЮЧЕНИЕ В ПОТОКЕ UI: " + e.Exception);
-
-        TaskScheduler.UnobservedTaskException += (_, e) =>
-        {
-            AppendCrashLog("ИСКЛЮЧЕНИЕ ФОНОВОЙ ЗАДАЧИ: " + e.Exception);
-            e.SetObserved();
-        };
-
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-            AppendCrashLog("процесс завершается (ProcessExit)");
-
-        AppendCrashLog($"старт GUI, pid {Environment.ProcessId}");
-    }
 
     internal static void AppendCrashLog(string? message)
     {

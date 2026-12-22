@@ -38,6 +38,7 @@ public sealed class LinkerSettings
     // «Обслуживание» → «Автоподхват новых игр»: проверка забирает в пакеты реестр игр,
     // поставленных после сборки (выключено — как --serve --no-capture).
     public bool MaintenanceCaptureGames { get; set; } = true;
+
     // Эффекты нового окна (звёзды, кометы, солнце, плавные появления). Переключаются в визитке
     // ZAKAT. По умолчанию включены — системную «анимацию Windows» не слушаем: на серверных
     // образах она выключена, и эффекты пропадали без объяснений.
@@ -47,6 +48,13 @@ public sealed class LinkerSettings
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
             "linker.settings.json");
+
+    private static readonly Lazy<LinkerSettings> SharedInstance = new(Load);
+
+    // Один экземпляр на всё окно. Раньше каждый раздел держал свою копию, и Save() одного
+    // затирал поля другого: ответ «лаунчеры в образе» стирал отметки проверок и «Эффекты».
+    // Интерфейс читает и пишет только через Shared; Load — для CLI и движка (разовое чтение).
+    public static LinkerSettings Shared => SharedInstance.Value;
 
     public static LinkerSettings Load()
     {
@@ -75,7 +83,11 @@ public sealed class LinkerSettings
     {
         try
         {
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            // Через временный файл: обрыв записи не должен оставить обрезанный json — тогда при
+            // следующем запуске пропали бы все папки поиска и отметки.
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, SettingsPath, overwrite: true);
             LastSaveError = null;
         }
         catch (Exception ex)

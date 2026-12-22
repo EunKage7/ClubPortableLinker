@@ -629,6 +629,12 @@ public sealed class GamesView : UserControl
             return false;
         }
 
+        if (!OperationGate.TryEnter(title.TrimEnd('…')))
+        {
+            Say($"⚠ Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return false;
+        }
+
         _busy = true;
         _busyText.Text = "⏳ " + title;
         UpdateGates();
@@ -647,6 +653,7 @@ public sealed class GamesView : UserControl
         finally
         {
             _busy = false;
+            OperationGate.Leave();
             _busyText.Text = "";
             UpdateGates();
         }

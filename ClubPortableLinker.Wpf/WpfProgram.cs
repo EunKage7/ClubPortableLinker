@@ -3,15 +3,14 @@ namespace ClubPortableLinker.Wpf;
 using System.Windows;
 using System.Windows.Threading;
 
-// Точка входа нового интерфейса. С аргументами — тот же CLI, что у старого exe (Program.Main):
-// скрипты, Run.bat-хелперы и автотесты не должны замечать, каким exe их вызвали.
+// Точка входа exe. Без аргументов — окно, с аргументами — командная строка (Program.Main).
 static class WpfProgram
 {
     [STAThread]
     static int Main(string[] args)
     {
         // Снимок окна без экрана: строит окно за пределами монитора, ждёт скан библиотеки
-        // и сохраняет PNG. Ничего не меняет в системе (как --ui-selftest у старого окна).
+        // и сохраняет PNG. Ничего не меняет в системе.
         if (args.Length > 1 && args[0].Equals("--wpf-shot", StringComparison.OrdinalIgnoreCase))
         {
             return Shot(args[1], args.Length > 2 ? args[2] : "library", args.Length > 3 && int.TryParse(args[3], out var w) ? w : 0);
@@ -30,12 +29,6 @@ static class WpfProgram
             Program.AppendCrashLog("ИСКЛЮЧЕНИЕ ФОНОВОЙ ЗАДАЧИ (WPF): " + e.Exception);
             e.SetObserved();
         };
-
-        // Старое окно (Form1) открывается из нового как обычная немодальная форма. Без этого
-        // WinForms-окно под циклом сообщений WPF теряет Tab, Enter и горячие клавиши.
-        System.Windows.Forms.Application.EnableVisualStyles();
-        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-        System.Windows.Forms.Integration.WindowsFormsHost.EnableWindowsFormsInterop();
 
         var app = new App();
         app.InitializeComponent();

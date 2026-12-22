@@ -71,7 +71,7 @@ public sealed class GuideView : UserControl
         });
 
         Content = root;
-        Render(Form1.GuideMarkdown() + Form1.TroubleshootingMarkdown());
+        Render(GuideText.Full());
         foreach (var (title, level, _) in _headings)
         {
             _toc.Items.Add(new TextBlock

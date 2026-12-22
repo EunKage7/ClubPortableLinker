@@ -14,7 +14,7 @@ public sealed class Library
 
     public Library(Dispatcher ui) => _ui = ui;
 
-    public LinkerSettings Settings { get; } = LinkerSettings.Load();
+    public LinkerSettings Settings { get; } = LinkerSettings.Shared;
     public ObservableCollection<PackageItem> Items { get; } = [];
     public bool Truncated { get; private set; }
 

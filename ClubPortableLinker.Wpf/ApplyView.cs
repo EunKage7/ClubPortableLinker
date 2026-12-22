@@ -253,7 +253,7 @@ public sealed class ApplyView : UserControl
         {
             var parent = Path.GetDirectoryName(packageRoot.TrimEnd('\\'));
             if (string.IsNullOrWhiteSpace(parent)) return;
-            var settings = LinkerSettings.Load();
+            var settings = LinkerSettings.Shared;
             if (settings.CatalogRoots.Contains(parent, StringComparer.OrdinalIgnoreCase)) return;
             settings.CatalogRoots.Add(parent);
             settings.Save();
@@ -337,7 +337,7 @@ public sealed class ApplyView : UserControl
         ShowVerdict(summary);
         try
         {
-            var settings = LinkerSettings.Load();
+            var settings = LinkerSettings.Shared;
             settings.CatalogMarks[Path.GetFullPath(input).TrimEnd('\\')] = new CatalogMark
             {
                 CheckedUtc = DateTime.UtcNow.ToString("O"),

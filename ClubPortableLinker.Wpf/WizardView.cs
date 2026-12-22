@@ -234,7 +234,7 @@ public sealed class WizardView : UserControl, IWizardHost
             SkipFirstRun = _skipFirstRun.IsChecked == true,
             SkipDrill = _skipDrill.IsChecked == true,
             ForceFull = _forceFull.IsChecked == true,
-            InImage = ModeDecider.ParseInImage(LinkerSettings.Load().LaunchersInImage)
+            InImage = ModeDecider.ParseInImage(LinkerSettings.Shared.LaunchersInImage)
         };
 
         // Одна тяжёлая операция на окно: мастер не стартует поверх сборки/применения.
