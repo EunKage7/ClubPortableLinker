@@ -13,17 +13,19 @@ using Shapes = System.Windows.Shapes;
 public static class OperationGate
 {
     private static string? _what;
+    private static IDisposable? _hold;
 
     public static bool Busy => _what is not null;
 
-    public static string? What => _what;
+    public static string? What => _what ?? (MachineGate.WatchRunning ? "фоновый обход пакетов" : null);
 
     // Меняется только в UI-потоке.
     public static event Action? Changed;
 
     public static bool TryEnter(string what)
     {
-        if (_what is not null) return false;
+        if (_what is not null || MachineGate.WatchRunning) return false;
+        _hold = MachineGate.HoldWork();   // фоновый обход увидит отметку и подождёт следующего часа
         _what = what;
         Changed?.Invoke();
         return true;
@@ -32,6 +34,8 @@ public static class OperationGate
     public static void Leave()
     {
         _what = null;
+        _hold?.Dispose();
+        _hold = null;
         Changed?.Invoke();
     }
 }

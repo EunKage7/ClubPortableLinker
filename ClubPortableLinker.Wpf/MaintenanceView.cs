@@ -38,6 +38,10 @@ public sealed class MaintenanceView : UserControl
     private readonly List<Button> _actions = [];
     private Switch _capture = null!;
     private Switch _clientUp = null!;
+    private Switch _harden = null!;
+    private Switch _watch = null!;
+    private TextBlock _watchText = null!;
+    private readonly StackPanel _notes = new() { Margin = new Thickness(0, 0, 0, 18) };
     private TextBlock _clientUpText = null!;
     private Snapshot? _last;
     private string? _lastReportText;
@@ -70,7 +74,7 @@ public sealed class MaintenanceView : UserControl
         titles.Children.Add(new TextBlock { Text = "Обслуживание", Style = Res<Style>("H1") });
         titles.Children.Add(new TextBlock
         {
-            Text = "Один проход по всем пакетам: что сломано, что гниёт, что починить. Проверка ничего не ломает: чинит только то, что безопасно (реестр новых игр, Run.bat), остальное — по кнопке.",
+            Text = "Линкер обходит пакеты, сам чинит то, что можно решить по фактам (новые и удалённые игры, обновления лаунчеров, Run.bat), и говорит, где нужен ты.",
             Style = Res<Style>("MutedText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 24, 0), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left
         });
         head.Children.Add(titles);
@@ -90,6 +94,7 @@ public sealed class MaintenanceView : UserControl
         verdictRow.Children.Add(verdictBody);
         _verdict.Child = verdictRow;
         page.Children.Add(_verdict);
+        page.Children.Add(_notes);
 
         // Переключатели и инструменты.
         var toggles = new Grid { Margin = new Thickness(0, 0, 0, 14) };
@@ -115,6 +120,29 @@ public sealed class MaintenanceView : UserControl
             _clientUp, _clientUpText);
         Grid.SetColumn(clientUpCard, 2);
         toggles.Children.Add(clientUpCard);
+        for (var i = 0; i < 3; i++) toggles.RowDefinitions.Add(new RowDefinition { Height = i == 1 ? new GridLength(14) : GridLength.Auto });
+        _watch = new Switch(false) { IsEnabled = false };
+        _watch.Toggled += ToggleWatch;
+        _watchText = new TextBlock();
+        var watchCard = OptionCard("Следить в фоне",
+            "Раз в час линкер сам обходит пакеты, даже если окно закрыто. Работает, пока ты вошёл в Windows.",
+            _watch, _watchText);
+        Grid.SetRow(watchCard, 2);
+        toggles.Children.Add(watchCard);
+        _harden = new Switch(settings.MaintenanceHarden == true);
+        _harden.Toggled += on =>
+        {
+            _settings.MaintenanceHarden = on;
+            _settings.Save();
+            if (_settings.LastSaveError is { } err) Log("⚠ Настройка не сохранилась: " + err);
+            Log(on ? "Открытые пакеты линкер будет закрывать от записи сам." : "Права на пакеты линкер менять не будет.");
+        };
+        var hardenCard = OptionCard("Закрывать пакеты от записи",
+            "Юзеры клуба не смогут подменить файлы, которые Run.bat запускает под администратором. Папки, куда программа пишет сама, останутся открытыми. Если программа станет ругаться: правой кнопкой по пакету, «Открыть обратно».",
+            _harden, null);
+        Grid.SetRow(hardenCard, 2);
+        Grid.SetColumn(hardenCard, 2);
+        toggles.Children.Add(hardenCard);
         page.Children.Add(toggles);
 
         var tools = new WrapPanel { Margin = new Thickness(0, 0, 0, 18) };
@@ -170,8 +198,66 @@ public sealed class MaintenanceView : UserControl
         RenderRows();
     }
 
-    // Раздел открыли: обновить состояние автоподключения (его могли поменять из CLI).
-    public void OnShown() => _ = RefreshClientUpAsync();
+    // Раздел открыли: обновить состояние задач (их могли поменять из CLI) и итог фонового обхода.
+    public void OnShown()
+    {
+        _ = RefreshClientUpAsync();
+        _ = RefreshWatchAsync();
+        if (_last is null) ShowIdle();
+    }
+
+    private async Task RefreshWatchAsync()
+    {
+        bool on;
+        try { on = await Task.Run(WatchTask.IsInstalled); }
+        catch { on = false; }
+        _watch.SetSilently(on);
+        _watch.IsEnabled = !_busy;
+        _watchText.Text = on
+            ? WatchSummary.Load() is { } last ? $"Включено. Последний обход: {last.AtUtc.ToLocalTime():dd.MM HH:mm}." : "Включено. Первый обход будет в течение часа."
+            : "Выключено: пакеты проверяются только по кнопке.";
+    }
+
+    private async void ToggleWatch(bool on)
+    {
+        if (on && !Ask("Линкер создаст задачу планировщика: раз в час она обходит пакеты с правами администратора и сама чинит то же, что кнопка «Проверить сервер».\n\nВключить?", "Следить в фоне")
+            || NeedAdmin(on ? "Включать слежение" : "Выключать слежение"))
+        {
+            await RefreshWatchAsync();
+            return;
+        }
+
+        string? refusal = null;
+        var ok = await RunBusyAsync(on ? "Включаю слежение…" : "Выключаю слежение…", () => on
+            ? WatchTask.Install(line => { refusal = line; Log(line); })
+            : WatchTask.Remove(line => { refusal = line; Log(line); }));
+        if (!ok && refusal is not null) Tell(refusal);
+        await RefreshWatchAsync();
+    }
+
+    // Итог словами под вердиктом: что поправлено и где нужен человек.
+    private void RenderNotes(WatchSummary? summary)
+    {
+        _notes.Children.Clear();
+        if (summary is null) return;
+        (string Title, string Tone, List<string> Lines)[] parts =
+            [("Нужен ты", "Amber", summary.NeedsYou), ("Поправил сам", "Green", summary.Fixed), ("Доделаю позже сам", "Violet", summary.Waiting)];
+        foreach (var (title, tone, lines) in parts.Where(p => p.Lines.Count > 0))
+        {
+            var body = new StackPanel();
+            body.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = Res<Brush>(tone) });
+            foreach (var line in lines)
+            {
+                body.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap, Foreground = Res<Brush>("Soft"), Margin = new Thickness(0, 6, 0, 0) });
+            }
+
+            _notes.Children.Add(new Border
+            {
+                Background = Res<Brush>("Panel"), BorderBrush = Res<Brush>("LineSoft"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 14, 18, 14), Margin = new Thickness(0, 0, 0, 8), Child = body
+            });
+        }
+    }
 
     // ───────────── проверка ─────────────
 
@@ -204,13 +290,16 @@ public sealed class MaintenanceView : UserControl
     {
         var roots = PackageCatalog.OperatorRoots(_settings);
         var capture = _capture.IsOn;
+        // Один раз спрашиваем про права: дальше линкер помнит ответ и закрывает сам.
+        var askHarden = capture && _settings.MaintenanceHarden is null;
+        var harden = _settings.MaintenanceHarden;
         var snapshot = await RunBusyAsync("Проверяю сервер: ссылки, конфликты, каждый пакет…", () =>
         {
             Log("⏳ Обслуживание сервера…" + (capture ? "" : " (без захвата реестра новых игр)"));
             var dangling = ServerMaintenance.FindDanglingLinks(Log);
             var packages = PackageCatalog.Find(roots);
             var conflicts = ServerMaintenance.FindPathConflicts(packages, Log);
-            var results = ServerMaintenance.Run(packages, capture, Log);
+            var results = ServerMaintenance.Run(packages, capture, Log, new WatchOptions(Harden: harden));
             ClientUp.RefreshIfInstalled(packages, Log);
             var findings = new List<Finding>();
             foreach (var item in results)
@@ -236,6 +325,17 @@ public sealed class MaintenanceView : UserControl
         if (snapshot is null) return;
         Apply(snapshot);
         PackagesChanged?.Invoke();
+
+        var open = snapshot.Packages.Count(p => p.WatchNotes.Any(n => n.Code == "package_acl_weak"));
+        if (askHarden && open > 0)
+        {
+            var answer = Ask($"Открыты на запись пакетов: {open}. Любой юзер клуба может подменить файлы, которые Run.bat запускает под администратором.\n\n"
+                + "Закрыть их и дальше закрывать самому? Папки, куда программы пишут, останутся открытыми. Если какая-то программа станет ругаться, правой кнопкой по пакету есть «Открыть обратно».", "Закрывать пакеты от записи");
+            _settings.MaintenanceHarden = answer;
+            _settings.Save();
+            _harden.SetSilently(answer);
+            if (answer) RunMaintenance();
+        }
     }
 
     private void Apply(Snapshot s)
@@ -281,12 +381,25 @@ public sealed class MaintenanceView : UserControl
         }
 
         PaintVerdict(title, detail, tone);
+        RenderNotes(WatchSummary.From(s.Packages, DateTime.UtcNow));
         Log((tone == "Rose" ? "✖ " : tone == "Amber" ? "⚠ " : "✔ ") + title + ". " + detail);
         RenderRows();
     }
 
-    private void ShowIdle() => PaintVerdict("Сервер ещё не проверяли",
-        "Нажми «Проверить сервер»: один проход проверит все пакеты — ссылки, реестр, игры, Run.bat — и скажет, что починить.", null);
+    private void ShowIdle()
+    {
+        if (WatchSummary.Load() is { } last)
+        {
+            PaintVerdict($"Последний фоновый обход: {last.AtUtc.ToLocalTime():dd.MM.yyyy HH:mm}",
+                last.NeedsYou.Count > 0 ? "Часть находок ждёт тебя, список ниже. «Проверить сервер» обойдёт пакеты заново."
+                : $"Пакетов: {last.Packages}. Делать ничего не нужно.", last.NeedsYou.Count > 0 ? "Amber" : "Green");
+            RenderNotes(last);
+            return;
+        }
+
+        PaintVerdict("Сервер ещё не проверяли",
+            "Нажми «Проверить сервер»: один проход проверит все пакеты — ссылки, реестр, игры, Run.bat, — поправит что можно и скажет, где нужен ты.", null);
+    }
 
     private void PaintVerdict(string title, string detail, string? tone)
     {
@@ -483,6 +596,13 @@ public sealed class MaintenanceView : UserControl
             ToolTip = tip.Length > 0 ? tip : null
         };
         ToolTipService.SetShowDuration(row, 60000);
+        if (PackageAcl.CanReopen(item.PackagePath))
+        {
+            var reopen = new MenuItem { Header = "Открыть обратно (вернуть права на запись)" };
+            reopen.Click += (_, _) => Reopen(item);
+            row.ContextMenu = new ContextMenu { Items = { reopen } };
+        }
+
         row.MouseLeftButtonUp += (_, e) => { if (e.ClickCount == 2) OpenFolder(item.PackagePath); };
         return row;
     }
@@ -623,6 +743,15 @@ public sealed class MaintenanceView : UserControl
         RunMaintenance();
     }
 
+    private async void Reopen(PackageServiceResult item)
+    {
+        if (NeedAdmin("Менять права на папку пакета")) return;
+        if (!Ask($"Вернуть пакету «{item.ProfileName}» права, какими они были до закрытия? Сам линкер его больше закрывать не будет.", "Открыть обратно")) return;
+        var ok = await RunBusyAsync("Возвращаю права…", () => PackageAcl.Reopen(ConfigStore.ResolvePortableRoot(item.PackagePath), Log));
+        if (!ok) Tell("Вернуть права целиком не вышло. Подробности в журнале.");
+        RunMaintenance();
+    }
+
     private async void TidyGames(PackageServiceResult item, IReadOnlyList<Finding> findings)
     {
         var lines = string.Join("\n", findings.Take(8).Select(f => "• " + f.Issue.Message.Split(". ")[0]));
@@ -653,11 +782,37 @@ public sealed class MaintenanceView : UserControl
     {
         var fresh = await RunBusyAsync($"Сверяю «{item.ProfileName}» после обновления лаунчера…", () => AutoPortableBuilder.DiffPackage(item.PackagePath, null, Log), failed: -1);
         if (fresh < 0) return;
+        if (fresh > 0)
+        {
+            // Папки называем поимённо: согласие «забрать» должно быть про них, а не вообще.
+            var folders = await RunBusyAsync("Смотрю новые папки…", () => AutoPortableBuilder.FindNewFolders(ConfigStore.Load(item.PackagePath).Profiles[0]));
+            if (folders is null) return;
+            var answer = PromptWindow.Ask(Window.GetWindow(this), new WizardPrompt("adopt-folders", PromptKind.ConfirmVerdict, "Обновление лаунчера",
+                "Рядом с программой есть папки, которых нет в пакете:\n\n" + string.Join("\n", folders.Take(10)) + (folders.Count > 10 ? $"\nи ещё {folders.Count - 10}" : "")
+                + "\n\nНа чистом ПК их не будет. Если это папки лаунчера, забери их: данные переедут в пакет, на старом месте останется ссылка. Если чужие, прими версию без них.",
+                [new PromptAction("adopt", "Забрать в пакет", true), new PromptAction("accept", "Принять без них", false), new PromptAction("cancel", "Отмена", false)]), cancel: "cancel");
+            if (answer == "cancel" || answer == "adopt" && NeedAdmin("Переносить папки в пакет")) return;
+            var done = await RunBusyAsync(answer == "adopt" ? "Забираю папки в пакет…" : "Принимаю версию лаунчера…", () =>
+            {
+                var root = ConfigStore.ResolvePortableRoot(item.PackagePath);
+                var config = ConfigStore.Load(root);
+                if (answer == "adopt")
+                {
+                    var (moved, busy) = PackageWatch.AdoptFolders(root, config, config.Profiles[0], folders, Log);
+                    if (!moved) return busy.Count > 0 ? "Папки заняты: " + string.Join(", ", busy) + ". Закрой эти программы и повтори." : "Забрать папки не вышло. Подробности в журнале.";
+                }
+
+                PackageWatch.Accept(root, config, config.Profiles[0], Log);
+                return "";
+            });
+            if (done is null) return;
+            if (done.Length > 0) Tell(done);
+            RunMaintenance();
+            return;
+        }
+
         var head = findings.FirstOrDefault()?.Issue.Message.Split(" Проверьте")[0] ?? "Лаунчер обновился.";
-        var text = head + "\n\n" + (fresh > 0
-            ? $"Новых папок вне пакета: {fresh} (список в журнале). На чистом ПК их не будет — лучше пересобрать пакет. Всё равно принять новую версию?"
-            : "Новых папок вне пакета нет. Принять новую версию?");
-        if (!Ask(text, "Обновление лаунчера", warning: fresh > 0)) return;
+        if (!Ask(head + "\n\nНовых папок вне пакета нет. Принять новую версию?", "Обновление лаунчера")) return;
 
         var ok = await RunBusyAsync("Принимаю версию лаунчера…", () =>
         {
@@ -1045,6 +1200,8 @@ public sealed class MaintenanceView : UserControl
         _run.Content = what is null ? "Проверить сервер" : "Работаю…";
         foreach (var b in _actions) b.IsEnabled = !_busy;
         _clientUp.IsEnabled = !_busy;
+        _watch.IsEnabled = !_busy;
+        _harden.IsEnabled = !_busy;
     }
 
     private Button Tool(string text, string tip, Action click)

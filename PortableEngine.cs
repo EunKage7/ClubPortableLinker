@@ -159,7 +159,11 @@ public static class PortableEngine
             try
             {
                 var root = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
-                if (IsAdministrator())
+                if (PackageWatchState.Load(root).KeepOpen)
+                {
+                    log("Права пакета не меняю: его открыли вручную («Открыть обратно»).");
+                }
+                else if (IsAdministrator())
                 {
                     PackageAcl.Harden(root, profile, log);
                 }
@@ -1416,7 +1420,43 @@ public static class PortableEngine
         return new UTF8Encoding(false);
     }
 
+    /// <summary>
+    /// Run.bat на диске не тот, что линкер собрал бы сейчас: сменились ссылки, .reg, PreRun,
+    /// запускатель или сам генератор. Нет файла — true. Текст от времени не зависит, поэтому
+    /// сравнение честное: у свежего пакета совпадает байт в байт.
+    /// </summary>
+    internal static bool IsRunBatStale(AppProfile profile, BatchRule batch)
+    {
+        var (path, text) = ComposeBatch(profile, batch);
+        return !File.Exists(path) || !string.Equals(File.ReadAllText(path), text, StringComparison.Ordinal);
+    }
+
     internal static void WriteBatch(AppProfile profile, BatchRule batch, bool apply, Action<string> log)
+    {
+        var (path, text) = ComposeBatch(profile, batch);
+        log($"Командный файл: {batch.Name} -> {path}");
+        if (!apply)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        BackupExistingBatchIfChanged(profile, path, text, log);
+        File.WriteAllText(path, text, BatchEncoding());
+        log($"  {Path.GetFileName(path)} обновлён");
+
+        // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
+        // (службы + процессы), чтобы папку можно было перенести/удалить.
+        // Run.cmd — главный файл пакетов прошлых версий: их Stop.cmd закрывал процессы по имени
+        // (taskkill /IM), то есть и чужие, поэтому он становится переходником на новый Stop.bat.
+        if (Path.GetFileName(path).ToLowerInvariant() is "run.bat" or "run.cmd")
+        {
+            WriteStopBatch(profile, path, log);
+            PackageLayout.RetireScript(Path.GetDirectoryName(path)!, "Stop.cmd", "Stop.bat", log);
+        }
+    }
+
+    private static (string Path, string Text) ComposeBatch(AppProfile profile, BatchRule batch)
     {
         var path = Path.GetFullPath(PathTokens.Expand(batch.Path, profile));
         var exeRaw = PathTokens.Expand(batch.TargetExe, profile);
@@ -1469,28 +1509,7 @@ public static class PortableEngine
             }
         }
 
-        log($"Командный файл: {batch.Name} -> {path}");
-        if (!apply)
-        {
-            return;
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var content = BuildRunBatch(profile, batch, path, rootPrefix, batchExe, batchWorkDir);
-
-        BackupExistingBatchIfChanged(profile, path, content.ToString(), log);
-        File.WriteAllText(path, content.ToString(), BatchEncoding());
-        log($"  {Path.GetFileName(path)} обновлён");
-
-        // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
-        // (службы + процессы), чтобы папку можно было перенести/удалить.
-        // Run.cmd — главный файл пакетов прошлых версий: их Stop.cmd закрывал процессы по имени
-        // (taskkill /IM), то есть и чужие, поэтому он становится переходником на новый Stop.bat.
-        if (Path.GetFileName(path).ToLowerInvariant() is "run.bat" or "run.cmd")
-        {
-            WriteStopBatch(profile, path, log);
-            PackageLayout.RetireScript(Path.GetDirectoryName(path)!, "Stop.cmd", "Stop.bat", log);
-        }
+        return (path, BuildRunBatch(profile, batch, path, rootPrefix, batchExe, batchWorkDir).ToString());
     }
 
     private static void WriteStopBatch(AppProfile profile, string runPath, Action<string> log)
@@ -3165,7 +3184,7 @@ public static class PortableEngine
                fullPath.StartsWith(fullRoot + "\\", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsAdministrator()
+    internal static bool IsAdministrator()
     {
         using var identity = WindowsIdentity.GetCurrent();
         var principal = new WindowsPrincipal(identity);
