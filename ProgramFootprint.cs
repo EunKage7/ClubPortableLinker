@@ -988,7 +988,9 @@ public static class ProgramFootprint
         var id = Regex.Replace(Compact(r.Product).ToLowerInvariant(), "[^a-z0-9]", "");
         if (id.Length < 2)
         {
-            id = "program";
+            // Имя без латиницы («Мой лаунчер»): общий «program» у двух таких программ совпал бы.
+            var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(r.Product.ToUpperInvariant()));
+            id = "program-" + Convert.ToHexString(hash)[..6].ToLowerInvariant();
         }
 
         var exe = r.MainExe is null ? null : Path.GetFileName(r.MainExe);
@@ -1024,7 +1026,10 @@ public static class ProgramFootprint
         {
             recipe.Folders.Add(new RecipeFolder
             {
-                Path = folder.Path.Equals(r.MainFolder, StringComparison.OrdinalIgnoreCase) ? "{root}" : Portablize(folder.Path),
+                // {root} при сборке — папка exe. Если exe лежит глубже (bin\app.exe), это не главная папка.
+                Path = folder.Path.Equals(r.MainFolder, StringComparison.OrdinalIgnoreCase)
+                       && (r.MainExe is null || Norm(Path.GetDirectoryName(r.MainExe) ?? "").Equals(Norm(r.MainFolder), StringComparison.OrdinalIgnoreCase))
+                    ? "{root}" : Portablize(folder.Path),
                 Why = folder.Why
             });
         }
@@ -1055,7 +1060,27 @@ public static class ProgramFootprint
         }
 
         recipe.Games = new RecipeGames { Discovery = "none" };
+        OwnFolders(recipe, r.MainFolder);
         return recipe;
+    }
+
+    // Файл с путём библиотеки правит PreRun, поэтому загрузчик требует, чтобы он лежал в папке
+    // самой программы. Без этого черновик программы, хранящей путь в json/ini, отклонялся всегда.
+    internal static void OwnFolders(LauncherRecipe recipe, string mainFolder)
+    {
+        if (recipe.Library is not { Files.Count: > 0 } library)
+        {
+            return;
+        }
+
+        recipe.Registry.Owns.Folders = [.. recipe.Folders
+            .Select(f => f.Path.Equals("{root}", StringComparison.OrdinalIgnoreCase) ? Portablize(mainFolder) : f.Path)
+            .Where(folder => library.Files.Any(file => IsUnder(file, folder)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (library.Files.Any(file => !RecipeStore.IsOwnedFile(recipe, file)))
+        {
+            recipe.Library = null;
+        }
     }
 
     // Префикс владения для ключа: SOFTWARE\<Вендор>[\<Продукт>], Uninstall\<запись>, Classes\<протокол>.

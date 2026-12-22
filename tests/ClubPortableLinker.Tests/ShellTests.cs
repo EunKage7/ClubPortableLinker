@@ -110,7 +110,9 @@ public class ShellTests
     [InlineData("error:link_target_mismatch", PackageState.Broken, "links")]
     [InlineData("error:integrity_mismatch error:link_target_mismatch", PackageState.Broken, "reseal")]
     [InlineData("error:integrity_mismatch error:registry_forbidden_key", PackageState.Broken, "manual")] // подмену не узакониваем
-    [InlineData("error:link_target_mismatch error:link_foreign_program", PackageState.Broken, "manual")]
+    [InlineData("error:link_target_mismatch error:link_foreign_program", PackageState.Broken, "heal")]   // чужое линкер уберёт сам
+    [InlineData("error:launcher_missing", PackageState.Broken, "heal")]
+    [InlineData("error:launcher_missing error:link_data_lost", PackageState.Broken, "manual")]
     [InlineData("error:link_target_missing", PackageState.Broken, "manual")]                            // ссылкой данные не вернуть
     public void Repair_PicksOneFittingFix(string found, PackageState state, string expected)
     {

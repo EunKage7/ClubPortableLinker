@@ -285,9 +285,10 @@ public static partial class AutoPortableBuilder
     }
 
     // Разведка добавляет своё, если программу не узнало ни одно правило, или узнали только
-    // рецепты, чей режим ещё не проверен откатом (их список папок — гипотеза).
+    // рецепты, чей режим ещё не проверен откатом (их список папок — гипотеза) или выученные
+    // линкером: он знает программу ровно такой, какой видел её в прошлый раз.
     internal static bool TrustFootprint(ISet<string> confirmed) =>
-        confirmed.All(id => RecipeStore.Get(id) is { } r && !CodeAppliedRecipes.Contains(r.Id) && r.Verified?.Mode is null);
+        confirmed.All(id => RecipeStore.Get(id) is { } r && !CodeAppliedRecipes.Contains(r.Id) && (r.Verified?.Mode is null || r.Learned));
 
     private static void AddFootprintFolders(AppProfile profile, List<string> paths, FootprintReport? report, Action<string> log)
     {

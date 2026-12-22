@@ -83,6 +83,16 @@ public static partial class Cli
                              (report.DrillScreenshotPath is null ? "" : $", снимок окна: {report.DrillScreenshotPath}"));
         }
 
+        foreach (var fix in report.SelfFixes)
+        {
+            output.WriteLine("  починил сам: " + fix);
+        }
+
+        if (report.LearnedRecipePath is not null)
+        {
+            output.WriteLine($"  рецепт: {report.LearnedRecipePath}");
+        }
+
         foreach (var todo in report.OperatorTodo.Distinct())
         {
             output.WriteLine("  сделать: " + todo);

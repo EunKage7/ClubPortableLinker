@@ -52,7 +52,7 @@ public static partial class RollbackDrill
                 log($"  [{issue.Severity}] {issue.Code}: {issue.Message}");
             }
 
-            return new DrillResult(false, [new DrillCheck("Предполётная проверка", false, why)], 0, 0);
+            return new DrillResult(false, [new DrillCheck("Предполётная проверка", false, why) { Code = "preflight" }], 0, 0);
         }
 
         // Чужие ветки в пакете (Telegram/Docker/меню Рабочего стола — реальный случай из
@@ -61,7 +61,7 @@ public static partial class RollbackDrill
         if (before.Issues.Any(i => i.Code is "registry_foreign_key" or "link_foreign_program"))
         {
             log("ОТКАЗ: в пакете есть чужие ветки/ссылки. Сначала «--clean-package --apply».");
-            return new DrillResult(false, [new DrillCheck("Чистота пакета", false, "чужие ветки/ссылки в пакете")], 0, 0);
+            return new DrillResult(false, [new DrillCheck("Чистота пакета", false, "чужие ветки/ссылки в пакете") { Code = "foreign" }], 0, 0);
         }
 
         // 2. Что именно снесём. Ссылки берём не из манифеста «как есть», а только те, что
@@ -138,7 +138,7 @@ public static partial class RollbackDrill
         if (!File.Exists(runBat))
         {
             log($"ОТКАЗ: нет Run.bat — чинить откат нечем: {runBat}");
-            return new DrillResult(false, [new DrillCheck("Run.bat на месте", false, runBat)], 0, 0);
+            return new DrillResult(false, [new DrillCheck("Run.bat на месте", false, runBat) { Code = "run_bat_missing" }], 0, 0);
         }
 
         if (links.Count == 0 && registryKeys.Count == 0 && services.Count == 0 && installerKeys.Count == 0)
@@ -158,7 +158,7 @@ public static partial class RollbackDrill
                 log($"  {process}");
             }
 
-            return new DrillResult(false, [new DrillCheck("Папки свободны", false, string.Join("; ", busy))], 0, 0);
+            return new DrillResult(false, [new DrillCheck("Папки свободны", false, string.Join("; ", busy)) { Code = "busy" }], 0, 0);
         }
 
         if (!apply)
@@ -191,7 +191,7 @@ public static partial class RollbackDrill
                 log($"  {key}");
             }
 
-            return new DrillResult(false, [new DrillCheck("Бэкап веток сделан", false, string.Join("; ", unsaved.Take(3)))], 0, 0);
+            return new DrillResult(false, [new DrillCheck("Бэкап веток сделан", false, string.Join("; ", unsaved.Take(3))) { Code = "backup" }], 0, 0);
         }
 
         var serviceStates = services
@@ -280,12 +280,12 @@ public static partial class RollbackDrill
         log("=== Самолечение: Run.bat ===");
         var pidsBefore = CurrentProcessIds();
         var runOk = RunBatch(runBat, portableRoot, log);
-        checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat));
+        checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat) { Code = "run_bat" });
 
         var sizesAfter = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
         var complaints = runLogs.SelectMany((p, i) => ReadNewComplaints(p, sizesBefore[i])).ToList();
         checks.Add(new DrillCheck("Run.bat не сообщал об отказах", sizesAfter.SequenceEqual(sizesBefore),
-            complaints.Count == 0 ? "журнал Run.bat не пополнялся" : string.Join(" | ", complaints.Take(5))));
+            complaints.Count == 0 ? "журнал Run.bat не пополнялся" : string.Join(" | ", complaints.Take(5))) { Code = "complaints" });
         foreach (var complaint in complaints)
         {
             log($"  жалоба Run.bat: {complaint}");
@@ -301,7 +301,7 @@ public static partial class RollbackDrill
             log($"  [{issue.Severity}] {issue.Code}: {issue.Message}");
         }
 
-        checks.Add(new DrillCheck("Пакет исправен после отката", after.State == PackageState.Ok, after.StateText));
+        checks.Add(new DrillCheck("Пакет исправен после отката", after.State == PackageState.Ok, after.StateText) { Code = "verify" });
 
         foreach (var service in removedServices)
         {
@@ -309,14 +309,14 @@ public static partial class RollbackDrill
             checks.Add(new DrillCheck($"Служба есть в системе: {service.Name}", state.Exists,
                 state.Exists
                     ? $"Run.bat зарегистрировал её сам ({state.State})"
-                    : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а бездисковый ПК при перезагрузке откатит реестр"));
+                    : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а бездисковый ПК при перезагрузке откатит реестр") { Code = "service" });
         }
 
 
         foreach (var link in links)
         {
             var restored = IsLinkTo(link.Source, link.Target);
-            checks.Add(new DrillCheck($"Ссылка восстановлена: {Path.GetFileName(link.Source.TrimEnd('\\'))}", restored, link.Source));
+            checks.Add(new DrillCheck($"Ссылка восстановлена: {Path.GetFileName(link.Source.TrimEnd('\\'))}", restored, link.Source) { Code = "link" });
         }
 
         // Ветки сверяем не «существует / нет», а по содержимому: Run.bat импортирует .reg,
@@ -325,7 +325,7 @@ public static partial class RollbackDrill
         foreach (var key in registryKeys)
         {
             var (ok, detail) = VerifyKeyMatchesPackage(key, profile, drillDir, PreRunManagedValues(portableRoot));
-            checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail));
+            checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail) { Code = "registry" });
         }
 
         // Главный смысл всей программы: после отката клиент должен ВИДЕТЬ игры платформы.
@@ -333,7 +333,7 @@ public static partial class RollbackDrill
         if (invisible >= 0)
         {
             checks.Add(new DrillCheck("Игры платформы видны", invisible == 0,
-                invisible == 0 ? "невидимых нет" : $"не увидит клиент: {invisible}"));
+                invisible == 0 ? "невидимых нет" : $"не увидит клиент: {invisible}") { Code = "games" });
         }
 
         // Запуск проверяем ПОСЛЕ сверки реестра: за время ожидания окна программа вправе
@@ -344,7 +344,7 @@ public static partial class RollbackDrill
             log("");
             log($"=== Запуск программы (жду окно до {options.LaunchTimeoutSeconds} с) ===");
             var probe = WaitForProgramWindow(programRoots, pidsBefore, drillDir, options.LaunchTimeoutSeconds, log);
-            checks.Add(new DrillCheck("Программа запустилась и открыла окно", probe.Alive, probe.Detail));
+            checks.Add(new DrillCheck("Программа запустилась и открыла окно", probe.Alive, probe.Detail) { Code = "launch" });
         }
 
         var success = checks.All(c => c.Ok);
@@ -403,7 +403,7 @@ public static partial class RollbackDrill
             ? "Пакет переживает откат образа C:. Самолечение Run.bat работает."
             : "Пакет НЕ переживает откат образа. Смотрите провалы выше — на клубной машине это будет утром в смену.");
 
-        return new DrillResult(success, checks, removedLinks, removedKeys);
+        return new DrillResult(success, checks, removedLinks, removedKeys) { InstallerKeys = installerKeys };
     }
 
     // Ссылки, которые реально применены и ведут в этот пакет. Манифест может описывать
@@ -1249,6 +1249,15 @@ public static partial class RollbackDrill
 
 public sealed record DrillLink(string Name, string Source, string Target);
 
-public sealed record DrillCheck(string Name, bool Ok, string Detail);
+public sealed record DrillCheck(string Name, bool Ok, string Detail)
+{
+    // Код провала для самопочинки (PackageSelfFix): по тексту проверки лечение не подбирают.
+    public string Code { get; init; } = "";
+}
 
-public sealed record DrillResult(bool Success, IReadOnlyList<DrillCheck> Checks, int RemovedLinks, int RemovedKeys);
+public sealed record DrillResult(bool Success, IReadOnlyList<DrillCheck> Checks, int RemovedLinks, int RemovedKeys)
+{
+    // Ветки, которые появились после установки, но в пакет не попали: первый кандидат на
+    // «чего не хватило», если программа без них не запустилась.
+    public IReadOnlyList<string> InstallerKeys { get; init; } = [];
+}

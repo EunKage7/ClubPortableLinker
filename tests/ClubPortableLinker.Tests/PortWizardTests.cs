@@ -262,6 +262,111 @@ public class PortWizardTests : IDisposable
         Assert.NotNull(report.PackageFolder);
     }
 
+    private static DrillResult Bad(string code) => new(false, [new DrillCheck("Проверка", false, "нет") { Code = code }], 1, 1);
+    private static DrillResult Good() => new(true, [new DrillCheck("Проверка", true, "есть")], 1, 1);
+
+    [Fact]
+    public void Failed_drill_is_fixed_and_repeated_until_green()
+    {
+        var backend = new FakeBackend(_temp) { Kind = WizardInputKind.InstalledExe, Learned = "recipes\\app.json" };
+        backend.Drills.Enqueue(Bad("service"));
+        backend.Drills.Enqueue(Bad("launch"));
+        backend.Drills.Enqueue(Good());
+        backend.DrillFixes.Enqueue(["добавил службу"]);
+        backend.DrillFixes.Enqueue(["добавил ветки"]);
+
+        var report = Make(backend).Wizard.Run(new WizardRequest { Source = MakeFile("app.exe") });
+
+        Assert.True(report.Success, report.Summary);
+        Assert.Equal(3, backend.Calls.Count(c => c == "Drill"));
+        Assert.Equal(["добавил службу", "добавил ветки"], report.SelfFixes);
+        Assert.Contains("добавил службу", report.Summary);
+        Assert.Contains("запомнил", report.Summary);
+        Assert.Empty(report.OperatorTodo);
+    }
+
+    [Fact]
+    public void Self_fix_stops_when_nothing_helps_and_says_what_to_press()
+    {
+        var backend = new FakeBackend(_temp) { Kind = WizardInputKind.InstalledExe };
+        backend.Drills.Enqueue(Bad("launch"));
+
+        var report = Make(backend).Wizard.Run(new WizardRequest { Source = MakeFile("app.exe") });
+
+        Assert.False(report.Success);
+        Assert.Equal(1, backend.Calls.Count(c => c == "Drill"));
+        Assert.DoesNotContain("LearnRecipe", backend.Calls);
+        Assert.Contains(report.OperatorTodo, t => t.Contains("не открыла окно") && t.Contains("«Портировать»"));
+    }
+
+    [Fact]
+    public void Self_fix_never_loops_forever()
+    {
+        var backend = new FakeBackend(_temp) { Kind = WizardInputKind.InstalledExe, DrillOk = false };
+        for (var i = 0; i < 20; i++)
+        {
+            backend.DrillFixes.Enqueue(["ещё что-то"]);
+        }
+
+        var report = Make(backend).Wizard.Run(new WizardRequest { Source = MakeFile("app.exe") });
+
+        Assert.False(report.Success);
+        Assert.Equal(4, backend.Calls.Count(c => c == "Drill"));
+        // Последней всегда идёт репетиция: непроверенную починку мастер не оставляет.
+        Assert.Equal(3, backend.Calls.Count(c => c == "FixDrill"));
+    }
+
+    [Fact]
+    public void Half_moved_folder_never_ends_green()
+    {
+        var backend = new FakeBackend(_temp)
+        {
+            Kind = WizardInputKind.InstalledExe, DrillWrites = [@"C:\D\BarSoft"], BrokenAfterFolders = true,
+            Folders = new SelfFixResult([], [], [@"C:\D\BarSoft"])
+        };
+
+        var report = Make(backend).Wizard.Run(new WizardRequest { Source = MakeFile("app.exe") });
+
+        Assert.False(report.Success);
+        Assert.DoesNotContain("LearnRecipe", backend.Calls);
+        Assert.Contains(report.OperatorTodo, t => t.Contains("BarSoft"));
+    }
+
+    [Fact]
+    public void Folders_the_program_writes_to_are_taken_before_the_drill()
+    {
+        var backend = new FakeBackend(_temp)
+        {
+            Kind = WizardInputKind.InstalledExe, FirstRunWrites = [@"C:\D\BarSoft"],
+            Folders = new SelfFixResult(["забрал BarSoft"], [], [])
+        };
+
+        var report = Make(backend).Wizard.Run(new WizardRequest { Source = MakeFile("app.exe") });
+
+        Assert.True(report.Success, report.Summary);
+        Assert.True(backend.Calls.IndexOf(@"AddWrittenFolders C:\D\BarSoft") < backend.Calls.IndexOf("Drill"));
+        Assert.Equal(["забрал BarSoft"], report.SelfFixes);
+    }
+
+    [Theory]
+    [InlineData("take", true)]
+    [InlineData("skip", false)]
+    public void Doubtful_folder_is_the_operators_choice(string answer, bool taken)
+    {
+        var backend = new FakeBackend(_temp)
+        {
+            Kind = WizardInputKind.InstalledExe, FirstRunWrites = [@"C:\D\Shared"],
+            Folders = new SelfFixResult([], [@"C:\D\Shared"], [])
+        };
+        var (wizard, host) = Make(backend, "next", answer);
+
+        var report = wizard.Run(new WizardRequest { Source = MakeFile("app.exe") });
+
+        Assert.Contains(host.Asked, p => p.Kind == PromptKind.ConfirmFolder && p.DefaultAction == "skip");
+        Assert.Equal(taken, backend.Calls.Contains(@"AddFolder C:\D\Shared"));
+        Assert.Equal(!taken, report.OperatorTodo.Any(t => t.Contains("Shared")));
+    }
+
     [Fact]
     public void Already_packaged_program_is_verified_not_rebuilt()
     {
@@ -436,14 +541,51 @@ public class PortWizardTests : IDisposable
         public PackageVerificationReport Verify(string packageFolder)
         {
             Calls.Add("Verify");
-            return new PackageVerificationReport(packageFolder, null, "Test", true, []);
+            var broken = BrokenAfterFolders && Calls.Any(c => c.StartsWith("AddWrittenFolders", StringComparison.Ordinal));
+            return new PackageVerificationReport(packageFolder, null, "Test", !broken, broken ? [new("pending", "link_not_moved", "папка переехала не вся")] : []);
         }
 
-        public int AdoptOrphans(string packageFolder, Action<string> log) => 0;
+        // Самопочинка: сценарий задаёт тест — что вернёт каждая репетиция и что сможет лечение.
+        public Queue<DrillResult> Drills { get; } = new();
+        public Queue<string[]> DrillFixes { get; } = new();
+        public string[] FirstRunWrites { get; init; } = [];
+        public string[] DrillWrites { get; init; } = [];
+        public SelfFixResult Folders { get; set; } = SelfFixResult.Nothing;
+        public string? Learned { get; init; }
+        public bool BrokenAfterFolders { get; init; }
+
+        public IProgramTrace? StartTrace(Action<string> log) => new FakeTrace(Calls.Contains("Verify") ? DrillWrites : FirstRunWrites);
+        public IReadOnlyList<string> FixVerify(SelfFixContext context, PackageVerificationReport report, Action<string> log) => [];
+        public IReadOnlyList<string> FixDrill(SelfFixContext context, DrillResult drill, Action<string> log)
+        {
+            Calls.Add("FixDrill");
+            return DrillFixes.Count > 0 ? DrillFixes.Dequeue() : [];
+        }
+
+        public SelfFixResult AddWrittenFolders(SelfFixContext context, IReadOnlyCollection<string> written, Action<string> log)
+        {
+            Calls.Add("AddWrittenFolders " + string.Join(",", written));
+            var result = Folders;
+            Folders = SelfFixResult.Nothing;
+            return result;
+        }
+
+        public bool AddFolder(string packageFolder, string folder, Action<string> log) { Calls.Add("AddFolder " + folder); return true; }
+        public FootprintReport? Explore(string mainFolder, string name, Action<string> log) => new() { MainFolder = mainFolder };
+        public RecipeLearner.Result LearnRecipe(string packageFolder, FootprintReport footprint, Action<string> log)
+        {
+            Calls.Add("LearnRecipe");
+            return new RecipeLearner.Result(Learned, "");
+        }
 
         public (DrillResult Result, string? Screenshot) Drill(string packageFolder, string? regSnapshotPath, Action<string> log)
         {
             Calls.Add("Drill");
+            if (Drills.Count > 0)
+            {
+                return (Drills.Dequeue(), null);
+            }
+
             return (new DrillResult(DrillOk, [new DrillCheck("Запуск", DrillOk, "окно живо")], 1, 1), null);
         }
 

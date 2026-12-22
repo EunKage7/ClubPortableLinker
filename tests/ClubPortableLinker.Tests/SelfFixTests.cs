@@ -1,0 +1,253 @@
+using System.Text.Json;
+using Xunit;
+
+namespace ClubPortableLinker.Tests;
+
+// Самопочинка и запоминание: что линкер добавляет в пакет сам, а что не трогает.
+public sealed class SelfFixTests : IDisposable
+{
+    private static readonly string Roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    private static readonly string Main = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Zorblax");
+    private readonly string _temp = Directory.CreateTempSubdirectory("cpl-selffix-").FullName;
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_temp, true); } catch { /* временная папка */ }
+    }
+
+    private static AutoPortableBuilder.MissingFolders Find(string[] written, string[]? covered = null, bool? existed = null, string[]? links = null) =>
+        AutoPortableBuilder.FindMissingFolders("Zorblax", Main, written, covered ?? [Main], _ => existed, p => links?.Contains(p) == true, [Roaming, Local]);
+
+    // ---------- чьи файлы ----------
+
+    [Fact]
+    public void Trace_takes_only_what_the_program_itself_created()
+    {
+        TraceEvent[] events =
+        [
+            new(10, Main + @"\zorblax.exe", null),
+            new(11, Main + @"\helper.exe", null),
+            new(20, @"C:\Windows\explorer.exe", null),
+            new(10, null, Roaming + @"\BarSoft\settings.json"),
+            new(10, null, Roaming + @"\BarSoft\Profiles\a\b\c.dat"),
+            new(20, null, Roaming + @"\Neighbour\x.json"),
+            new(10, null, Roaming + @"\loose.txt"),
+            new(10, null, @"D:\Games\save.dat"),
+            // Номер 10 достался чужому процессу — дальше это уже не наша программа.
+            new(10, @"C:\Other\other.exe", null),
+            new(10, null, Roaming + @"\Stranger\x.json"),
+            new(30, @"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe", null, ParentPid: 11),
+            new(31, @"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe", null, ParentPid: 20),
+            new(31, null, Local + @"\Messenger\EBWebView\Cookies"),
+            new(30, null, Local + @"\BarSoft\EBWebView\Default\Cookies"),
+        ];
+
+        var folders = ProgramTrace.FoldersWrittenBy(events, [Main], [Roaming, Local]);
+
+        Assert.Equal(new[] { Local + @"\BarSoft\EBWebView", Roaming + @"\BarSoft", Roaming + @"\BarSoft\Profiles" }.Order(StringComparer.OrdinalIgnoreCase), folders);
+    }
+
+    [Fact]
+    public void Device_path_becomes_a_drive_path()
+    {
+        var volumes = new Dictionary<string, string> { [@"\Device\HarddiskVolume3"] = "C:" };
+
+        Assert.Equal(@"C:\Users\a.txt", ProgramTrace.DosPath(@"\Device\HarddiskVolume3\Users\a.txt", volumes));
+        Assert.Equal(@"\Device\HarddiskVolume33\a.txt", ProgramTrace.DosPath(@"\Device\HarddiskVolume33\a.txt", volumes));
+    }
+
+    // ---------- какие папки брать ----------
+
+    [Fact]
+    public void New_folder_with_a_strange_name_is_taken()
+    {
+        var found = Find([Roaming + @"\BarSoft", Roaming + @"\BarSoft\Profiles"], existed: false);
+
+        Assert.Equal([Roaming + @"\BarSoft"], found.Take);
+        Assert.Empty(found.Ask);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(null)]
+    public void Old_or_unknown_folder_with_a_strange_name_is_the_operators_choice(bool? existed)
+    {
+        var found = Find([Roaming + @"\BarSoft"], existed: existed);
+
+        Assert.Empty(found.Take);
+        Assert.Equal([Roaming + @"\BarSoft"], found.Ask);
+    }
+
+    [Fact]
+    public void Own_subfolder_of_a_shared_vendor_is_taken_without_the_neighbours()
+    {
+        var found = Find([Roaming + @"\BarSoft\Zorblax"], existed: true);
+
+        Assert.Equal([Roaming + @"\BarSoft\Zorblax"], found.Take);
+        Assert.Empty(found.Ask);
+    }
+
+    [Theory]
+    [InlineData("Temp")]
+    [InlineData("Microsoft")]
+    [InlineData("CrashDumps")]
+    [InlineData("Packages")]
+    [InlineData("D3DSCache")]
+    [InlineData("NVIDIA")]
+    [InlineData("Epic Games")]
+    [InlineData("Discord")]
+    public void System_and_foreign_folders_are_never_taken_or_offered(string name)
+    {
+        var found = Find([Local + "\\" + name], existed: false);
+
+        Assert.Empty(found.Take);
+        Assert.Empty(found.Ask);
+    }
+
+    [Fact]
+    public void Covered_folders_and_other_packages_links_are_left_alone()
+    {
+        var found = Find([Roaming + @"\Zorblax\logs", Roaming + @"\BarSoft"], [Main, Roaming + @"\Zorblax"], existed: false, links: [Roaming + @"\BarSoft"]);
+
+        Assert.Empty(found.Take);
+        Assert.Empty(found.Ask);
+    }
+
+    // ---------- какие ветки брать ----------
+
+    [Theory]
+    [InlineData(@"HKEY_CURRENT_USER\Software\Zorblax", true)]
+    [InlineData(@"HKEY_CURRENT_USER\Software\BarSoft\Zorblax", true)]
+    [InlineData(@"HKEY_CURRENT_USER\Software\Stranger", false)]
+    [InlineData(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft", false)]
+    [InlineData(@"HKEY_CURRENT_USER\Software\Valve\Steam", false)]
+    [InlineData(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run", false)]
+    public void Only_own_registry_keys_are_added(string key, bool own)
+    {
+        Assert.Equal(own, AutoPortableBuilder.IsOwnRegistryKey("Zorblax", Main, key, [Main], new FakeRegistryView()));
+    }
+
+    [Fact]
+    public void Own_key_is_found_inside_a_vendor_key_without_the_neighbour()
+    {
+        var registry = new FakeRegistryView()
+            .Key(@"HKEY_CURRENT_USER\Software\Grumble\Activation\Zorblax")
+            .Set(@"HKEY_CURRENT_USER\Software\Grumble\Product", "InstallPath", Main)
+            .Set(@"HKEY_CURRENT_USER\Software\Grumble\Dock", "Icon6", Main + @"\zorblax.exe")
+            .Key(@"HKEY_CURRENT_USER\Software\Grumble\OtherApp");
+
+        var keys = AutoPortableBuilder.OwnRegistryKeysWithin("Zorblax", Main, @"HKEY_CURRENT_USER\Software\Grumble", [Main], registry);
+
+        Assert.Equal([@"HKEY_CURRENT_USER\Software\Grumble\Activation\Zorblax", @"HKEY_CURRENT_USER\Software\Grumble\Product"], keys.Order());
+    }
+
+    [Fact]
+    public void Foreign_folder_is_not_moved_out_and_tampering_is_not_hidden_without_a_human()
+    {
+        var report = new PackageVerificationReport("", null, null, false, [new("error", "link_foreign_program", ""), new("error", "registry_foreign_key", "")]);
+        var context = new SelfFixContext(_temp, Main, null);
+
+        Assert.Empty(PackageSelfFix.FixVerify(context, report, _ => { }));
+        Assert.Empty(context.Tried);
+
+        var tampered = new PackageVerificationReport("", null, null, false, [new("error", "integrity_mismatch", ""), new("error", "launcher_missing", "")]);
+        Assert.Empty(PackageSelfFix.FixVerify(context, tampered, _ => { }));
+        Assert.Empty(context.Tried);
+    }
+
+    // ---------- объяснение ----------
+
+    [Theory]
+    [InlineData("busy")]
+    [InlineData("backup")]
+    [InlineData("launch")]
+    [InlineData("service")]
+    [InlineData("games")]
+    [InlineData("registry")]
+    [InlineData("link")]
+    [InlineData("verify")]
+    [InlineData("")]
+    public void Every_failure_tells_what_to_press(string code)
+    {
+        var advice = PackageSelfFix.Explain(new DrillResult(false, [new DrillCheck("x", false, "y") { Code = code }], 0, 0));
+
+        Assert.Contains("«Портировать»", Assert.Single(advice));
+    }
+
+    // ---------- запоминание ----------
+
+    private (AppProfile Profile, FootprintReport Report) Zorblax(string? main = null)
+    {
+        main ??= Main;
+        var registry = Path.Combine(_temp, ".portable", "Registry");
+        Directory.CreateDirectory(registry);
+        File.WriteAllText(Path.Combine(registry, "z.reg"),
+            "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Zorblax]\r\n\"A\"=\"1\"\r\n\r\n[HKEY_CURRENT_USER\\Software\\Zorblax\\Sub]\r\n");
+        var profile = new AppProfile { Name = "Zorblax", PortableRoot = _temp, ConfigDirectory = _temp };
+        profile.RegistryFiles.Add(@"{portableRoot}\.portable\Registry\z.reg");
+        profile.Links.Add(AutoPortableBuilder.NewLink(main)!);
+        profile.Links.Add(AutoPortableBuilder.NewLink(Roaming + @"\BarSoft")!);
+        return (profile, new FootprintReport { MainFolder = main, MainExe = main + @"\zorblax.exe", Product = "Zorblax", Vendor = "BarSoft" });
+    }
+
+    [Fact]
+    public void Unknown_program_becomes_a_valid_recipe_with_what_self_fix_added()
+    {
+        var (profile, report) = Zorblax();
+        var folder = Path.Combine(_temp, "recipes");
+
+        var result = RecipeLearner.Learn(profile, report, [], folder);
+
+        Assert.True(result.Path is not null, result.Message);
+        var recipe = JsonSerializer.Deserialize<LauncherRecipe>(File.ReadAllText(result.Path!), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.True(recipe.Learned);
+        Assert.Equal("full", recipe.Mode);
+        Assert.Contains("чистый ПК", recipe.Verified!.Mode);
+        Assert.Equal(["{root}", @"%APPDATA%\BarSoft"], recipe.Folders.Select(f => f.Path));
+        Assert.Equal([@"HKEY_CURRENT_USER\Software\Zorblax"], recipe.Registry.Export);
+        Assert.Empty(RecipeStore.Validate(recipe, recipe.Id));
+        Assert.True(AutoPortableBuilder.RecipeDetects(recipe, profile, [report.MainFolder]));
+        Assert.DoesNotContain(Environment.UserName, File.ReadAllText(result.Path!));
+    }
+
+    [Fact]
+    public void Own_learned_recipe_is_updated_but_a_human_one_is_kept()
+    {
+        var (profile, report) = Zorblax();
+        var folder = Path.Combine(_temp, "recipes");
+        var first = RecipeLearner.Learn(profile, report, [], folder);
+        var learned = RecipeLearner.Build(profile, report);
+
+        Assert.NotNull(RecipeLearner.Learn(profile, report, [learned], folder).Path);
+
+        // Человек поправил файл, а в памяти линкера ещё старая версия.
+        foreach (var edited in new[] { File.ReadAllText(first.Path!).Replace("\"Learned\": true", "\"Learned\": false"), "{ недописано" })
+        {
+            File.WriteAllText(first.Path!, edited);
+            Assert.Null(RecipeLearner.Learn(profile, report, [learned], folder).Path);
+            Assert.Equal(edited, File.ReadAllText(first.Path!));
+        }
+    }
+
+    [Theory]
+    [InlineData("Launcher", true)]
+    [InlineData("Game Client", true)]
+    [InlineData("App 2", true)]
+    [InlineData("Zorblax Launcher", false)]
+    public void Generic_folder_name_does_not_identify_a_program(string name, bool generic)
+    {
+        Assert.Equal(generic, RecipeLearner.IsGenericName(name));
+    }
+
+    [Fact]
+    public void Generic_folder_is_recognised_by_program_name_instead()
+    {
+        var (profile, report) = Zorblax(Path.Combine(Path.GetDirectoryName(Main)!, "Launcher"));
+
+        var recipe = RecipeLearner.Build(profile, report);
+
+        Assert.False(AutoPortableBuilder.RecipeDetects(recipe, new AppProfile { Name = "Другая" }, [report.MainFolder]));
+        Assert.True(AutoPortableBuilder.RecipeDetects(recipe, profile, []));
+    }
+}

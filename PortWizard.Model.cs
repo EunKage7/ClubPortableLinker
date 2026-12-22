@@ -49,7 +49,8 @@ public enum PromptKind
     RunInstaller,    // установщик открыт: кнопки жмёт оператор, мастер ждёт
     Login,           // первый запуск: войти в аккаунт и нажать «Дальше»
     BusyFolders,     // папки заняты процессами
-    NeedGamesDisk    // игровой диск не найден
+    NeedGamesDisk,   // игровой диск не найден
+    ConfirmFolder    // программа пишет в папку с чужим именем — забрать её в пакет?
 }
 
 public sealed record PromptAction(string Id, string Label, bool IsDefault = false);
@@ -150,6 +151,9 @@ public sealed class WizardReport
     public List<string> DrillChecks { get; set; } = [];
     public string? DrillScreenshotPath { get; set; }
     public List<string> OperatorTodo { get; set; } = [];
+    // Что мастер починил сам и куда записал выученную программу (null — не записывал).
+    public List<string> SelfFixes { get; set; } = [];
+    public string? LearnedRecipePath { get; set; }
     public List<WizardStageResult> Stages { get; set; } = [];
     public bool Success { get; set; }
     public string Summary { get; set; } = "";
@@ -174,6 +178,9 @@ public sealed class WizardState
     public string? FsSnapshotPath { get; set; }
     public string? RegSnapshotPath { get; set; }
     public string? PackageFolder { get; set; }
+
+    // Куда программа писала на первом запуске (ProgramTrace) — для самопочинки.
+    public List<string> WrittenFolders { get; set; } = [];
 
     // Программа уже живёт в пакете (её папка на C: — junction в пакет): не пересобираем,
     // а проверяем и репетируем тот пакет.

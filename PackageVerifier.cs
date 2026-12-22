@@ -684,7 +684,7 @@ public static class PackageVerifier
 
     // Ветка чужая, если её ПОСЛЕДНИЙ сегмент роднится с именем пакета только через стоп-слово.
     // Последний сегмент, а не весь путь: у всех веток общие «SOFTWARE», «Microsoft», «Classes».
-    private static bool LooksLikeForeignRegistryKey(string packageName, string registryKey)
+    internal static bool LooksLikeForeignRegistryKey(string packageName, string registryKey)
     {
         var leaf = registryKey.TrimEnd('\\').Split('\\').LastOrDefault();
         if (string.IsNullOrWhiteSpace(leaf))

@@ -762,7 +762,59 @@ public sealed class WizardBackend : IWizardBackend
 
     public PackageVerificationReport Verify(string packageFolder) => PackageVerifier.Verify(packageFolder);
 
-    public int AdoptOrphans(string packageFolder, Action<string> log) => OrphanLinks.Adopt(packageFolder, true, log);
+    // ---------- самопочинка и запоминание ----------
+
+    public IProgramTrace? StartTrace(Action<string> log) => ProgramTrace.Start(log);
+
+    public IReadOnlyList<string> FixVerify(SelfFixContext context, PackageVerificationReport report, Action<string> log) =>
+        PackageSelfFix.FixVerify(context, report, log);
+
+    public IReadOnlyList<string> FixDrill(SelfFixContext context, DrillResult drill, Action<string> log) =>
+        PackageSelfFix.FixDrill(context, drill, log);
+
+    public SelfFixResult AddWrittenFolders(SelfFixContext context, IReadOnlyCollection<string> written, Action<string> log) =>
+        Guarded(() => PackageSelfFix.AddWrittenFolders(context, written, log), log);
+
+    private static SelfFixResult Guarded(Func<SelfFixResult> action, Action<string> log)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception ex)
+        {
+            log("Папки программы разобрать не вышло: " + ex.Message);
+            return SelfFixResult.Nothing;
+        }
+    }
+
+    public bool AddFolder(string packageFolder, string folder, Action<string> log) => PackageSelfFix.TryAddFolder(packageFolder, folder, log);
+
+    public FootprintReport? Explore(string mainFolder, string name, Action<string> log)
+    {
+        try
+        {
+            return ProgramFootprint.Analyze(mainFolder, name, log);
+        }
+        catch (Exception ex)
+        {
+            log("Разведка не удалась: " + ex.Message);
+            return null;
+        }
+    }
+
+    public RecipeLearner.Result LearnRecipe(string packageFolder, FootprintReport footprint, Action<string> log)
+    {
+        try
+        {
+            return RecipeLearner.Learn(ConfigStore.Load(packageFolder).Profiles[0], footprint, RecipeStore.All);
+        }
+        catch (Exception ex)
+        {
+            // Пакет готов и проверен; рецепт — удобство на будущее, ронять из-за него нечего.
+            return new RecipeLearner.Result(null, "Рецепт не сохранён: " + ex.Message);
+        }
+    }
 
     public (DrillResult Result, string? Screenshot) Drill(string packageFolder, string? regSnapshotPath, Action<string> log)
     {

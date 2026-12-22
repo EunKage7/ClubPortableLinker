@@ -30,7 +30,7 @@ public static class RecipeStore
         AllowTrailingCommas = true
     };
 
-    private static readonly Lazy<IReadOnlyList<LauncherRecipe>> Cache = new(() => Load(null));
+    private static volatile Lazy<IReadOnlyList<LauncherRecipe>> Cache = new(() => Load(null));
     private static readonly Lazy<IReadOnlyList<LauncherRecipe>> BuiltInCache = new(() => Load(null, operatorRoot: "", includeOperator: false));
 
     /// <summary>Только вшитые в exe рецепты, без файлов оператора.</summary>
@@ -38,6 +38,9 @@ public static class RecipeStore
 
     /// <summary>Все рецепты (встроенные + перекрытые оператором), загружаются один раз.</summary>
     public static IReadOnlyList<LauncherRecipe> All => Cache.Value;
+
+    /// <summary>Перечитать рецепты: линкер только что выучил программу, перезапуск не нужен.</summary>
+    public static void Reload() => Cache = new(() => Load(null));
 
     public static LauncherRecipe? Get(string id) =>
         All.FirstOrDefault(r => r.Id.Equals(id, StringComparison.OrdinalIgnoreCase));

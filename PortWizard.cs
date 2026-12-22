@@ -33,7 +33,17 @@ public interface IWizardBackend
     IReadOnlyList<MovedFolder> MovedFolders(string packageFolder);
 
     PackageVerificationReport Verify(string packageFolder);
-    int AdoptOrphans(string packageFolder, Action<string> log);
+
+    // Самопочинка: запись «куда пишет программа», лечение по итогам проверки и репетиции.
+    IProgramTrace? StartTrace(Action<string> log);
+    IReadOnlyList<string> FixVerify(SelfFixContext context, PackageVerificationReport report, Action<string> log);
+    IReadOnlyList<string> FixDrill(SelfFixContext context, DrillResult drill, Action<string> log);
+    SelfFixResult AddWrittenFolders(SelfFixContext context, IReadOnlyCollection<string> written, Action<string> log);
+    bool AddFolder(string packageFolder, string folder, Action<string> log);
+
+    // Запоминание: что известно о программе до переезда и рецепт по проверенному пакету.
+    FootprintReport? Explore(string mainFolder, string name, Action<string> log);
+    RecipeLearner.Result LearnRecipe(string packageFolder, FootprintReport footprint, Action<string> log);
     (DrillResult Result, string? Screenshot) Drill(string packageFolder, string? regSnapshotPath, Action<string> log);
 
     void SaveJson<T>(string path, T value);
@@ -73,6 +83,11 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
     private string? _workFolder;
     private bool _stop;
     private bool _resumingStage;
+    private SelfFixContext? _fix;
+    private FootprintReport? _footprint;
+
+    // Сборка + четыре репетиции по ~2 минуты: дальше чинить самому бессмысленно, нужен человек.
+    private const int MaxDrills = 4;
 
     public const string StateFileName = "wizard-state.json";
     public const string ReportFileName = "wizard-report.json";
@@ -510,6 +525,8 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             return (StageState.Warning, "главный exe не найден — первый запуск пропущен, настройки первого старта в пакет не попадут");
         }
 
+        // Заодно смотрим, куда программа пишет: её папка настроек может зваться как угодно.
+        using var trace = backend.StartTrace(host.Log);
         using (backend.StartProgram(_state.MainExe, host.Log))
         {
             var answer = Ask(PromptKind.Login, "Первый запуск",
@@ -524,6 +541,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         }
 
         var closed = backend.CloseProcesses(Roots(), host.Log);
+        _state.WrittenFolders = [.. trace?.Stop(Roots()) ?? []];
         return (StageState.Done, closed > 0 ? $"программа отработала первый запуск, закрыто процессов: {closed}" : "первый запуск отработал");
     }
 
@@ -558,6 +576,8 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         }
 
         EnsureFoldersFree();
+        // До переезда: потом папки программы станут ссылками, и разведка их не увидит.
+        _footprint = backend.Explore(_state.MainFolder!, name, host.Log);
         Set(WizardStage.Build, StageState.Running, $"собираю в {destination} и переношу данные…");
         PackageBuildResult built;
         try
@@ -614,19 +634,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
     private (StageState, string) VerifyStage()
     {
         var package = _state.PackageFolder ?? throw Stop("Пакет не собран — проверять нечего.", "Запусти мастер заново.");
-        var report = backend.Verify(package);
-        if (report.Issues.Any(i => i.Code == "link_orphan"))
-        {
-            host.Log("Нашлись ссылки-сироты — забираю живые в пакет, мёртвые снимаю.");
-            backend.AdoptOrphans(package, host.Log);
-            report = backend.Verify(package);
-        }
-
-        _report.VerifyState = report.StateText;
-        _report.VerifyIssues = report.Issues
-            .Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase))
-            .Select(i => $"[{i.Severity}] {i.Message}")
-            .ToList();
+        var report = CheckPackage(package, reapply: true);
 
         return report.State switch
         {
@@ -636,6 +644,93 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
                 string.Join("; ", report.Issues.Where(i => i.Severity == "error").Take(3).Select(i => i.Message)),
                 $"--verify-package --package \"{package}\"")
         };
+    }
+
+    // Проверка, и если что-то нашла — чиним, что умеем, и проверяем снова.
+    // reapply — папка переехала не до конца или ссылки нет: применяем пакет ещё раз, один раз.
+    private PackageVerificationReport CheckPackage(string package, bool reapply = false)
+    {
+        var report = backend.Verify(package);
+        if (reapply && report.State == PackageState.NotApplied && FixContext(package).Tried.Add("reapply"))
+        {
+            host.Log("Пакет применён не полностью — применяю ещё раз.");
+            backend.CloseProcesses([.. Roots(), package], host.Log);
+            if (backend.ReapplyPackage(package, host.Log))
+            {
+                Fixed(["применил пакет ещё раз: часть папок была не на месте"]);
+            }
+
+            report = backend.Verify(package);
+        }
+
+        if (report.Issues.Count > 0 && Fixed(backend.FixVerify(FixContext(package), report, host.Log)))
+        {
+            report = backend.Verify(package);
+        }
+
+        _report.VerifyState = report.StateText;
+        _report.VerifyIssues = report.Issues
+            .Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase))
+            .Select(i => $"[{i.Severity}] {i.Message}")
+            .ToList();
+        return report;
+    }
+
+    private SelfFixContext FixContext(string package) =>
+        _fix ??= new SelfFixContext(package, _state.MainFolder ?? "", _state.FsSnapshotPath);
+
+    private bool Fixed(IReadOnlyList<string> fixes)
+    {
+        foreach (var fix in fixes)
+        {
+            host.Log("Починил сам: " + fix);
+            _report.SelfFixes.Add(fix);
+        }
+
+        return fixes.Count > 0;
+    }
+
+    // Папки, куда программа пишет мимо пакета. Свои забираем, про сомнительные спрашиваем.
+    // Changed — пакет стал полнее, нужна новая репетиция. Ok — после переноса пакет цел: и неудачный
+    // перенос мог оставить часть данных в пакете, поэтому проверяем после любой попытки.
+    private (bool Changed, bool Ok) TakeWrittenFolders(string package, IReadOnlyCollection<string> written)
+    {
+        if (written.Count == 0)
+        {
+            return (false, true);
+        }
+
+        backend.CloseProcesses([.. Roots(), package], host.Log);
+        var result = backend.AddWrittenFolders(FixContext(package), written, host.Log);
+        var changed = Fixed(result.Fixes);
+        var failed = result.Failed.ToList();
+        foreach (var folder in result.Ask)
+        {
+            var answer = Ask(PromptKind.ConfirmFolder, "Это папка программы?",
+                $"«{_state.Name}» хранит что-то в {folder}, но папка была тут раньше и называется иначе. " +
+                "Если в ней только данные этой программы — забери её в пакет, иначе на чистом ПК они пропадут. Сомневаешься — не трогай.",
+                [new("take", "Забрать в пакет"), new("skip", "Не трогать", true)], 60);
+            if (answer != "take")
+            {
+                host.Log($"Не забрал: {folder} — может быть общей с другими программами.");
+                _report.OperatorTodo.Add($"Программа пишет ещё и в {folder}. Если на чистом ПК пропадут её настройки, нажми «Портировать» ещё раз и ответь «Забрать в пакет».");
+            }
+            else if (backend.AddFolder(package, folder, host.Log))
+            {
+                changed |= Fixed([PackageSelfFix.FolderTaken(folder)]);
+            }
+            else
+            {
+                failed.Add(folder);
+            }
+        }
+
+        foreach (var folder in failed)
+        {
+            _report.OperatorTodo.Add($"Не смог забрать в пакет {folder}: её держит другая программа или нет места на игровом диске. Закрой лишнее и нажми «Портировать» ещё раз.");
+        }
+
+        return (changed, !(changed || failed.Count > 0) || CheckPackage(package, reapply: true).State == PackageState.Ok);
     }
 
     private (StageState, string) DrillStage()
@@ -651,18 +746,105 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             return (StageState.Skipped, "пакет не применён — репетировать нечего");
         }
 
+        // То, что программа писала на первом запуске, забираем до репетиции — она это и проверит.
+        if (!TakeWrittenFolders(package, _state.WrittenFolders).Ok)
+        {
+            return DrillFailed(package, null);
+        }
+
+        DrillResult result;
+        for (var round = 1; ; round++)
+        {
+            Cancellation.ThrowIfCancellationRequested();
+            Set(WizardStage.Drill, StageState.Running, round == 1
+                ? "репетиция: как будто программу никогда не ставили…"
+                : $"починил, репетирую ещё раз (попытка {round})…");
+            result = DrillOnce(package, out var written);
+            // Последний круг прошёл, но программа впервые дошла до своих папок — забираем их и
+            // проверяем ещё одной репетицией, иначе итог был бы зелёным без её настроек.
+            if (round > MaxDrills || round == MaxDrills && !result.Success)
+            {
+                break;
+            }
+
+            var changed = false;
+            if (!result.Success)
+            {
+                if (result.Checks.Any(c => c is { Ok: false, Code: "busy" }) && FixContext(package).Tried.Add("busy"))
+                {
+                    changed = backend.CloseProcesses([.. Roots(), package], host.Log) > 0;
+                }
+
+                changed |= Fixed(backend.FixDrill(FixContext(package), result, host.Log));
+            }
+
+            // Окно открылось, а программа пишет мимо пакета — на чистом ПК это пропадёт.
+            var fixedByDrill = changed;
+            var taken = TakeWrittenFolders(package, written);
+            if (!taken.Ok || fixedByDrill && CheckPackage(package).State != PackageState.Ok)
+            {
+                return DrillFailed(package, null);
+            }
+
+            if (!fixedByDrill && !taken.Changed)
+            {
+                break;
+            }
+        }
+
+        _report.MovedFolders = [.. backend.MovedFolders(package)];
+        if (!result.Success)
+        {
+            return DrillFailed(package, result);
+        }
+
+        Learn(package);
+        var note = _report.SelfFixes.Count > 0 ? $"; починил сам: {_report.SelfFixes.Count}" : "";
+        return (StageState.Done, $"чистый ПК: Run.bat всё вернул, программа открылась ({result.Checks.Count(c => c.Ok)}/{result.Checks.Count}){note}");
+    }
+
+    private DrillResult DrillOnce(string package, out IReadOnlyList<string> written)
+    {
+        using var trace = backend.StartTrace(host.Log);
         var (result, shot) = backend.Drill(package, _state.RegSnapshotPath, host.Log);
+        written = trace?.Stop([.. Roots(), package]) ?? [];
         _report.DrillPassed = result.Success;
         _report.DrillChecks = result.Checks.Select(c => $"{(c.Ok ? "OK" : "FAIL")} {c.Name}: {c.Detail}").ToList();
         _report.DrillScreenshotPath = shot;
-        if (result.Success)
+        return result;
+    }
+
+    // Сам не справился: простыми словами, что случилось и что нажать. null — после починки
+    // не прошла уже проверка пакета, до репетиции не дошло.
+    private (StageState, string) DrillFailed(string package, DrillResult? result)
+    {
+        _report.DrillPassed = false;
+        if (result is null)
         {
-            return (StageState.Done, $"чистый ПК: Run.bat всё вернул, программа открылась ({result.Checks.Count(c => c.Ok)}/{result.Checks.Count})");
+            _report.OperatorTodo.Add($"Репетиция не прошла: после починки пакет не проходит проверку. Верни всё как было и портируй заново. Команда: ClubPortableLinker.exe {RestoreCommand(package)}");
+            return (StageState.Warning, "после починки пакет не проходит проверку");
         }
 
         var failed = result.Checks.Where(c => !c.Ok).Select(c => c.Name).ToList();
-        _report.OperatorTodo.Add("Репетиция не прошла: " + string.Join(", ", failed) + ". Подробности — в журнале и в отчёте.");
+        _report.OperatorTodo.AddRange(PackageSelfFix.Explain(result).Select(a => "Репетиция не прошла. " + a));
         return (StageState.Warning, "репетиция нашла проблемы: " + string.Join(", ", failed));
+    }
+
+    private void Learn(string package)
+    {
+        // Продолжили после обрыва — разведку снимаем сейчас: главный exe и имя она найдёт и по ссылке.
+        _footprint ??= backend.Explore(_state.MainFolder ?? "", _state.Name, host.Log);
+        if (_footprint is null)
+        {
+            return;
+        }
+
+        var learned = backend.LearnRecipe(package, _footprint, host.Log);
+        _report.LearnedRecipePath = learned.Path;
+        if (learned.Message.Length > 0)
+        {
+            host.Log(learned.Message);
+        }
     }
 
     // ---------- итог ----------
@@ -759,8 +941,10 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
 
         return _report.DrillPassed switch
         {
-            true => $"Готово: {_state.PackageFolder} — проверка зелёная, репетиция чистого ПК пройдена.",
-            false => $"Пакет собран ({_state.PackageFolder}), но репетиция нашла проблемы — см. отчёт.",
+            true => $"Готово: {_state.PackageFolder} — проверка зелёная, репетиция чистого ПК пройдена."
+                    + (_report.SelfFixes.Count > 0 ? $" Сам починил: {string.Join("; ", _report.SelfFixes)}." : "")
+                    + (_report.LearnedRecipePath is null ? "" : " Программу запомнил: в следующий раз узнаю её сам."),
+            false => $"Пакет собран ({_state.PackageFolder}), но на чистом ПК он пока не работает: сам починить не смог, что сделать — ниже.",
             _ => $"Пакет собран: {_state.PackageFolder} — проверка: {_report.VerifyState}."
         };
     }

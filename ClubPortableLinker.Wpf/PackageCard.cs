@@ -482,7 +482,7 @@ public sealed class PackageCard : UserControl
     private const string NeedAdmin = "Действию нужны права администратора: перезапусти линкер от администратора.";
 
     // «Починить»: проверить и предложить одну подходящую починку. Что меняет ПК — спрашивает как обычно.
-    private async Task RepairAsync()
+    private async Task RepairAsync(bool healed = false)
     {
         if (_item is not { } item) return;
         if (_config is { Profiles.Count: > 1 })
@@ -503,12 +503,33 @@ public sealed class PackageCard : UserControl
         switch (RepairFor(report.Issues, report.State))
         {
             case "reseal": await ResealAsync(); break;
+            case "heal" when !IsAdmin: Say(NeedAdmin); break;
+            case "heal" when !healed: await HealAsync(report.Issues); break;
             case "links" when !IsAdmin: Say(NeedAdmin); break;
             case "links": await ExecuteAsync(OperationMode.Links); break;
             case "batches": await ExecuteAsync(OperationMode.Batches); break;
             case "none": Say("✔ Чинить нечего: пакет исправен."); break;
             default: Say("⚠ Одной кнопкой это не чинится. Причины — в «Результате проверки», остальные починки — на вкладке «Все действия»."); break;
         }
+    }
+
+    // Находки, которые линкер умеет лечить сам (те же лечения, что у мастера), одним вопросом.
+    private async Task HealAsync(IReadOnlyList<PackageVerificationIssue> issues)
+    {
+        if (!RequirePackage(out var root)) return;
+        var found = issues.Where(i => PackageSelfFix.CanFix(i.Code)).Select(i => "• " + i.Message).Distinct().ToList();
+        var more = found.Count > 6 ? $"\n…и ещё {found.Count - 6}" : "";
+        var foreign = issues.Any(i => i.Code == "link_foreign_program");
+        var back = foreign ? "\n\nПапка чужой программы вернётся из пакета на C:. Если C: у тебя откатывается, сначала сохрани её данные." : "";
+        if (!await Ask("Починить пакет?", $"Линкер исправит сам:\n{string.Join("\n", found.Take(6))}{more}\n\nЧужие .reg не удаляются, а убираются в карантин внутри пакета.{back}", "Починить", danger: true)) return;
+        var visit = _visit;
+        var (ok, fixes) = await RunOp("Чиню пакет", log =>
+            PackageSelfFix.FixVerify(new SelfFixContext(root, "", null), PackageVerifier.Verify(root), log, detachForeign: foreign));
+        if (!ok) return;
+        foreach (var fix in fixes) Say("✔ Починил: " + fix + ".");
+        await AfterChangeAsync();
+        // После чистки могло остаться то, что лечит обычная починка (ссылки, Run.bat).
+        if (visit == _visit) await RepairAsync(healed: true);
     }
 
     // Какая починка подходит находкам. Одной кнопкой — только то, что она точно лечит: любая другая
@@ -519,7 +540,13 @@ public sealed class PackageCard : UserControl
         bool Has(string code) => issues.Any(i => i.Code == code);
         var stubborn = issues.Any(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) && i.Code is not ("integrity_mismatch" or "link_target_mismatch"));
         // Устаревшую заготовку применять нельзя: рабочий пакет уже лежит в другом месте.
-        if (stubborn || Has("package_superseded")) return "manual";
+        if (Has("package_superseded")) return "manual";
+        if (stubborn)
+        {
+            var known = issues.All(i => !i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) || i.Code == "link_target_mismatch" || PackageSelfFix.CanFix(i.Code));
+            return known ? "heal" : "manual";
+        }
+
         if (Has("integrity_mismatch")) return "reseal";
         if (Has("link_target_mismatch") || state == PackageState.NotApplied) return "links";
         return Has("batch_missing") || Has("batch_outdated") ? "batches" : "none";
