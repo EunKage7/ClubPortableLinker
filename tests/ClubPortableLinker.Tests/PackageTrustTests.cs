@@ -399,6 +399,65 @@ public class PackageTrustTests
         }
     }
 
+    // 22.12.2026: папка службы закрыта, а папку над ней юзер переименовывал и подставлял свою.
+    // У EA к службе ведёт ещё и ссылка внутри пакета («EA Desktop» → «13.778…\\EA Desktop»).
+    [Fact]
+    public void Harden_guards_the_whole_path_to_a_service_and_reopen_brings_it_back()
+    {
+        if (!IsAdmin())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-trust-path-").FullName;
+        try
+        {
+            var source = @"C:\Program Files\cpl-trust-path-app";
+            var target = Path.Combine(root, "Data", "Program Files", "cpl-trust-path-app");
+            var real = Path.Combine(target, "13.7", "svc");
+            Directory.CreateDirectory(real);
+            File.WriteAllText(Path.Combine(real, "svc.exe"), "x");
+            var link = Path.Combine(target, "svc");
+            Directory.CreateSymbolicLink(link, @"13.7\svc");
+            WriteManifest(root, source, target);
+            File.WriteAllText(Path.Combine(root, ConfigStore.PortableDirectoryName, AutoPortableBuilder.ServicesPreRunFile),
+                $"@echo off\r\nsc query \"cplsvc\" >nul 2>nul || sc create \"cplsvc\" type= own start= demand binPath= \"{source}\\svc\\svc.exe\" DisplayName= \"cpl\" >nul 2>nul\r\n");
+            Icacls(root, "/grant *S-1-5-11:(OI)(CI)M");
+            var profile = ConfigStore.Load(root).Profiles[0];
+            string Sddl(string p) => new DirectoryInfo(p).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access)
+                .GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
+            string[] places = [Path.Combine(root, "Data"), target, Path.Combine(target, "13.7"), link, real];
+            var before = places.Select(Sddl).ToList();
+
+            var log = new List<string>();
+            Assert.True(PackageAcl.Harden(root, profile, log.Add), string.Join("\n", log));
+            Assert.Empty(PackageAcl.FindWeakSpots(root, profile));
+            Assert.Null(PackageAcl.BroadWriter(real));
+            Assert.Null(PackageAcl.BroadWriter(link));
+
+            // Писать рядом программа по-прежнему может, а новая папка открыта полностью.
+            Assert.NotNull(PackageAcl.BroadWriter(target));
+            var fresh = Directory.CreateDirectory(Path.Combine(target, "cache")).FullName;
+            Assert.Contains("0x1301bf", Sddl(fresh));
+            foreach (var guard in places[..3])
+            {
+                var self = new DirectoryInfo(guard).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier))
+                    .Cast<System.Security.AccessControl.FileSystemAccessRule>()
+                    .Where(r => r.IdentityReference.Value is "S-1-5-32-545" or "S-1-5-11" && !r.PropagationFlags.HasFlag(System.Security.AccessControl.PropagationFlags.InheritOnly));
+                Assert.All(self, r => Assert.False(r.FileSystemRights.HasFlag(System.Security.AccessControl.FileSystemRights.Delete), guard));
+            }
+
+            Assert.True(PackageAcl.Harden(root, profile, _ => { }));
+            Assert.True(PackageAcl.Reopen(root, log.Add), string.Join("\n", log));
+            Assert.Equal(before, places.Select(Sddl).ToList());
+        }
+        finally
+        {
+            Icacls(root, "/reset /T /C /L /Q");
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Harden_refuses_a_folder_without_manifest()
     {

@@ -545,6 +545,18 @@ public static partial class AutoPortableBuilder
             changed.Insert(0, Path.GetFullPath(mainFolder));
         }
 
+        // Во время мастера могла ставиться и другая программа. В режиме «ставлю сам» оператор сам
+        // решает, что ставил, и список видит в журнале.
+        if (!request.TakeAllNewFolders)
+        {
+            var publisher = Directory.Exists(mainFolder) ? NeighborInstall.PublisherOf(new WizardBackend().FindMainExe(mainFolder, appName)) : null;
+            foreach (var (folder, owner) in NeighborInstall.Find(changed, mainFolder, tokens, NeighborInstall.Installed(), publisher))
+            {
+                changed.RemoveAll(path => SamePath(path, folder));
+                log($"  не беру: {folder} — это другая программа («{owner}»), она ставилась в то же время");
+            }
+        }
+
         // Режим «я ставлю сам»: имя пакета не обязано совпадать с папками программы, и
         // отбрасывать находки по имени здесь нельзя — иначе способ не работает ровно там,
         // ради чего сделан (инди, портабл-сборки, игра внутри лаунчера).

@@ -530,6 +530,8 @@ public sealed class WizardBackend : IWizardBackend
                 (Under(f, localPrograms) ? 60 : 0) +
                 (tokens.Any(t => Path.GetFileName(f).Contains(t, StringComparison.OrdinalIgnoreCase)) ? 40 : 0)))
             .OrderByDescending(x => x.Score)
+            // Поровну (рядом ставилась другая программа в Program Files) — решает имя, а не длина пути.
+            .ThenByDescending(x => tokens.Any(t => Path.GetFileName(x.Folder).Contains(t, StringComparison.OrdinalIgnoreCase)))
             .ThenBy(x => x.Folder.Length)
             .Select(x => x.Folder)
             .FirstOrDefault();

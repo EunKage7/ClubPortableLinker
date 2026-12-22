@@ -20,7 +20,9 @@ namespace ClubPortableLinker;
 //   • данные программы (Data\ и папки ссылок) — юзерам изменение, как сейчас: лаунчер
 //     пишет туда настройки, кэш, обновления. Это поведение не меняется;
 //   • папки, где лежат exe служб, — только чтение, как в Program Files: службу обновляет
-//     тот, у кого уже есть права администратора.
+//     тот, у кого уже есть права администратора;
+//   • путь до папки службы (папки над ней и ссылки) — писать внутрь можно, а переименовать или
+//     удалить сам путь нельзя: иначе юзер уберёт закрытую папку целиком и подставит свою.
 // Администраторы и SYSTEM — полный доступ везде.
 public static class PackageAcl
 {
@@ -48,6 +50,11 @@ public static class PackageAcl
         FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions |
         FileSystemRights.TakeOwnership;
 
+    // Чем убирают с дороги саму папку, не трогая содержимого.
+    private const FileSystemRights SwapRights =
+        FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+        FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+
     private static readonly string IcaclsPath = Path.Combine(Environment.SystemDirectory, "icacls.exe");
 
     /// <summary>
@@ -64,6 +71,14 @@ public static class PackageAcl
             if (who is not null)
             {
                 result.Add(new WeakSpot(path, who, what));
+            }
+        }
+
+        foreach (var guard in ServicePath(root, profile).Guards)
+        {
+            if (BroadWriter(guard, SwapRights) is { } who)
+            {
+                result.Add(new WeakSpot(guard, who, "путь к папке службы: её можно подменить целиком"));
             }
         }
 
@@ -109,9 +124,9 @@ public static class PackageAcl
 
         // Права «как было» — до первой правки: по ним «Открыть обратно» вернёт всё на место.
         // Куда программа пишет внутри папок служб, тоже выясняем до правок.
-        var services = ServiceFolders(root, profile).Where(Directory.Exists).ToList();
+        var (services, guards) = ServicePath(root, profile);
         var writable = services.SelectMany(WritableInside).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (!RememberAcl(root, [root, .. dataTargets, .. services, .. writable], log))
+        if (!RememberAcl(root, [root, .. dataTargets, .. services, .. guards, .. writable], log))
         {
             return false;
         }
@@ -127,6 +142,12 @@ public static class PackageAcl
         foreach (var target in dataTargets.Where(Directory.Exists))
         {
             ok &= Icacls(log, target, "/grant", $"{users}:(OI)(CI)M");
+        }
+
+        // 2а. Путь до папок служб. Сверху вниз: права ниже считаются от уже поправленных.
+        foreach (var guard in guards)
+        {
+            ok &= GuardPath(guard, log);
         }
 
         // 3. Папки exe служб — как Program Files: только чтение. Последним шагом, потому что
@@ -338,7 +359,13 @@ public static class PackageAcl
 
     private static bool HasLinkInside(string root, string place)
     {
-        for (var path = place; path.Length > root.Length; path = Path.GetDirectoryName(path)!)
+        // Последнее звено — ссылка внутри этого же пакета (путь к службе EA): .NET меняет права самой
+        // ссылки, а не её цели. Ссылку наружу не трогаем: её могли подложить.
+        var start = place.Length > root.Length && new DirectoryInfo(place).LinkTarget is { } target
+                    && IsSameOrUnder(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(place)!, target)), root)
+            ? Path.GetDirectoryName(place)!
+            : place;
+        for (var path = start; path.Length > root.Length; path = Path.GetDirectoryName(path)!)
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return true;
         }
@@ -372,14 +399,16 @@ public static class PackageAcl
             }
         }
 
-        foreach (var folder in ServiceFolders(root, profile).Where(Directory.Exists))
+        foreach (var folder in ServicePath(root, profile).Folders)
         {
             yield return (folder, "папка службы (работает от SYSTEM)");
         }
     }
 
     // Кто из «всех подряд» может писать сюда (null — никто).
-    internal static string? BroadWriter(string path)
+    internal static string? BroadWriter(string path) => BroadWriter(path, WriteRights);
+
+    private static string? BroadWriter(string path, FileSystemRights wanted)
     {
         AuthorizationRuleCollection rules;
         try
@@ -405,7 +434,8 @@ public static class PackageAcl
             }
 
             var rights = (int)rule.FileSystemRights;
-            if ((rule.FileSystemRights & WriteRights) != 0 || (rights & (GenericAll | GenericWrite)) != 0)
+            if ((rule.FileSystemRights & wanted) != 0 || (rights & GenericAll) != 0 ||
+                (wanted == WriteRights && (rights & GenericWrite) != 0))
             {
                 return FriendlyName(sid);
             }
@@ -511,6 +541,80 @@ public static class PackageAcl
         }
 
         return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Настоящие папки служб и всё, через что к ним идёт путь внутри пакета: папки над ними и ссылки
+    // (EA: «EA Desktop» → «13.778…\\EA Desktop»; icacls по такой ссылке правит только цель).
+    internal static (List<string> Folders, List<string> Guards) ServicePath(string root, AppProfile? profile)
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var guards = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in ServiceFolders(root, profile).Where(Directory.Exists))
+        {
+            var rest = new Stack<string>(Path.GetRelativePath(root, folder).Split('\\').Reverse());
+            var path = root;
+            var hops = 0;
+            while (rest.Count > 0)
+            {
+                var next = Path.Combine(path, rest.Pop());
+                if (new DirectoryInfo(next).LinkTarget is not { } target)
+                {
+                    path = next;
+                    if (rest.Count > 0) guards.Add(path);
+                    continue;
+                }
+
+                guards.Add(next);
+                var real = Path.GetFullPath(Path.Combine(path, target)).TrimEnd('\\');
+                if (++hops > 16 || !IsSameOrUnder(real, root))
+                {
+                    path = ""; // ссылка наружу пакета: чужие права не трогаем
+                    break;
+                }
+
+                foreach (var part in Path.GetRelativePath(root, real).Split('\\').Reverse()) rest.Push(part);
+                path = root;
+            }
+
+            if (path.Length > 0) folders.Add(path);
+        }
+
+        return (folders.ToList(), guards
+            .Where(g => !folders.Any(f => IsSameOrUnder(g, f)) || new DirectoryInfo(g).LinkTarget is not null)
+            .OrderBy(g => g.Length).ToList());
+    }
+
+    // Юзер пишет внутрь, но не может удалить или переименовать саму папку. У ссылки — только чтение.
+    // Права ставит .NET, а не icacls: он правит саму ссылку, а не её цель.
+    private static bool GuardPath(string path, Action<string> log)
+    {
+        try
+        {
+            var folder = new DirectoryInfo(path);
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            const InheritanceFlags all = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            var isLink = folder.LinkTarget is not null;
+            foreach (var full in new[] { Administrators, LocalSystem })
+            {
+                security.AddAccessRule(new(full, FileSystemRights.FullControl, all, PropagationFlags.None, AccessControlType.Allow));
+            }
+
+            security.AddAccessRule(new(Users, isLink ? FileSystemRights.ReadAndExecute : FileSystemRights.ReadAndExecute | FileSystemRights.Write,
+                InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+            if (!isLink)
+            {
+                security.AddAccessRule(new(Users, FileSystemRights.Modify, all, PropagationFlags.InheritOnly, AccessControlType.Allow));
+            }
+
+            folder.SetAccessControl(security);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log($"  права не выставлены: {path}: {ex.Message}");
+            return false;
+        }
     }
 
     private static bool Icacls(Action<string> log, string path, params string[] args)
