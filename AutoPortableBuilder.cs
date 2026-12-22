@@ -4043,6 +4043,12 @@ exit /b 0
         }
 
         var name = folderName.Trim();
+        // Остаток проверки лаунчера («X.cpl-check», «X.cpl-check-new-дата») — не данные программы.
+        if (name.Contains(CheckRollback.AsideSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         foreach (var blocked in SystemComponentFolders)
         {
             if (name.Equals(blocked, StringComparison.OrdinalIgnoreCase))

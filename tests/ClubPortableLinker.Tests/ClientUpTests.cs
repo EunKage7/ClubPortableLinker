@@ -92,6 +92,46 @@ public class ClientUpTests
         }
     }
 
+    // 22.12.2026 на живом ПК: диск появился позже ожидания — не подключился ни один пакет, а
+    // пакеты с Run.cmd пропускались всегда. Скрипт исполняется по-настоящему.
+    [Fact]
+    public void Boot_script_connects_ready_disks_and_run_cmd_packages()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-up-run-").FullName;
+        try
+        {
+            var absent = Enumerable.Range('G', 20).Select(c => (char)c + @":\").First(d => !Directory.Exists(d));
+            string Package(string name, string run)
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+                File.WriteAllText(Path.Combine(dir, run), "@echo off\r\nrem /cpl-machine\r\necho %1>\"%~dp0called.txt\"\r\nexit /b 0\r\n");
+                return dir;
+            }
+
+            var bat = Package("Bat", "Run.bat");
+            var cmd = Package("Cmd", "Run.cmd");
+            Directory.CreateDirectory(Path.Combine(root, "ClubPortableLinker"));
+            var script = Path.Combine(root, "up.bat");
+            File.WriteAllText(script, ClientUp.BuildScript([absent + @"Programs\Late", bat, cmd], waitSeconds: 1));
+
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"\"{script}\"\"") { UseShellExecute = false, CreateNoWindow = true };
+            psi.Environment["ProgramData"] = root;
+            using var process = System.Diagnostics.Process.Start(psi)!;
+            Assert.True(process.WaitForExit(60000));
+
+            Assert.StartsWith("/cpl-machine", File.ReadAllText(Path.Combine(bat, "called.txt")));
+            Assert.StartsWith("/cpl-machine", File.ReadAllText(Path.Combine(cmd, "called.txt")));
+            var log = File.ReadAllText(Path.Combine(root, "ClubPortableLinker", "client-up.log"));
+            Assert.Contains("Cmd code 0", log);
+            Assert.Contains($"disk {absent} not ready", log);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(log, "Bat code 0"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Client_up_script_calls_only_new_run_bats_in_machine_mode()
     {
@@ -99,11 +139,11 @@ public class ClientUpTests
 
         Assert.Contains("call :one \"D:\\Programs\\Epic\"", script);
         Assert.Contains("call :one \"E:\\Programs\\Mike's 100%% Launcher\"", script);
-        Assert.Contains("if not exist \"D:\\\"", script);
-        Assert.Contains("if not exist \"E:\\\"", script);
+        Assert.Contains("if exist \"D:\\\"", script);
+        Assert.Contains("if exist \"E:\\\"", script);
         // Старый Run.bat принял бы /cpl-machine за аргумент и запустил лаунчер от SYSTEM.
         Assert.Contains("findstr /c:\"/cpl-machine\"", script);
-        Assert.Contains("\"%~1\\Run.bat\" /cpl-machine", script);
+        Assert.Contains("\"%CPL_RUN%\" /cpl-machine", script);
         Assert.Contains("set \"CPL_NOPAUSE=1\"", script);
         // «code 0>>журнал» = перенаправление потока 0: код должен писаться редиректом в начале.
         Assert.Contains(">>\"%LOG%\" echo %date% %time% %~nx1 code %errorlevel%", script);
@@ -222,11 +262,47 @@ public class ClientUpEligibleTests
                 @"D:\Programs\Oldenburg"          // «old» в имени — не повод
             ],
             @"C:\",
-            skipped);
+            skipped,
+            liveFolder: _ => null);
 
         Assert.Equal([@"D:\Programs\Ubisoft", @"D:\Programs\Oldenburg"], result);
         Assert.Equal(4, skipped.Count);
         Assert.Contains(skipped, s => s.Contains("системном диске"));
         Assert.Contains(skipped, s => s.Contains("«_old»"));
+    }
+
+    // Программа живёт на C:, пакет не применён: загрузка не должна менять её на пакетную.
+    [Fact]
+    public void Package_with_a_live_folder_on_c_is_not_connected_at_boot()
+    {
+        var skipped = new List<string>();
+        var result = ClientUp.Eligible([@"D:\Programs\Minecraft", @"D:\Programs\Ubisoft"], @"C:\", skipped,
+            p => p.EndsWith("Minecraft") ? @"C:\Program Files (x86)\Minecraft Launcher" : null);
+
+        Assert.Equal([@"D:\Programs\Ubisoft"], result);
+        Assert.Contains("Minecraft Launcher", Assert.Single(skipped));
+    }
+
+    [Fact]
+    public void Live_folder_is_a_real_folder_with_files_not_a_link_or_an_empty_one()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-up-live-").FullName;
+        try
+        {
+            var live = Directory.CreateDirectory(Path.Combine(root, "live", "sub")).Parent!.FullName;
+            File.WriteAllText(Path.Combine(live, "sub", "a.txt"), "x");
+            var empty = Directory.CreateDirectory(Path.Combine(root, "empty")).FullName;
+            var link = Path.Combine(root, "link");
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{live}\"") { CreateNoWindow = true, UseShellExecute = false })!) p.WaitForExit();
+            Assert.True(Directory.Exists(link));
+
+            Assert.Null(ClientUp.LiveSource([link, empty, Path.Combine(root, "none")]));
+            Assert.Equal(live, ClientUp.LiveSource([link, empty, live]));
+            Directory.Delete(link);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 }

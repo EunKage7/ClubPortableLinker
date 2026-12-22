@@ -35,6 +35,13 @@ public class BuilderSafetyTests : IDisposable
     }
 
     // Пересборка из готового пакета: Data\Program Files\Common Files\X давала ссылку на весь Common Files.
+    [Theory]
+    [InlineData("Epic.cpl-check", true)]
+    [InlineData("Epic.cpl-check-new-20261222-113459", true)]
+    [InlineData("Epic", false)]
+    public void Leftovers_of_a_launcher_check_are_not_program_data(string folder, bool skipped) =>
+        Assert.Equal(skipped, AutoPortableBuilder.IsSystemComponentFolder(folder));
+
     [Fact]
     public void Layout_links_go_inside_shared_folders()
     {

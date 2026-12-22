@@ -29,16 +29,18 @@ public static class ClientUp
 
     public static string LogPath => Path.Combine(Folder, "client-up.log");
 
-    // Сколько ждать игровой диск при загрузке (бездисковый клиент подключает его не сразу).
-    private const int WaitSeconds = 90;
+    // Сколько ждать игровой диск при загрузке. Полторы минуты не хватило на живом ПК (22.12.2026:
+    // диск появился позже, и не подключился ни один пакет). Ждать долго не жалко: задача фоновая,
+    // а пакеты готовых дисков подключаются сразу, не дожидаясь остальных.
+    private const int WaitSeconds = 1800;
 
     /// <summary>Текст ClientUp.bat для этих пакетов. Только ASCII в служебных строках.</summary>
-    internal static string BuildScript(IReadOnlyList<string> packages)
+    internal static string BuildScript(IReadOnlyList<string> packages, int waitSeconds = WaitSeconds)
     {
         var drives = packages
-            .Select(p => Path.GetPathRoot(Path.GetFullPath(p)) ?? "")
-            .Where(d => d.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(p => Path.GetFullPath(p).TrimEnd('\\'))
+            .GroupBy(p => Path.GetPathRoot(p) ?? "", StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Key.Length > 0)
             .ToList();
 
         var script = new StringBuilder()
@@ -53,29 +55,40 @@ public static class ClientUp
             .AppendLine("set /a CPL_WAIT=0")
             .AppendLine(":wait")
             .AppendLine("set \"CPL_MISSING=\"");
-        foreach (var drive in drives)
+        for (var i = 0; i < drives.Count; i++)
         {
-            script.AppendLine($"if not exist \"{Escape(drive)}\" set \"CPL_MISSING={Escape(drive)}\"");
+            var root = Escape(drives[i].Key);
+            script.AppendLine($"if not defined CPL_DONE{i} if exist \"{root}\" (set \"CPL_DONE{i}=1\" & call :drive{i})");
+            script.AppendLine($"if not defined CPL_DONE{i} set \"CPL_MISSING={root}\"");
         }
 
         script
-            .AppendLine($"if defined CPL_MISSING if %CPL_WAIT% lss {WaitSeconds} (set /a CPL_WAIT+=1 & ping -n 2 127.0.0.1 >nul & goto :wait)")
-            .AppendLine("if defined CPL_MISSING echo %date% %time% disk %CPL_MISSING% not ready after wait>>\"%LOG%\"");
-        foreach (var package in packages)
-        {
-            script.AppendLine($"call :one \"{Escape(Path.GetFullPath(package).TrimEnd('\\'))}\"");
-        }
-
-        script
+            .AppendLine($"if defined CPL_MISSING if %CPL_WAIT% lss {waitSeconds} (set /a CPL_WAIT+=1 & ping -n 2 127.0.0.1 >nul & goto :wait)")
+            .AppendLine("if defined CPL_MISSING echo %date% %time% disk %CPL_MISSING% not ready after wait>>\"%LOG%\"")
             .AppendLine("echo %date% %time% === done>>\"%LOG%\"")
             .AppendLine("exit /b 0")
-            .AppendLine()
+            .AppendLine();
+        for (var i = 0; i < drives.Count; i++)
+        {
+            script.AppendLine($":drive{i}");
+            foreach (var package in drives[i])
+            {
+                script.AppendLine($"call :one \"{Escape(package)}\"");
+            }
+
+            script.AppendLine("exit /b 0").AppendLine();
+        }
+
+        script
             .AppendLine(":one")
-            .AppendLine("if not exist \"%~1\\Run.bat\" (echo %date% %time% skip %~nx1: no Run.bat>>\"%LOG%\" & exit /b 0)")
+            // Пакеты прошлых версий запускаются через Run.cmd.
+            .AppendLine("set \"CPL_RUN=%~1\\Run.bat\"")
+            .AppendLine("if not exist \"%CPL_RUN%\" set \"CPL_RUN=%~1\\Run.cmd\"")
+            .AppendLine("if not exist \"%CPL_RUN%\" (echo %date% %time% skip %~nx1: no Run.bat>>\"%LOG%\" & exit /b 0)")
             // Старый Run.bat не знает /cpl-machine и принял бы его за аргумент запуска —
             // лаунчер стартовал бы от SYSTEM. Такой пропускаем с подсказкой.
-            .AppendLine("findstr /c:\"/cpl-machine\" \"%~1\\Run.bat\" >nul 2>nul || (echo %date% %time% skip %~nx1: old Run.bat, re-apply the package on the server>>\"%LOG%\" & exit /b 0)")
-            .AppendLine("cmd /c \"\"%~1\\Run.bat\" /cpl-machine\" >nul 2>&1")
+            .AppendLine("findstr /c:\"/cpl-machine\" \"%CPL_RUN%\" >nul 2>nul || (echo %date% %time% skip %~nx1: old Run.bat, re-apply the package on the server>>\"%LOG%\" & exit /b 0)")
+            .AppendLine("cmd /c \"\"%CPL_RUN%\" /cpl-machine\" >nul 2>&1")
             // Редирект — В НАЧАЛЕ строки: «code 0>>файл» cmd читает как перенаправление потока 0,
             // и строка с кодом в журнал не попадала.
             .AppendLine(">>\"%LOG%\" echo %date% %time% %~nx1 code %errorlevel%")
@@ -92,7 +105,8 @@ public static class ClientUp
     /// копии. Возвращает годные; отсеянные — в <paramref name="skipped"/> с причиной.
     /// </summary>
     internal static IReadOnlyList<string> Eligible(
-        IEnumerable<string> packages, string systemRoot, List<string>? skipped = null)
+        IEnumerable<string> packages, string systemRoot, List<string>? skipped = null,
+        Func<string, string?>? liveFolder = null)
     {
         var result = new List<string>();
         foreach (var package in packages)
@@ -120,11 +134,53 @@ public static class ClientUp
                 continue;
             }
 
+            if ((liveFolder ?? LiveFolder)(full) is { } live)
+            {
+                skipped?.Add($"{full} — на C: живая папка {live}: при загрузке она ушла бы в .bak. Запустите Run.bat пакета сами или уберите пакет");
+                continue;
+            }
+
             result.Add(full);
         }
 
         return result;
     }
+
+    // Пакет на этом ПК не применён, а программа стоит и работает с C:. Загрузка подменила бы её
+    // версией из пакета без спроса (22.12.2026: Minecraft Launcher, LoadingBay, Wargaming).
+    // Папки профиля /cpl-machine не трогает — смотрим только остальные.
+    private static string? LiveFolder(string package)
+    {
+        try
+        {
+            var manifest = Path.Combine(package, ConfigStore.PortableDirectoryName, ConfigStore.ManifestFileName);
+            if (!File.Exists(manifest))
+            {
+                return null;
+            }
+
+            var users = Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) + "\\";
+            foreach (var profile in ConfigStore.Load(manifest).Profiles)
+            {
+                if (LiveSource(profile.AllLinks().Select(l => PathTokens.Expand(l.Source, profile))
+                        .Where(s => !s.StartsWith(users, StringComparison.OrdinalIgnoreCase))) is { } live)
+                {
+                    return live;
+                }
+            }
+        }
+        catch
+        {
+            // битый манифест покажет проверка пакета
+        }
+
+        return null;
+    }
+
+    internal static string? LiveSource(IEnumerable<string> sources) =>
+        sources.FirstOrDefault(s => Directory.Exists(s)
+            && (File.GetAttributes(s) & FileAttributes.ReparsePoint) == 0
+            && Directory.EnumerateFiles(s, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }).Any());
 
     private static string SystemRoot => Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
 
@@ -227,11 +283,13 @@ public static class ClientUp
     /// </summary>
     public static bool RefreshIfInstalled(IReadOnlyList<string> found, Action<string> log)
     {
-        var packages = Eligible(found, SystemRoot);
-        if (!File.Exists(ScriptPath) || packages.Count == 0)
+        if (!File.Exists(ScriptPath) || found.Count == 0)
         {
             return false;
         }
+
+        var skipped = new List<string>();
+        var packages = Eligible(found, SystemRoot, skipped);
 
         var fresh = BuildScript(packages);
         string current;
@@ -250,6 +308,7 @@ public static class ClientUp
         }
 
         WriteScript(packages);
+        skipped.ForEach(line => log($"  при загрузке не подключаю: {line}"));
         log($"Автоподключение: список пакетов обновлён ({packages.Count}). Сохраните образ C:, чтобы клиенты его получили.");
         return true;
     }
