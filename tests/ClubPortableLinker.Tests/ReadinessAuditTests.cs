@@ -70,6 +70,10 @@ public class ReadinessAuditTests
     [InlineData(@"logs\launcher_log.txt", true)]
     [InlineData(@"Local\App\cache\state.json", true)]
     [InlineData(@"App\service.log", true)]
+    [InlineData(@"Local\WarThunder\.launcher_log\2026_12_18_08_37_33_19704.txt", true)]   // живой --serve 20.12
+    [InlineData(@"Roaming\EVE Online\sentry\scope_v3.json", true)]
+    [InlineData(@"Roaming\App\crash-logs\last.json", true)]
+    [InlineData(@"Roaming\Catalog\settings.json", false)]                              // «log» внутри слова — не лог
     [InlineData(@".portable\PortablePreRun.bat", false)]   // выполняется на клиенте — проверяем
     [InlineData(@"Roaming\arizona-launcher\settings.json", false)]
     [InlineData(@"App\config.ini", false)]

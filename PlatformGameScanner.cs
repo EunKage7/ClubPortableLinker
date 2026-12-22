@@ -8,7 +8,9 @@ public sealed record InstalledGame(
     string Name,
     string? InstallDir,
     IReadOnlyList<string> RegistryKeys,
-    string Source);
+    string Source,
+    // Рецепт платформы (recipes/<id>.json); null — платформа без рецепта (GOG, Steam).
+    string? RecipeId = null);
 
 // Обнаружение игр, УЖЕ установленных в платформу, и веток реестра, которыми платформа
 // их помнит.
@@ -24,13 +26,20 @@ public sealed record InstalledGame(
 // Здесь линкер выясняет это сам: спрашивает у платформы её собственный список игр.
 public static class PlatformGameScanner
 {
-    public static IReadOnlyList<InstalledGame> ScanAll(Action<string>? log = null)
+    public static IReadOnlyList<InstalledGame> ScanAll(Action<string>? log = null) =>
+        ScanAll(RecipeStore.All, WindowsRegistryView.Instance, log);
+
+    // Платформы с рецептом (Ubisoft, EA, Battle.net, Epic…) — по секции Games рецепта
+    // (RecipeGameScanner). GOG и Steam рецепта пока не имеют, их сканеры остаются здесь.
+    internal static IReadOnlyList<InstalledGame> ScanAll(
+        IEnumerable<LauncherRecipe> recipes, IRegistryView registry, Action<string>? log)
     {
         var games = new List<InstalledGame>();
-        foreach (var scan in new Func<IReadOnlyList<InstalledGame>>[]
-                 {
-                     ScanUbisoft, ScanEa, ScanBattleNet, ScanEpic, ScanGog, ScanSteam
-                 })
+        var scans = RecipeGameScanner.GameRecipes(recipes)
+            .Select(recipe => (Func<IReadOnlyList<InstalledGame>>)(() => RecipeGameScanner.ScanInstalled(recipe, registry, log)))
+            .Concat([ScanGog, ScanSteam]);
+
+        foreach (var scan in scans)
         {
             try
             {
@@ -118,15 +127,58 @@ public static class PlatformGameScanner
 
     // Игры платформы, относящиеся к конкретному пакету: сопоставляем по имени профиля
     // (пакет Ubisoft → игры Ubisoft) — так оператор не получит в пакет Steam чужие игры EA.
+    // Плюс игры по схеме, которую линкер выучил у этого пакета (LearnedGames): неизвестный
+    // лаунчер без рецепта, но с захваченной первой игрой.
     public static IReadOnlyList<InstalledGame> ScanForProfile(AppProfile profile, Action<string>? log = null)
     {
-        var all = ScanAll(log);
-        var hints = new[] { profile.Name }
+        var games = FilterForProfile(profile, ScanAll(log), RecipeStore.All).ToList();
+        foreach (var learned in LearnedGames.ScanForProfile(profile, WindowsRegistryView.Instance, log).Select(ResolveRealLocation))
+        {
+            if (!games.Any(g => g.Name.Equals(learned.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                games.Add(learned);
+            }
+        }
+
+        return games;
+    }
+
+    internal static IReadOnlyList<InstalledGame> FilterForProfile(
+        AppProfile profile, IEnumerable<InstalledGame> games, IEnumerable<LauncherRecipe> recipes)
+    {
+        var hints = ProfileHints(profile);
+        var recipeIds = RecipesOfProfile(profile, recipes);
+        return games.Where(game => GameMatchesProfile(game.RecipeId, game.Platform, recipeIds, hints)).ToList();
+    }
+
+    internal static List<string> ProfileHints(AppProfile profile) =>
+        new[] { profile.Name }
             .Concat(profile.AllLinks().Select(l => l.Source))
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .ToList();
 
-        return all.Where(game => hints.Any(h => PlatformMatchesHint(game.Platform, h))).ToList();
+    // Рецепты, которые узнают этот пакет, — тем же правилом Detect, что при сборке.
+    internal static HashSet<string> RecipesOfProfile(AppProfile profile, IEnumerable<LauncherRecipe> recipes)
+    {
+        var paths = profile.AllLinks().Select(l => l.Source).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+        return recipes
+            .Where(r => r.Games is not null && AutoPortableBuilder.RecipeDetects(r, profile, paths))
+            .Select(r => r.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Игра пакета, если её рецепт узнаёт пакет. Привязка по ID рецепта, а не по имени:
+    // раньше одна и та же платформа звалась «Epic» в одном сканере и «Epic Games» в другом,
+    // и совпадение держалось на везении. Для игр без рецепта (GOG, Steam) и для пакета, который
+    // ни один рецепт не узнал, — прежнее сравнение имён по целым сегментам пути.
+    internal static bool GameMatchesProfile(string? gameRecipeId, string platform, ISet<string> profileRecipeIds, IReadOnlyList<string> hints)
+    {
+        if (gameRecipeId is not null && profileRecipeIds.Count > 0)
+        {
+            return profileRecipeIds.Contains(gameRecipeId);
+        }
+
+        return hints.Any(h => PlatformMatchesHint(platform, h));
     }
 
     // Относится ли игра платформы к этому пакету.
@@ -186,255 +238,24 @@ public static class PlatformGameScanner
     {
         yield return platform;
 
+        // Синонимы платформ с рецептом (Ubisoft, EA, Battle.net, Epic) — из recipes/<id>.json.
+        if (RecipeStore.ByName(platform) is { } recipe)
+        {
+            foreach (var alias in recipe.Aliases)
+            {
+                yield return alias;
+            }
+
+            yield break;
+        }
+
         switch (platform)
         {
-            case "Ubisoft Connect":
-                yield return "Ubisoft";
-                yield return "Uplay";
-                yield return "UbisoftConnect";
-                break;
-            case "Battle.net":
-                yield return "Battlenet";
-                yield return "Blizzard";
-                break;
-            case "EA App":
-                yield return "EA";
-                yield return "EADesktop";
-                yield return "Origin";
-                break;
             case "GOG Galaxy":
                 yield return "GOG";
                 yield return "Galaxy";
                 break;
-            case "Epic":
-                yield return "EpicGames";
-                break;
         }
-    }
-
-    private static string ShortName(string value)
-    {
-        var leaf = value.Replace('/', '\\').TrimEnd('\\');
-        var idx = leaf.LastIndexOf('\\');
-        return idx >= 0 ? leaf[(idx + 1)..] : leaf;
-    }
-
-    // ── Ubisoft Connect ───────────────────────────────────────────────────────────
-    // Ставит игру куда угодно, а путь запоминает в HKLM\...\Ubisoft\Launcher\Installs\<id>.
-    // Именно эта ветка и теряется на бездисковом клиенте.
-    private static IReadOnlyList<InstalledGame> ScanUbisoft()
-    {
-        var games = new List<InstalledGame>();
-        const string root = @"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs";
-        using var key = Registry.LocalMachine.OpenSubKey(root);
-        if (key is null)
-        {
-            return games;
-        }
-
-        foreach (var id in key.GetSubKeyNames())
-        {
-            using var sub = key.OpenSubKey(id);
-            var dir = sub?.GetValue("InstallDir") as string;
-            if (string.IsNullOrWhiteSpace(dir))
-            {
-                continue;
-            }
-
-            dir = dir.Replace('/', '\\').TrimEnd('\\');
-            games.Add(new InstalledGame(
-                "Ubisoft Connect",
-                NameFromFolder(dir, "Ubisoft-игра " + id),
-                dir,
-                [$@"HKEY_LOCAL_MACHINE\{root}\{id}"],
-                "реестр Ubisoft Launcher\\Installs"));
-        }
-
-        return games;
-    }
-
-    // ── EA App ────────────────────────────────────────────────────────────────────
-    // Путь установки лежит в HKLM\SOFTWARE\WOW6432Node\EA Games\<игра>\Install Dir.
-    private static IReadOnlyList<InstalledGame> ScanEa()
-    {
-        var games = new List<InstalledGame>();
-        foreach (var root in new[] { @"SOFTWARE\WOW6432Node\EA Games", @"SOFTWARE\EA Games" })
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(root);
-            if (key is null)
-            {
-                continue;
-            }
-
-            foreach (var name in key.GetSubKeyNames())
-            {
-                using var sub = key.OpenSubKey(name);
-                var dir = (sub?.GetValue("Install Dir") ?? sub?.GetValue("InstallDir")) as string;
-                games.Add(new InstalledGame(
-                    "EA App",
-                    name,
-                    string.IsNullOrWhiteSpace(dir) ? null : dir.TrimEnd('\\'),
-                    [$@"HKEY_LOCAL_MACHINE\{root}\{name}"],
-                    "реестр EA Games"));
-            }
-        }
-
-        return games;
-    }
-
-    // ── Battle.net ────────────────────────────────────────────────────────────────
-    // Blizzard раскладывает данные об игре по ДВУМ местам, и путь — не там, где ждёшь:
-    //   • HKLM\...\Blizzard Entertainment\<игра> — только Capabilities (протоколы), пути нет;
-    //   • HKLM\...\Uninstall\<игра>\InstallLocation — вот здесь настоящий путь.
-    // Поймано живьём на StarCraft II: сканер видел игру, но говорил «папка неизвестна».
-    // Для клиента в пакет нужны ОБЕ ветки: по первой лаунчер понимает, что игра
-    // зарегистрирована, по второй — где она лежит.
-    private static IReadOnlyList<InstalledGame> ScanBattleNet()
-    {
-        var games = new List<InstalledGame>();
-        var uninstall = ReadUninstallEntries();
-
-        foreach (var root in new[] { @"SOFTWARE\WOW6432Node\Blizzard Entertainment", @"SOFTWARE\Blizzard Entertainment" })
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(root);
-            if (key is null)
-            {
-                continue;
-            }
-
-            foreach (var name in key.GetSubKeyNames())
-            {
-                if (name.Equals("Battle.net", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("Agent", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;   // это сам клиент, а не игра
-                }
-
-                using var sub = key.OpenSubKey(name);
-                var dir = (sub?.GetValue("InstallPath") ?? sub?.GetValue("InstallLocation")) as string;
-
-                var keys = new List<string> { $@"HKEY_LOCAL_MACHINE\{root}\{name}" };
-                var source = "реестр Blizzard Entertainment";
-
-                if (uninstall.TryGetValue(name, out var entry))
-                {
-                    if (string.IsNullOrWhiteSpace(dir))
-                    {
-                        dir = entry.InstallLocation;
-                    }
-
-                    keys.Add(entry.RegistryKey);
-                    source += " + запись Uninstall";
-                }
-
-                games.Add(new InstalledGame(
-                    "Battle.net",
-                    name,
-                    string.IsNullOrWhiteSpace(dir) ? null : dir!.TrimEnd('\\'),
-                    keys,
-                    source));
-            }
-        }
-
-        return games;
-    }
-
-    private sealed record UninstallEntry(string RegistryKey, string? InstallLocation, string? Publisher);
-
-    // Ветка Uninstall — общий для Windows справочник «что установлено и где». Многие
-    // платформы кладут InstallLocation только сюда, поэтому она полезна не одному Blizzard.
-    private static Dictionary<string, UninstallEntry> ReadUninstallEntries()
-    {
-        var map = new Dictionary<string, UninstallEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var root in new[]
-                 {
-                     @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-                     @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
-                 })
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(root);
-            if (key is null)
-            {
-                continue;
-            }
-
-            foreach (var name in key.GetSubKeyNames())
-            {
-                try
-                {
-                    using var sub = key.OpenSubKey(name);
-                    if (sub is null)
-                    {
-                        continue;
-                    }
-
-                    var display = sub.GetValue("DisplayName") as string;
-                    var location = sub.GetValue("InstallLocation") as string;
-                    var publisher = sub.GetValue("Publisher") as string;
-                    var entry = new UninstallEntry(
-                        $@"HKEY_LOCAL_MACHINE\{root}\{name}",
-                        string.IsNullOrWhiteSpace(location) ? null : location.TrimEnd('\\'),
-                        publisher);
-
-                    // Ключ ветки и DisplayName могут различаться («StarCraft II» против
-                    // «StarCraft II 5.0.14») — кладём оба, чтобы найти по любому из них.
-                    map[name] = entry;
-                    if (!string.IsNullOrWhiteSpace(display))
-                    {
-                        map[display!] = entry;
-                    }
-                }
-                catch
-                {
-                    // недоступная ветка — просто пропускаем
-                }
-            }
-        }
-
-        return map;
-    }
-
-    // ── Epic Games ────────────────────────────────────────────────────────────────
-    // Epic хранит игры не в реестре, а манифестами .item в ProgramData — их и читаем.
-    // Для клуба это проще: файл манифеста уезжает в пакет вместе с папкой ProgramData.
-    private static IReadOnlyList<InstalledGame> ScanEpic()
-    {
-        var games = new List<InstalledGame>();
-        var manifests = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "Epic", "EpicGamesLauncher", "Data", "Manifests");
-        if (!Directory.Exists(manifests))
-        {
-            return games;
-        }
-
-        foreach (var file in Directory.EnumerateFiles(manifests, "*.item"))
-        {
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
-                var rootEl = doc.RootElement;
-                var name = rootEl.TryGetProperty("DisplayName", out var d) ? d.GetString() : null;
-                var dir = rootEl.TryGetProperty("InstallLocation", out var i) ? i.GetString() : null;
-                if (string.IsNullOrWhiteSpace(name))
-                {
-                    continue;
-                }
-
-                games.Add(new InstalledGame(
-                    "Epic",
-                    name!,
-                    string.IsNullOrWhiteSpace(dir) ? null : dir!.TrimEnd('\\'),
-                    [],   // реестр не нужен: путь живёт в манифесте
-                    "манифест " + Path.GetFileName(file)));
-            }
-            catch
-            {
-                // битый манифест — не повод падать
-            }
-        }
-
-        return games;
     }
 
     // ── GOG Galaxy ────────────────────────────────────────────────────────────────
@@ -533,18 +354,5 @@ public static class PlatformGameScanner
         }
 
         return games;
-    }
-
-    private static string NameFromFolder(string dir, string fallback)
-    {
-        try
-        {
-            var leaf = new DirectoryInfo(dir).Name;
-            return string.IsNullOrWhiteSpace(leaf) ? fallback : leaf;
-        }
-        catch
-        {
-            return fallback;
-        }
     }
 }

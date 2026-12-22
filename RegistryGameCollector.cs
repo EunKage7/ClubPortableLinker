@@ -198,6 +198,10 @@ public static partial class RegistryGameCollector
             // «reg import» не читает многострочные строковые значения, записанные
             // «reg export»: значение уехало бы в пакет и вернулось пустым (код 0).
             RegistryExportFix.NormalizeMultilineValues(filePath);
+            if (!PackageTrust.KeepExport(filePath, key, log))
+            {
+                continue;
+            }
 
             // reg export ВСЕГДА рекурсивен, а в захват попадают и общие ветки лаунчера
             // (Ubisoft\Launcher\Installs, EA\Games и т.п.). Живой случай: пакет одной игры
@@ -233,6 +237,25 @@ public static partial class RegistryGameCollector
         }
 
         ConfigStore.SavePackage(portableRoot, config);
+
+        // Способ Б: по захваченным играм выучить, как лаунчер регистрирует игры, — дальше
+        // --sync-games и --serve подхватывают новые сами. Только для лаунчеров без рецепта
+        // игр: у Ubisoft/EA/Battle.net схема уже описана рецептом.
+        if (exported > 0 && PlatformGameScanner.RecipesOfProfile(profile, RecipeStore.All.Where(r =>
+                r.Games?.Discovery is "registry" or "files")).Count == 0)
+        {
+            try
+            {
+                foreach (var note in LearnedGames.Learn(profile, portableRoot, log).Notes)
+                {
+                    log("Схема игр: " + note);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                log($"Схему игр выучить не удалось: {ex.Message}");
+            }
+        }
 
         // Захват меняет манифест (добавляется GameModule со своими reg-файлами) и сами .reg —
         // ровно то, что закрывает integrity.json. Без пересчёта СВОЙ ЖЕ захват ломал проверку:
@@ -525,31 +548,6 @@ public static partial class RegistryGameCollector
                 try { File.Delete(temp); } catch { /* временный файл */ }
             }
         }
-    }
-
-    private static string? ReadFirstRegistryKey(string regFile)
-    {
-        try
-        {
-            // detectEncodingFromByteOrderMarks: reg export даёт UTF-16 LE с BOM —
-            // читаем по BOM; недоступный/занятый файл не должен ронять весь захват.
-            using var reader = new StreamReader(regFile, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            string? line;
-            while ((line = reader.ReadLine()) is not null)
-            {
-                var trimmed = line.Trim();
-                if (trimmed.StartsWith("[HKEY_", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith("]"))
-                {
-                    return trimmed.Trim('[', ']');
-                }
-            }
-        }
-        catch
-        {
-            // Файл занят/недоступен/битый — пропускаем (refresh просто не тронет его).
-        }
-
-        return null;
     }
 
     private static string? ReadKeyFingerprint(string fullPath)
@@ -901,16 +899,23 @@ public static partial class RegistryGameCollector
     // к ЭТОМУ пакету. Раньше вайтлист был безусловным: Steam, работающий в фоне во
     // время захвата игры Ubisoft, постоянно меняет HKCU\Software\Valve\Steam — его
     // ключи попадали в diff и экспортировались в пакет Ubisoft (кросс-контаминация).
-    private static readonly (string[] Prefixes, string[] Markers)[] LauncherVendorBranches =
+    // Ветки платформ с рецептом (Ubisoft, EA, Battle.net, Epic) — из Registry.Owns рецептов.
+    // Префиксы разных вендоров не пересекаются, поэтому порядок списка не важен.
+    private static readonly Lazy<(string[] Prefixes, string[] Markers)[]> LauncherVendorBranchesLazy = new(() =>
+        RecipeStore.All
+            .Where(r => r.Registry.Owns.Prefixes.Count > 0)
+            .Select(r => (r.Registry.Owns.Prefixes.ToArray(), r.Registry.Owns.Markers.ToArray()))
+            .Concat(HardcodedVendorBranches ?? [])
+            .ToArray());
+
+    private static (string[] Prefixes, string[] Markers)[] LauncherVendorBranches => LauncherVendorBranchesLazy.Value;
+
+    private static readonly (string[] Prefixes, string[] Markers)[] HardcodedVendorBranches =
     [
-        (["SOFTWARE\\Epic Games"], ["Epic"]),
-        (["SOFTWARE\\Electronic Arts", "SOFTWARE\\EA Games", "SOFTWARE\\Origin"], ["EA", "Electronic Arts", "Origin"]),
         (["SOFTWARE\\Roberts Space Industries", "SOFTWARE\\Cloud Imperium Games"], ["RSI", "Star Citizen", "Roberts", "Cloud Imperium"]),
         (["SOFTWARE\\RAGE-MP"], ["RAGE"]),
         (["SOFTWARE\\Valve\\Steam"], ["Steam"]),
-        (["SOFTWARE\\Ubisoft"], ["Ubisoft", "Uplay"]),
         (["SOFTWARE\\GOG.com"], ["GOG"]),
-        (["SOFTWARE\\Blizzard Entertainment"], ["Battle.net", "Blizzard"]),
         (["SOFTWARE\\Rockstar Games"], ["Rockstar"]),
         (["SOFTWARE\\Wargaming.net"], ["Wargaming"]),
         (["SOFTWARE\\Lesta"], ["Lesta"]),

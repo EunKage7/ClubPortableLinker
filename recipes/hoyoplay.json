@@ -1,0 +1,82 @@
+{
+  "SchemaVersion": 2,
+  "Id": "hoyoplay",
+  "Name": "HoYoPlay",
+  "Hint": "HoYoverse: Genshin, HSR, ZZZ (launcher.exe)",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Лаунчер ставится в Program Files\\HoYoPlay (C:) и держит вход и список игр в профиле — после отката пропадёт. Игры держать на игровом диске.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C: с HoYoPlay в образе: видит ли Genshin на D:? Где лаунчер хранит путь игры (файл в %APPDATA%\\Cognosphere\\HYP или реестр)? Тогда — Library и Games."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "HoYoPlay"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "HoYoPlay"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\HoYoPlay",
+        "Marker": "launcher.exe"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\HoYoPlay",
+        "Marker": "launcher.exe"
+      },
+      {
+        "Dir": "C:\\HoYoPlay",
+        "Marker": "launcher.exe"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "сам лаунчер"
+    },
+    {
+      "Path": "%APPDATA%\\Cognosphere",
+      "Why": "настройки и вход HoYoPlay (глобальная версия)"
+    },
+    {
+      "Path": "%APPDATA%\\miHoYo",
+      "Why": "настройки лаунчера (CN/старые версии)"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Cognosphere\\HYP"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Cognosphere"
+      ],
+      "Markers": [
+        "HoYoPlay",
+        "Cognosphere"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Обновляется сам. Игры (Genshin и др.) держат настройки в HKCU\\Software\\miHoYo\\<игра> и LocalLow\\miHoYo — их ловит разведка по игре. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

@@ -21,19 +21,36 @@ public sealed class LinkerSettings
     public int WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
 
-    // Журнал-шторка справа: открыт или свёрнут (макет 2.0 — по умолчанию свёрнут, последняя
-    // строка видна в подвале). Запоминаем выбор оператора между запусками.
-    public bool JournalOpen { get; set; }
-
     // Отчёт смены в Telegram (кнопка «Отчёт смены», флаг --report). Пусто — только файл в Logs\.
     // Файл настроек лежит рядом с exe на сервере клуба и в репозиторий не попадает.
     public string ReportTelegramToken { get; set; } = "";
     public string ReportTelegramChatId { get; set; } = "";
 
-    private static string SettingsPath =>
+    // Стоят ли лаунчеры в образе C: клуба (yes|no|unknown). От этого зависит вердикт режима:
+    // в образе — режим рецепта (none/reg), не в образе — полный портабл. Окно спрашивает один раз,
+    // CLI берёт --in-image, без ответа собирается полный с предупреждением.
+    public string LaunchersInImage { get; set; } = "unknown";
+
+    // «Обслуживание» → «Автоподхват новых игр»: проверка забирает в пакеты реестр игр,
+    // поставленных после сборки (выключено — как --serve --no-capture).
+    public bool MaintenanceCaptureGames { get; set; } = true;
+
+    // Эффекты окна (звёзды, кометы, солнце, плавные появления). Переключаются в визитке
+    // ZAKAT. По умолчанию включены — системную «анимацию Windows» не слушаем: на серверных
+    // образах она выключена, и эффекты пропадали без объяснений.
+    public bool Effects { get; set; } = true;
+
+    internal static string SettingsPath =>
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
             "linker.settings.json");
+
+    private static readonly Lazy<LinkerSettings> SharedInstance = new(Load);
+
+    // Один экземпляр на всё окно. Раньше каждый раздел держал свою копию, и Save() одного
+    // затирал поля другого: ответ «лаунчеры в образе» стирал отметки проверок и «Эффекты».
+    // Интерфейс читает и пишет только через Shared; Load — для CLI и движка (разовое чтение).
+    public static LinkerSettings Shared => SharedInstance.Value;
 
     public static LinkerSettings Load()
     {
@@ -46,23 +63,69 @@ public sealed class LinkerSettings
         }
         catch
         {
-            // битый файл настроек не должен мешать запуску
+            // Битый файл (опечатка при правке руками) не мешает запуску, но следующий Save()
+            // перезапишет его умолчаниями — оставляем копию, чтобы было что вернуть.
+            try { File.Copy(SettingsPath, SettingsPath + ".bad", overwrite: true); } catch { }
         }
 
         return new LinkerSettings();
+    }
+
+    // Папка, где лежит пакет, попадает в поиск раздела «Пакеты»: оператор мог собрать его не в
+    // <диск>:\Programs. Пакет прямо в корне диска запоминается сам, иначе скан обходил бы весь диск.
+    // true — список изменился.
+    public bool RememberPackage(string packageRoot)
+    {
+        try
+        {
+            var package = Path.GetFullPath(packageRoot).TrimEnd('\\');
+            var parent = Path.GetDirectoryName(package);
+            var root = string.IsNullOrWhiteSpace(parent) || Path.GetPathRoot(package) == parent ? package : parent;
+            if (PackageCatalog.OperatorRoots(this).Contains(root, StringComparer.OrdinalIgnoreCase)) return false;
+            CatalogRoots.Add(root);
+            Save();
+            return true;
+        }
+        catch
+        {
+            return false; // поиск — удобство, сборке и открытию пакета не мешает
+        }
     }
 
     // Причина последнего неудачного сохранения (или null). UI показывает её оператору:
     // раньше ошибка глоталась молча, а интерфейс всё равно писал «Папка поиска добавлена» —
     // при запуске с read-only/откатываемого образа или из Program Files настройки и геометрия
     // окна терялись после перезапуска, и понять почему было невозможно.
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? LastSaveError { get; private set; }
 
-    public void Save()
+    // Бота для отчёта вписывают в файл руками, часто при открытом окне. Интерфейс эти поля не
+    // меняет, поэтому прав всегда файл: иначе закрытие окна затирало бы свежий токен пустым.
+    public void ReloadHandEdited()
     {
         try
         {
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            if (!File.Exists(SettingsPath)) return;
+            if (JsonSerializer.Deserialize<LinkerSettings>(File.ReadAllText(SettingsPath)) is not { } disk) return;
+            ReportTelegramToken = disk.ReportTelegramToken;
+            ReportTelegramChatId = disk.ReportTelegramChatId;
+        }
+        catch
+        {
+            // файл занят или битый — остаёмся при своём
+        }
+    }
+
+    public void Save()
+    {
+        ReloadHandEdited();
+        try
+        {
+            // Через временный файл: обрыв записи не должен оставить обрезанный json — тогда при
+            // следующем запуске пропали бы все папки поиска и отметки.
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, SettingsPath, overwrite: true);
             LastSaveError = null;
         }
         catch (Exception ex)

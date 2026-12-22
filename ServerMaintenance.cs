@@ -105,6 +105,80 @@ public static class ServerMaintenance
                 {
                     log("  захват пропущен: сначала почините пакет");
                 }
+
+                // Пакет не протухает: игры не на месте и обновившийся лаунчер.
+                //  • Игру, уехавшую на другую букву, переписываем сами, но только на диск, где
+                //    лежит САМ пакет: значит, переназвали весь игровой диск. Нашлась на чужом
+                //    диске — это может быть временно воткнутая флешка/USB-диск, решает оператор.
+                //  • Удалённые игры ночью НЕ убираем: это решение оператора (--sync-games --prune
+                //    или кнопка «Исправить»), обход только говорит о них.
+                if (state != PackageState.Broken)
+                {
+                    var tidyRoot = PathTokens.Expand(profile.PortableRoot, profile);
+                    var tidy = GameStalenessCheck.Tidy(
+                        profile, tidyRoot, prune: false, apply: captureNewGames, line => log(line),
+                        onlyToRoot: Path.GetPathRoot(Path.GetFullPath(package)));
+                    if (captureNewGames && tidy.Retargeted > 0)
+                    {
+                        ConfigStore.SavePackage(profile.ConfigDirectory, config);
+                        PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), line => log("  " + line));
+                        PackageIntegrity.Write(tidyRoot, line => log("  " + line));
+                        log($"  ↻ игр переписано на диск пакета: {tidy.Retargeted}");
+                    }
+                }
+
+                foreach (var issue in report.Issues.Where(i => i.Code == "launcher_updated"))
+                {
+                    log($"  ⚠ {issue.Message}");
+                }
+
+                // Доверие: только у пакета, чья целостность сошлась, — иначе мы бы «узаконили»
+                // подложенный файл новыми суммами и закрытыми правами. --no-capture = «только
+                // отчёт»: тогда ничего не меняем, находка остаётся в проверке.
+                if (captureNewGames && !report.Issues.Any(i => i.Code is "integrity_mismatch" or "registry_forbidden_key"))
+                {
+                    var trustRoot = PathTokens.Expand(profile.PortableRoot, profile);
+                    if (PackageIntegrity.NeedsUpgrade(trustRoot))
+                    {
+                        PackageIntegrity.Write(trustRoot, _ => { });
+                        log("  контроль целостности расширен: скрипты запуска .portable теперь под ним");
+                    }
+
+                    // Старый пакет без отметки версии лаунчера — ставим (только целому пакету:
+                    // у сломанного exe может быть не тот, и мы «запомнили» бы мусор).
+                    if (state != PackageState.Broken && profile.LauncherStamps is not { Count: > 0 }
+                        && LauncherStamps.EnsureStamped(profile) > 0)
+                    {
+                        ConfigStore.SavePackage(profile.ConfigDirectory, config);
+                        PackageIntegrity.Write(trustRoot, _ => { });
+                        log("  запомнил версию лаунчера: теперь проверка заметит его обновление");
+                    }
+
+                    // Run.bat старого поколения — пересобрать: данные не трогаются, меняются только
+                    // батники. Сломанный пакет не трогаем — сначала его чинят.
+                    if (state != PackageState.Broken && report.Issues.Any(i => i.Code == "batch_outdated"))
+                    {
+                        var rebuilt = PortableEngine.Execute(
+                            profile, new ExecutionOptions(true, OperationMode.Batches), line => log("  " + line));
+                        PackageIntegrity.Write(trustRoot, _ => { });
+                        log(rebuilt.Success
+                            ? "  Run.bat был старой версии — пересобран (защита robocopy, автоподключение, фильтр .reg)"
+                            : "  ✖ Run.bat старой версии пересобрать не удалось");
+                        if (!rebuilt.Success)
+                        {
+                            problems.Add("batch_outdated: Run.bat старой версии пересобрать не удалось");
+                        }
+                    }
+
+                    if (report.Issues.Any(i => i.Code == "package_acl_weak"))
+                    {
+                        log("  пакет был открыт юзерам на запись — закрываю (служебные файлы и папки служб)");
+                        if (!PackageAcl.Harden(trustRoot, profile, line => log("  " + line)))
+                        {
+                            problems.Add("package_acl_weak: не удалось закрыть пакет от записи юзерами");
+                        }
+                    }
+                }
             }
             catch (Exception ex)
             {

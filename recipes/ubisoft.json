@@ -1,0 +1,83 @@
+{
+  "SchemaVersion": 2,
+  "Id": "ubisoft",
+  "Name": "Ubisoft Connect",
+  "Hint": "Ubisoft Connect (Uplay)",
+  "Aliases": ["Ubisoft", "Uplay", "UbisoftConnect"],
+
+  "Mode": "reg",
+  "ModeReason": "Лаунчер стоит в Program Files (x86) и в образе переживает откат. Игры на игровом диске, но о них он узнаёт только из HKLM\\...\\Ubisoft\\Launcher\\Installs\\<id>, а эта ветка откатывается. Достаточно возвращать ветки игр и путь библиотеки.",
+  "AllowedModes": ["reg", "full"],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      { "Date": "2026-12-18", "What": "Installs\\<id>\\InstallDir с прямыми слэшами и / на конце — лаунчер видит игру (AC Syndicate)", "How": "живой прогон" },
+      { "Date": "2026-12-18", "What": "settings.yaml misc.game_installation_path = D:/Games/ — лаунчер ставит туда", "How": "живой прогон" },
+      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat запускает upc.exe, Stop.bat закрывает", "How": "живой прогон" }
+    ],
+    "ToVerify": "Режим reg: лаунчер в образе, пакет = только reg игр + путь библиотеки. Откат → Run.bat → игра в библиотеке без «Найти установленные»?"
+  },
+
+  "Detect": {
+    "Match": [
+      { "On": "name", "Kind": "contains", "Any": ["Ubisoft", "Uplay"] },
+      { "On": "path", "Kind": "contains", "Any": ["Ubisoft"] },
+      { "On": "link", "Kind": "contains", "Any": ["Ubisoft"] },
+      { "On": "link-target", "Kind": "contains", "Any": ["Ubisoft"] }
+    ],
+    "Install": [
+      { "Dir": "%ProgramFiles(x86)%\\Ubisoft\\Ubisoft Game Launcher" },
+      { "Dir": "%ProgramFiles%\\Ubisoft\\Ubisoft Game Launcher" }
+    ]
+  },
+
+  "Launcher": {
+    "Exe": ["UbisoftConnect.exe", "upc.exe"],
+    "Root": { "ParentNamed": "Ubisoft Game Launcher" },
+    "Batch": { "Name": "Ubisoft Connect", "Args": "%*", "WorkDir": "exe" }
+  },
+
+  "Folders": [
+    { "Path": "{root}", "Why": "сам лаунчер" },
+    { "Path": "%LOCALAPPDATA%\\Ubisoft Game Launcher", "Why": "вход, кэш, settings.yaml" },
+    { "Path": "%ProgramData%\\Ubisoft", "Why": "общий список установленных файлов (без него «Post patching operations have failed»)" }
+  ],
+
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Ubisoft",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Ubisoft",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft"
+    ],
+    "Owns": { "Prefixes": ["SOFTWARE\\Ubisoft"], "Markers": ["Ubisoft", "Uplay"], "Folders": ["%LOCALAPPDATA%\\Ubisoft Game Launcher"] }
+  },
+
+  "Library": {
+    "Files": ["%LOCALAPPDATA%\\Ubisoft Game Launcher\\settings.yaml"],
+    "Format": "yaml-line",
+    "Key": "misc.game_installation_path",
+    "PathStyle": { "Slash": "/", "Trailing": true },
+    "IfMissing": "insert-under-parent",
+    "Folders": ["Ubisoft", "Ubisoft Games"],
+    "Script": "Library-Ubisoft.ps1"
+  },
+
+  "Games": {
+    "Discovery": "registry",
+    "Registry": {
+      "Root": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs",
+      "Id": "subkey",
+      "InstallDirValue": "InstallDir",
+      "Name": "folder",
+      "NameFallback": "Ubisoft-игра {id}",
+      "RequireInstallDir": true,
+      "Source": "реестр Ubisoft Launcher\\Installs",
+      "PathStyle": { "Slash": "/", "Trailing": true },
+      "ConfirmKeys": ["HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Uplay Install {id}"]
+    },
+    "OnDisk": { "Marker": "uplay_install.state", "IdHook": "ubisoft.state-protobuf" },
+    "Write": [
+      { "Key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs\\{id}", "Value": "InstallDir", "Data": "{dir}" }
+    ]
+  }
+}

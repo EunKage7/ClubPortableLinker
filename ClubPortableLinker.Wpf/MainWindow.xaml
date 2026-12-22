@@ -1,0 +1,319 @@
+<Window x:Class="ClubPortableLinker.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:ClubPortableLinker.Wpf"
+        Title="Club Portable Linker" Width="1440" Height="920" MinWidth="1080" MinHeight="680"
+        Background="Black" FontFamily="{StaticResource Body}" Foreground="{StaticResource Text}"
+        WindowStartupLocation="CenterScreen" AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <Window.Resources>
+    <!-- Плитка пакета. Состояние = цвет + форма метки (точка / кольцо / ромб). -->
+    <DataTemplate x:Key="TileTemplate" DataType="{x:Type local:PackageItem}">
+      <Button Style="{StaticResource Bare}" Click="Tile_Click" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}">
+        <Grid x:Name="Card" Loaded="Card_Loaded" MouseMove="Card_MouseMove" MouseLeave="Card_MouseLeave" RenderTransformOrigin="0.5,0.5">
+          <Grid.RenderTransform><TranslateTransform /></Grid.RenderTransform>
+          <Border x:Name="Frame" CornerRadius="16" Background="{StaticResource TileBg}" BorderBrush="{StaticResource Line}" BorderThickness="1" />
+          <!-- Подсветка под курсором: центр градиента двигается в Card_MouseMove. -->
+          <Border x:Name="Spot" CornerRadius="16" Opacity="0" IsHitTestVisible="False">
+            <Border.Background>
+              <RadialGradientBrush RadiusX="0.75" RadiusY="0.9" Center="0.5,0.5" GradientOrigin="0.5,0.5">
+                <GradientStop Color="#1FFFFFFF" Offset="0" />
+                <GradientStop Color="#00FFFFFF" Offset="1" />
+              </RadialGradientBrush>
+            </Border.Background>
+          </Border>
+          <StackPanel Margin="16">
+            <DockPanel>
+              <Border Width="44" Height="44" CornerRadius="12" Background="{Binding IconBrush}" BorderBrush="#33FFFFFF" BorderThickness="1">
+                <TextBlock Text="{Binding Mono}" FontWeight="Bold" FontSize="16" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Margin="12,0,30,0" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding SubLine}" ToolTip="{Binding SubLine}" Foreground="{StaticResource Muted}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </DockPanel>
+            <ItemsControl ItemsSource="{Binding Ticks}" Margin="-2,16,-2,14" Focusable="False">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border x:Name="T" Height="4" CornerRadius="2" Margin="2,0" Background="{StaticResource Text}" />
+                  <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding}" Value="False">
+                      <Setter TargetName="T" Property="Background" Value="{StaticResource Rose}" />
+                      <Setter TargetName="T" Property="Opacity" Value="0.55" />
+                    </DataTrigger>
+                  </DataTemplate.Triggers>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <DockPanel>
+              <Border x:Name="Pill" CornerRadius="10" Padding="8,3,10,3" Background="#14FFFFFF" BorderThickness="1" BorderBrush="Transparent">
+                <StackPanel Orientation="Horizontal">
+                  <Border x:Name="Led" Width="8" Height="8" CornerRadius="4" Background="{StaticResource Text}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform><RotateTransform /></Border.RenderTransform>
+                  </Border>
+                  <TextBlock x:Name="PillText" Text="{Binding StatusLabel}" FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding SizeText}" Foreground="{StaticResource Muted}" FontSize="12.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" />
+            </DockPanel>
+          </StackPanel>
+          <!-- Папка пакета в Проводнике прямо с плитки, без открытия карточки. -->
+          <Button Style="{StaticResource Bare}" Click="TileFolder_Click" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
+                  ToolTip="Открыть папку пакета в Проводнике" AutomationProperties.Name="{Binding Name, StringFormat=Папка пакета {0}}">
+            <Border Width="30" Height="30" CornerRadius="8" Background="#0FFFFFFF" BorderBrush="{StaticResource Line}" BorderThickness="1">
+              <Path Data="M3,7 C3,5.9 3.9,5 5,5 L9,5 L11,7 L19,7 C20.1,7 21,7.9 21,9 L21,17 C21,18.1 20.1,19 19,19 L5,19 C3.9,19 3,18.1 3,17 Z"
+                    Stroke="{StaticResource Muted}" StrokeThickness="1.7" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" />
+            </Border>
+          </Button>
+        </Grid>
+      </Button>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Status}" Value="Broken">
+          <Setter TargetName="Frame" Property="BorderBrush" Value="#88FF6B81" />
+          <Setter TargetName="Pill" Property="Background" Value="{StaticResource Rose}" />
+          <Setter TargetName="PillText" Property="Foreground" Value="#1A0A0E" />
+          <Setter TargetName="PillText" Property="FontWeight" Value="Bold" />
+          <Setter TargetName="Led" Property="Background" Value="#1A0A0E" />
+          <Setter TargetName="Led" Property="CornerRadius" Value="1" />
+          <Setter TargetName="Led" Property="Width" Value="7" />
+          <Setter TargetName="Led" Property="Height" Value="7" />
+          <Setter TargetName="Led" Property="RenderTransform"><Setter.Value><RotateTransform Angle="45" /></Setter.Value></Setter>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="Check">
+          <Setter TargetName="Frame" Property="BorderBrush" Value="#44FFB86B" />
+          <Setter TargetName="Pill" Property="Background" Value="#10FFB86B" />
+          <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource Amber}" />
+          <Setter TargetName="PillText" Property="Foreground" Value="#FFD3A1" />
+          <Setter TargetName="Led" Property="Background" Value="Transparent" />
+          <Setter TargetName="Led" Property="BorderBrush" Value="{StaticResource Amber}" />
+          <Setter TargetName="Led" Property="BorderThickness" Value="1.5" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Status}" Value="Busy">
+          <Setter TargetName="Frame" Property="BorderBrush" Value="#66B48CFF" />
+          <Setter TargetName="Pill" Property="Background" Value="#22B48CFF" />
+          <Setter TargetName="Led" Property="Background" Value="{StaticResource Violet}" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <Style x:Key="NavText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="Chip" TargetType="Button" BasedOn="{StaticResource BtnBase}">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+      <Setter Property="Padding" Value="14,7" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+    <Style x:Key="Corner" TargetType="Path">
+      <Setter Property="Stroke" Value="#56585F" />
+      <Setter Property="StrokeThickness" Value="1" />
+      <Setter Property="Width" Value="14" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+  </Window.Resources>
+
+  <Grid Background="Black">
+    <!-- Звёзды и закатное свечение у горизонта: декор, мышь сквозь них проходит. -->
+    <Canvas x:Name="Stars" IsHitTestVisible="False" ClipToBounds="True" />
+    <Ellipse Width="640" Height="640" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-140,-280" Opacity="0.10" IsHitTestVisible="False">
+      <Ellipse.Fill>
+        <RadialGradientBrush>
+          <GradientStop Color="#FF7A8A" Offset="0" />
+          <GradientStop Color="#B48CFF" Offset="0.5" />
+          <GradientStop Color="#00B48CFF" Offset="1" />
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+
+    <DockPanel>
+      <!-- Шапка -->
+      <Border DockPanel.Dock="Top" Background="#E6050506" BorderBrush="{StaticResource LineSoft}" BorderThickness="0,0,0,1" Padding="24,14">
+        <DockPanel>
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+            <Viewbox Width="36" Height="36">
+              <Canvas Width="24" Height="24">
+                <Rectangle Width="24" Height="24" RadiusX="6" RadiusY="6" Fill="{StaticResource Sunset}" />
+                <Path Data="M8.5,9 A3.5,3.5 0 0 1 15.5,9 M5.5,9 L18.5,9 L6,19.5 L19,19.5" Stroke="Black" StrokeThickness="1.7"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+              </Canvas>
+            </Viewbox>
+            <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="Club Portable Linker" FontWeight="SemiBold" FontSize="16" />
+              <TextBlock Text="Сборщик портабл-пакетов" Foreground="{StaticResource Muted}" FontSize="12.5" />
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Border x:Name="AdminChip" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="11,4" Margin="0,0,10,0" VerticalAlignment="Center"
+                    ToolTip="Права администратора нужны для junction-ссылок и импорта .reg">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="AdminDot" Width="6" Height="6" Fill="{StaticResource Green}" VerticalAlignment="Center" />
+                <TextBlock x:Name="AdminText" Text="Права администратора" FontSize="12.5" Foreground="#D4D5DA" Margin="7,0,0,0" />
+              </StackPanel>
+            </Border>
+            <Button Content="?" FontWeight="Bold" Width="40" Height="40" Padding="0" HorizontalContentAlignment="Center" Margin="0,0,10,0"
+                    ToolTip="Справка (F1)" Click="Help_Click" />
+            <Button x:Name="PortButton" Style="{StaticResource Primary}" Padding="22,12" FontSize="15" Click="Port_Click">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M12,5 L12,19 M5,12 L19,12" Stroke="#111112" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0" />
+                <TextBlock Text="Портировать программу" Foreground="#111112" FontWeight="Bold" FontSize="15" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <!-- Игрового диска не видно: пакеты живут на нём, без него половина действий не имеет смысла. -->
+      <Border x:Name="DiskBanner" DockPanel.Dock="Top" Visibility="Collapsed" Background="#1AFFB86B" BorderBrush="#66FFB86B" BorderThickness="0,0,0,1" Padding="24,10">
+        <DockPanel>
+          <Button x:Name="DiskRetry" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="Искать снова" Click="DiskRetry_Click" />
+          <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+            <TextBlock Text="Игрового диска не видно" FontWeight="SemiBold" />
+            <TextBlock Style="{StaticResource MutedText}" Text="Пакеты и игры живут на нём (D:, E: и так далее). Подключи диск, линкер проверяет сам каждые 15 секунд." />
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="232" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Меню: пилюля скользит под выбранный пункт с пружиной. -->
+        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource LineSoft}" BorderThickness="0,0,1,0" Padding="14,20">
+          <DockPanel>
+            <Button x:Name="ZakatButton" DockPanel.Dock="Bottom" Style="{StaticResource Bare}" Click="Zakat_Click" ToolTip="Открыть визитку ZAKAT">
+              <Grid>
+                <Border x:Name="ZakatBeam" CornerRadius="12" Margin="-1" />
+                <Border CornerRadius="12" Margin="0" Padding="10,16,10,12">
+                  <Border.Background>
+                    <RadialGradientBrush Center="0.5,1" GradientOrigin="0.5,1" RadiusX="1.2" RadiusY="0.8">
+                      <GradientStop Color="#2A1420" Offset="0" />
+                      <GradientStop Color="#000000" Offset="0.6" />
+                    </RadialGradientBrush>
+                  </Border.Background>
+                  <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="夜 月 静 夢 影" FontFamily="{StaticResource Kana}" FontSize="10" Foreground="{StaticResource Mist}" HorizontalAlignment="Center" />
+                    <local:StripedSun x:Name="NavSun" Width="96" Height="40" Margin="0,8,0,0" Drift="True" />
+                    <Rectangle Height="1" Width="120" Fill="#99E8E8EC" />
+                    <TextBlock Text="Z  A  K  A  T" FontFamily="{StaticResource Display}" FontSize="17" Foreground="{StaticResource Silver}" HorizontalAlignment="Center" Margin="0,8,0,0" />
+                    <TextBlock Text="銀の影 · ꜱɪʟᴠᴇʀ ꜱʜᴀᴅᴏᴡ" FontFamily="{StaticResource Kana}" FontSize="9.5" Foreground="{StaticResource Mist}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                    <TextBlock x:Name="ZakatHint" Text="открыть визитку" FontSize="11" Foreground="{StaticResource Mist}" HorizontalAlignment="Center" Margin="0,6,0,0" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Button>
+            <Grid>
+              <Border x:Name="NavPill" Height="43" VerticalAlignment="Top" CornerRadius="10" IsHitTestVisible="False">
+                <Border.RenderTransform><TranslateTransform x:Name="NavPillShift" /></Border.RenderTransform>
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#1E1F23" Offset="0" />
+                    <GradientStop Color="#121215" Offset="1" />
+                  </LinearGradientBrush>
+                </Border.Background>
+                <Border Width="2" HorizontalAlignment="Left" CornerRadius="1" Margin="0,8" Background="{StaticResource Sunset}" />
+              </Border>
+              <StackPanel x:Name="NavList" VerticalAlignment="Top" />
+            </Grid>
+          </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1">
+          <!-- Библиотека -->
+          <ScrollViewer x:Name="LibraryView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel x:Name="LibraryStack" Margin="28,24,20,40">
+              <!-- Диск -->
+              <Grid Margin="0,0,0,16">
+                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource LineSoft}" BorderThickness="1" CornerRadius="4" Padding="26,22">
+                  <StackPanel>
+                    <WrapPanel>
+                      <TextBlock x:Name="DiskBig" Text="0 ГБ" FontWeight="SemiBold" FontSize="36" TextOptions.TextFormattingMode="Ideal" Margin="0,0,18,0" />
+                      <TextBlock x:Name="DiskSub" Text="считаю размеры пакетов…" Foreground="{StaticResource Soft}" VerticalAlignment="Bottom" Margin="0,0,18,6" />
+                      <TextBlock x:Name="SegLabel" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <Grid x:Name="Segs" Height="28" Margin="0,14,0,0" />
+                  </StackPanel>
+                </Border>
+                <Path Style="{StaticResource Corner}" Data="M0,14 L0,0 L14,0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" />
+                <Path Style="{StaticResource Corner}" Data="M0,0 L14,0 L14,14" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" />
+                <Path Style="{StaticResource Corner}" Data="M0,0 L0,14 L14,14" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" />
+                <Path Style="{StaticResource Corner}" Data="M14,0 L14,14 L0,14" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" />
+              </Grid>
+
+              <!-- Здоровье -->
+              <Border x:Name="Health" CornerRadius="16" Padding="18,16" Margin="0,0,0,18" BorderThickness="1">
+                <DockPanel>
+                  <Border x:Name="HealthLed" Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,16,0" RenderTransformOrigin="0.5,0.5" />
+                  <Button x:Name="VerifyAllButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Проверить все пакеты" Padding="18,10" Click="VerifyAll_Click" />
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="HealthTitle" FontWeight="SemiBold" FontSize="15" />
+                    <TextBlock x:Name="HealthText" Style="{StaticResource MutedText}" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+
+              <DockPanel Margin="0,0,0,12">
+                <TextBlock x:Name="LibTitle" Text="Пакеты" Style="{StaticResource H1}" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                  <Border Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,0" Height="40" Width="260" Margin="0,0,10,0">
+                    <Grid>
+                      <TextBlock x:Name="SearchHint" Text="Название или путь" Foreground="{StaticResource Ash}" VerticalAlignment="Center" IsHitTestVisible="False" />
+                      <TextBox x:Name="Search" TextChanged="Search_TextChanged" AutomationProperties.Name="Найти пакет по названию или пути" />
+                    </Grid>
+                  </Border>
+                  <Button Style="{StaticResource Ghost}" Content="Добавить папку" Margin="0,0,8,0" Click="AddFolder_Click" ToolTip="Папка, где искать пакеты (например D:\Programs)" />
+                  <Button Style="{StaticResource Ghost}" Content="Обновить список" Click="Rescan_Click" />
+                </StackPanel>
+              </DockPanel>
+
+              <WrapPanel x:Name="Chips" Margin="0,0,0,16" />
+
+              <TextBlock x:Name="EmptyText" Style="{StaticResource MutedText}" Visibility="Collapsed" Margin="0,8" />
+              <ItemsControl x:Name="Tiles" ItemTemplate="{StaticResource TileTemplate}" Focusable="False">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><local:TilePanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Журнал этой сессии (JournalView, строится в коде). -->
+          <ContentControl x:Name="JournalHost" Visibility="Collapsed" Focusable="False" />
+          <!-- Обслуживание (MaintenanceView, строится в коде). -->
+          <ContentControl x:Name="MaintenanceHost" Visibility="Collapsed" Focusable="False" />
+
+          <!-- «Создать пакет» (CreateView с мастером внутри) и «Применить / Проверить» (ApplyView), строятся в коде. -->
+          <ContentControl x:Name="CreateHost" Visibility="Collapsed" Focusable="False" />
+          <ContentControl x:Name="ApplyHost" Visibility="Collapsed" Focusable="False" />
+          <!-- Лаунчеры на ПК (LaunchersView, строится в коде). -->
+          <ContentControl x:Name="LaunchersHost" Visibility="Collapsed" Focusable="False" />
+          <!-- Игры и reg (GamesView, строится в коде). -->
+          <ContentControl x:Name="GamesHost" Visibility="Collapsed" Focusable="False" />
+          <!-- Справка (GuideView, строится при первом открытии). -->
+          <ContentControl x:Name="GuideHost" Visibility="Collapsed" Focusable="False" />
+
+        </Grid>
+      </Grid>
+    </DockPanel>
+
+    <!-- Карточка пакета -->
+    <Grid x:Name="DrawerHost" Visibility="Collapsed">
+      <Border x:Name="DrawerBackdrop" Background="#99000000" MouseDown="DrawerBackdrop_MouseDown" />
+      <Border x:Name="Drawer" Width="640" HorizontalAlignment="Right" Background="#161618" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0">
+        <Border.RenderTransform><TranslateTransform x:Name="DrawerShift" /></Border.RenderTransform>
+        <!-- Содержимое карточки — PackageCard (строится в коде): Обзор / Игры и reg / Все действия. -->
+        <ContentControl x:Name="DrawerContent" Focusable="False" />
+      </Border>
+    </Grid>
+
+    <local:Toasts x:Name="Toast" />
+
+    <!-- Визитка -->
+    <Grid x:Name="AboutHost" Visibility="Collapsed">
+      <Border Background="#D0000000" MouseDown="AboutBackdrop_MouseDown" />
+      <local:ZakatCard x:Name="About" HorizontalAlignment="Center" VerticalAlignment="Center" CloseRequested="About_CloseRequested" />
+    </Grid>
+  </Grid>
+</Window>

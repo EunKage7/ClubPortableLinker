@@ -1,0 +1,88 @@
+{
+  "SchemaVersion": 2,
+  "Id": "discord",
+  "Name": "Discord",
+  "Hint": "Discord (Squirrel, Discord.exe)",
+  "Mode": "full",
+  "ModeReason": "Ставится в профиль (%LOCALAPPDATA%\\Discord, app-<версия>) — после отката его нет.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, Run.bat → Discord открывается разлогиненным, голос работает."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Discord"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Discord"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%LOCALAPPDATA%\\Discord",
+        "Marker": "Update.exe"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "%LOCALAPPDATA%\\Discord",
+      "Why": "сама программа (Squirrel)"
+    },
+    {
+      "Path": "%APPDATA%\\discord",
+      "Why": "настройки"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Classes\\discord"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Classes\\discord",
+        "SOFTWARE\\Discord"
+      ],
+      "Markers": [
+        "Discord"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Secrets": [
+    {
+      "Path": "%APPDATA%\\discord\\Local Storage",
+      "Why": "вход в аккаунт"
+    },
+    {
+      "Path": "%APPDATA%\\discord\\Session Storage",
+      "Why": "сессия"
+    },
+    {
+      "Path": "%APPDATA%\\discord\\Network",
+      "Why": "куки (новые версии)"
+    },
+    {
+      "Path": "%APPDATA%\\discord\\Cookies",
+      "Why": "куки (старые версии)"
+    }
+  ],
+  "Notes": "Путь проверен (13.12). Сессия в пакете не живёт: Run.bat стирает вход перед каждым запуском — клиенты входят сами."
+}

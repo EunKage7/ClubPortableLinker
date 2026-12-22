@@ -38,3 +38,6 @@ ops/test-reports/
 # Выгрузки дизайн-инструмента (минифицированный бандл, 2+ МБ каждая)
 ops/design-canvas/
 ops/design-canvas-buttons/
+
+# Настройки рядом с exe: там может лежать токен бота
+linker.settings.json*

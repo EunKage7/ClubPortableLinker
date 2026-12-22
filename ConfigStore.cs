@@ -287,6 +287,10 @@ public static class ConfigStore
             {
                 profile.PortableRoot = "{configDir}";
             }
+
+            // Версия запускателя — только тем, у кого отметки ещё нет: принятие обновления
+            // отдельной командой (--accept-launcher), а не любым сохранением.
+            LauncherStamps.EnsureStamped(profile);
         }
 
         // Атомарная запись: пишем во временный файл и заменяем — обрыв питания
@@ -305,6 +309,8 @@ public static class ConfigStore
             if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { } }
         }
 
+        // Манифест записали мы сами — его сумма в контроле целостности должна это знать.
+        PackageIntegrity.RefreshEntry(root, manifestPath);
         return manifestPath;
     }
 

@@ -112,6 +112,8 @@ public static class PackageVerifier
             issues.Add(Warning("integrity_unavailable", "Не удалось проверить целостность: " + ex.Message, fullPackagePath));
         }
 
+        VerifyTrust(profile, fullPackagePath, issues);
+
         // Ссылки-сироты: junction в системной папке ведёт внутрь этого пакета, но в манифесте его
         // нет — остался от прежней сборки. Живой случай 18.12: C:\Program Files\EA Games смотрел
         // в D:\Programs\EA\ProgramFiles\EA Games (старая раскладка, папки уже нет), и EA app
@@ -211,6 +213,8 @@ public static class PackageVerifier
         VerifyLinks(profile, issues);
         VerifyRegistry(profile, issues);
         VerifyGamesVisibility(profile, issues);
+        VerifyGamePaths(profile, issues);
+        VerifyLauncherVersion(profile, issues);
 
         // Если ссылки ещё не применены, данных в пакете нет — и запускателя там тоже нет.
         // Ругаться на его отсутствие в этом состоянии бессмысленно: он появится после
@@ -392,6 +396,140 @@ public static class PackageVerifier
         catch
         {
             // сканер платформ — подсказка, а не приговор: его сбой не должен ломать verify
+        }
+    }
+
+    // Игры пакета, которых уже нет на своём месте (эпик «пакет не протухает»).
+    //  • game_path_wrong_drive — папка игры нашлась на другой букве: диск переназвали или пакет
+    //    увезли на сервер с другим игровым диском. Чинится --sync-games (переписывает букву).
+    //  • game_files_missing — диск на месте, папки нет: игру удалили, а .reg в пакете остался,
+    //    и лаунчер на клиенте начнёт качать её заново. Чинится --sync-games --prune.
+    //  • game_drive_absent — диска из .reg сейчас нет вовсе: просто сообщаем, ничего не трогаем.
+    private static void VerifyGamePaths(AppProfile profile, List<PackageVerificationIssue> issues)
+    {
+        try
+        {
+            foreach (var item in GameStalenessCheck.Analyze(profile))
+            {
+                var path = item.Primary is { } primary ? GameStalenessCheck.Normalize(primary.Path) : null;
+                switch (item.State)
+                {
+                    case GamePathState.WrongDrive:
+                        issues.Add(Warning("game_path_wrong_drive",
+                            $"Игра «{item.Game.Name}» лежит на {item.NewRoot}, а её регистрация указывает на {GameStalenessCheck.RootOf(path!)}. " +
+                            "Лаунчер на клиенте её не найдёт. Переписать букву: --sync-games (оригинал reg сохранится в .portable\\Removed).",
+                            path));
+                        break;
+                    case GamePathState.Missing:
+                        issues.Add(Warning("game_files_missing",
+                            $"Игры «{item.Game.Name}» нет на диске, а её регистрация в пакете осталась — лаунчер покажет её установленной и начнёт качать заново. " +
+                            (item.SafeToPrune
+                                ? "Убрать регистрацию: --sync-games --prune."
+                                : "Папки библиотеки тоже нет — проверьте, не переименовали ли её; если игру удалили: --sync-games --prune --force."),
+                            path));
+                        break;
+                    case GamePathState.DriveAbsent:
+                        issues.Add(Info("game_drive_absent",
+                            $"Диска игры «{item.Game.Name}» сейчас нет ({GameStalenessCheck.RootOf(path!)}) — подключите игровой диск.",
+                            path));
+                        break;
+                }
+            }
+        }
+        catch
+        {
+            // подсказка, а не приговор: сбой разбора reg не должен ломать verify
+        }
+    }
+
+    // Лаунчер обновился после сборки пакета: новая версия могла завести папку или ветку
+    // реестра, которой в пакете нет — на клиенте после отката её не будет. Не ошибка (обычно
+    // всё работает), но пакет надо пересмотреть: --diff-package покажет новое, --accept-launcher
+    // примет версию.
+    private static void VerifyLauncherVersion(AppProfile profile, List<PackageVerificationIssue> issues)
+    {
+        try
+        {
+            foreach (var drift in LauncherStamps.FindDrift(profile))
+            {
+                issues.Add(Warning("launcher_updated",
+                    (drift.Downgraded
+                        ? $"Версия «{drift.Batch}» ОТКАТИЛАСЬ: пакет собран на {drift.Was}, на диске {drift.Now}. "
+                        : $"«{drift.Batch}» обновился после сборки пакета: {drift.Was} → {drift.Now}. ") +
+                    "Проверьте, не завёл ли он новых папок (--diff-package), и примите версию: --accept-launcher.",
+                    drift.Exe));
+            }
+        }
+        catch
+        {
+            // версия — подсказка; нечитаемый exe не повод валить проверку
+        }
+    }
+
+    // Доверие к пакету: то, что Run.bat исполняет под администратором на каждом клиенте.
+    //  • registry_forbidden_key — .reg с автозапуском, перехватом exe, политиками (PackageTrust).
+    //    Смотрим ВСЕ .reg, которые импортирует Run.bat (глоб), а не только манифест: подложенный
+    //    файл в манифест не попадает. Новый Run.bat такой файл не импортирует, старый — да.
+    //  • registry_delete_key — в .reg есть «[-HKEY…]» или «"имя"=-»: предупреждение, Run.bat не блокирует.
+    //  • package_acl_weak — юзеры клуба могут менять служебные файлы или exe служб (PackageAcl).
+    private static void VerifyTrust(AppProfile profile, string fullPackagePath, List<PackageVerificationIssue> issues)
+    {
+        string portableRoot;
+        try
+        {
+            portableRoot = ConfigStore.ResolvePortableRoot(fullPackagePath);
+        }
+        catch
+        {
+            return;
+        }
+
+        var files = PackageTrust.RegistryFilesImportedByRunBat(portableRoot)
+            .Concat(profile.AllRegistryFiles().Select(entry => SafeFullPath(PathTokens.Expand(entry, profile))))
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var hits = PackageTrust.FindForbidden(file);
+            if (hits.Count > 0)
+            {
+                issues.Add(Error(
+                    "registry_forbidden_key",
+                    $"В reg-файле запрещённая ветка ({string.Join(", ", hits)}): {Path.GetFileName(file)}. " +
+                    "Это автозапуск или системная ветка — лаунчеру она не нужна никогда, а подложить её мог кто угодно. " +
+                    "Уберите файл: «Обслуживание» → «Исправить» или --clean-package --apply.",
+                    file));
+            }
+
+            var deletions = PackageTrust.FindDeletions(file);
+            if (deletions.Count > 0)
+            {
+                issues.Add(Warning(
+                    "registry_delete_key",
+                    $"В reg-файле есть удаление ключей или значений ({deletions.Count}), первое: {deletions[0]} — {Path.GetFileName(file)}. " +
+                    "reg export такого не пишет: файл правили руками или подложили, а Run.bat на каждом ПК сотрёт эти ключи. " +
+                    "Если удаление не нужно, уберите строки с «[-…]» и «=-» из файла.",
+                    file));
+            }
+        }
+
+        try
+        {
+            var weak = PackageAcl.FindWeakSpots(portableRoot, profile);
+            if (weak.Count > 0)
+            {
+                var first = weak[0];
+                issues.Add(Warning(
+                    "package_acl_weak",
+                    $"Юзеры клуба могут менять пакет: {first.What} открыта на запись ({first.Who})" +
+                    (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
+                    ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",
+                    first.Path));
+            }
+        }
+        catch
+        {
+            // права прочитать не удалось — не выдумываем находку
         }
     }
 
@@ -600,6 +738,16 @@ public static class PackageVerifier
             if (!File.Exists(batchPath))
             {
                 issues.Add(Warning("batch_missing", $"Командный файл ещё не создан: {batch.Name}", batchPath));
+            }
+            else if (PortableEngine.IsRunBatOutdated(batchPath))
+            {
+                // Старый батник работает, но без того, что добавили позже: /XJ в robocopy
+                // (иначе /MOVE может унести данные соседнего пакета), двух частей для
+                // автоподключения, фильтра опасных .reg. ClientUp такие пакеты пропускает.
+                issues.Add(Warning("batch_outdated",
+                    $"«{batch.Name}» собран старой версией линкера: без защиты robocopy от джанкшнов, без автоподключения при загрузке и фильтра .reg. " +
+                    "Пересоберите: «Проверить сервер» (--serve) сделает сам, или --apply-package --mode Batches.",
+                    batchPath));
             }
 
             // Путь запускателя, который протухнет при следующем обновлении программы.

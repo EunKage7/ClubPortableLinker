@@ -1,0 +1,296 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Палитра «銀の影 · silver shadow» + закатный акцент. Цвет только там, где он что-то
+       значит: янтарь = нужна проверка, роза = сломан, фиолет = работаю. Состояние дублируется
+       формой (точка, кольцо, ромб, черта), чтобы читалось и без цвета. -->
+  <Color x:Key="CBg">#000000</Color>
+  <Color x:Key="CPanel">#050506</Color>
+  <Color x:Key="CSurface">#121214</Color>
+  <Color x:Key="CSurface2">#19191B</Color>
+  <Color x:Key="CLine">#2C2C30</Color>
+  <Color x:Key="CLineSoft">#1C1D21</Color>
+  <Color x:Key="CText">#EDEDEF</Color>
+  <Color x:Key="CMuted">#A9ABB3</Color>
+  <Color x:Key="CSoft">#C2C3C9</Color>
+  <Color x:Key="CAsh">#7C7E86</Color>
+  <Color x:Key="CAmber">#FFB86B</Color>
+  <Color x:Key="CRose">#FF6B81</Color>
+  <Color x:Key="CViolet">#B48CFF</Color>
+  <Color x:Key="CGreen">#7CE0A6</Color>
+
+  <SolidColorBrush x:Key="Bg" Color="{StaticResource CBg}" />
+  <SolidColorBrush x:Key="Panel" Color="{StaticResource CPanel}" />
+  <SolidColorBrush x:Key="Surface" Color="{StaticResource CSurface}" />
+  <SolidColorBrush x:Key="Surface2" Color="{StaticResource CSurface2}" />
+  <SolidColorBrush x:Key="Line" Color="{StaticResource CLine}" />
+  <SolidColorBrush x:Key="LineSoft" Color="{StaticResource CLineSoft}" />
+  <SolidColorBrush x:Key="Text" Color="{StaticResource CText}" />
+  <SolidColorBrush x:Key="Muted" Color="{StaticResource CMuted}" />
+  <SolidColorBrush x:Key="Soft" Color="{StaticResource CSoft}" />
+  <SolidColorBrush x:Key="Ash" Color="{StaticResource CAsh}" />
+  <SolidColorBrush x:Key="Amber" Color="{StaticResource CAmber}" />
+  <SolidColorBrush x:Key="Rose" Color="{StaticResource CRose}" />
+  <SolidColorBrush x:Key="Violet" Color="{StaticResource CViolet}" />
+  <SolidColorBrush x:Key="Green" Color="{StaticResource CGreen}" />
+  <SolidColorBrush x:Key="Silver" Color="#E8E8EC" />
+  <SolidColorBrush x:Key="Mist" Color="#96989F" />
+
+  <LinearGradientBrush x:Key="Sunset" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#FFC67A" Offset="0" />
+    <GradientStop Color="#FF7A8A" Offset="0.55" />
+    <GradientStop Color="#B48CFF" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="SunsetH" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#FFC67A" Offset="0" />
+    <GradientStop Color="#FF7A8A" Offset="0.5" />
+    <GradientStop Color="#B48CFF" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="SunV" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#FFE9BE" Offset="0" />
+    <GradientStop Color="#FF9A8A" Offset="0.55" />
+    <GradientStop Color="#B48CFF" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="TileBg" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#121214" Offset="0" />
+    <GradientStop Color="#0A0A0B" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- Шрифты лежат в Assets\Fonts. Нет файла — WPF берёт следующий в списке.
+       Body = Golos Text (ParaType делал его под экранную кириллицу). Именно статичные начертания
+       Regular/Medium/SemiBold/Bold с хинтингом: прежний Onest был ОДНИМ variable-файлом без
+       хинтов, WPF не умеет оси variable-шрифта — SemiBold/Bold он «жирнил» сам размазыванием
+       контура, а без хинтов глифы в режиме Display прыгали по пикселям («мыло и квадратики»). -->
+  <FontFamily x:Key="Body">pack://application:,,,/Assets/Fonts/#Golos Text, Segoe UI</FontFamily>
+  <FontFamily x:Key="Display">pack://application:,,,/Assets/Fonts/#Didact Gothic, Century Gothic, Segoe UI Light</FontFamily>
+  <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
+  <!-- Segoe UI в хвосте — для ꜱᴍᴀʟʟ ᴄᴀᴘꜱ: в японских шрифтах их нет, были квадратики. -->
+  <FontFamily x:Key="Kana">Yu Gothic UI Light, Meiryo UI, Segoe UI, Segoe UI Symbol, MS Gothic</FontFamily>
+
+  <!-- Без Foreground: неявный стиль TextBlock применяется и к тексту внутри кнопок и перебил
+       бы тёмный текст на белой кнопке. Цвет текста наследуется от окна. -->
+  <Style TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource Body}" />
+    <Setter Property="FontSize" Value="14" />
+    <!-- Чёткость текста задаётся на всё приложение в App (Crisp.Apply): Display + ClearType. -->
+  </Style>
+  <Style x:Key="MutedText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+    <Setter Property="Foreground" Value="{StaticResource Muted}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style x:Key="H1" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+    <!-- Заголовки тем же Golos: у Didact Gothic на кириллице кривая «т» и дырявые пробелы,
+         он остался только в логотипе ZAKAT. -->
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="27" />
+    <!-- Крупный кегль: в Display контур рубится по пикселям и становится угловатым. -->
+    <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+  </Style>
+  <Style x:Key="PathText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+    <Setter Property="FontFamily" Value="{StaticResource Mono}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{StaticResource Muted}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <!-- Базовая кнопка без хромовой рамки Windows: фон и рамка из стиля, нажатие — сдвиг на 1 px. -->
+  <Style x:Key="BtnBase" TargetType="Button">
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="FontFamily" Value="{StaticResource Body}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Padding" Value="14,9" />
+    <Setter Property="Background" Value="#1F1F22" />
+    <Setter Property="BorderBrush" Value="#333337" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Tag" Value="10" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="Root">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+              <ContentPresenter x:Name="Cp" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True" />
+            </Border>
+            <Border x:Name="Focus" CornerRadius="12" Margin="-3" BorderBrush="White" BorderThickness="2" Visibility="Collapsed" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="#2A2A2E" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Root" Property="RenderTransform"><Setter.Value><TranslateTransform Y="1" /></Setter.Value></Setter>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <!-- Недоступная кнопка читается, но видно, что она спит: гаснет рамка и текст. -->
+              <Setter TargetName="Cp" Property="TextElement.Foreground" Value="#7C7E86" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="#232327" />
+              <Setter TargetName="Bd" Property="Background" Value="#0C0C0D" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="Button" BasedOn="{StaticResource BtnBase}" />
+  <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource BtnBase}">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+    <Setter Property="Foreground" Value="{StaticResource Soft}" />
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource BtnBase}">
+    <Setter Property="Background" Value="#F2F2F3" />
+    <Setter Property="BorderBrush" Value="{StaticResource Sunset}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="#111112" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="Root">
+            <Border x:Name="Glow" CornerRadius="12" Margin="-2" Background="{TemplateBinding BorderBrush}" Opacity="0.85" />
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="11" Margin="0.5" Padding="{TemplateBinding Padding}">
+              <ContentPresenter x:Name="Cp" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True" />
+            </Border>
+            <Border x:Name="Focus" CornerRadius="14" Margin="-5" BorderBrush="White" BorderThickness="2" Visibility="Collapsed" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="White" />
+              <Setter TargetName="Glow" Property="Effect">
+                <Setter.Value><DropShadowEffect Color="#FF7A8A" BlurRadius="22" ShadowDepth="0" Opacity="0.6" /></Setter.Value>
+              </Setter>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Root" Property="RenderTransform"><Setter.Value><TranslateTransform Y="1" /></Setter.Value></Setter>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Glow" Property="Opacity" Value="0" />
+              <Setter TargetName="Bd" Property="Background" Value="#232327" />
+              <Setter TargetName="Cp" Property="TextElement.Foreground" Value="#8A8C94" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <!-- Кнопка без фона: пункт меню, плитка, сегмент диска. Внешний вид задаёт контент. -->
+  <Style x:Key="Bare" TargetType="Button">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid Background="Transparent">
+            <ContentPresenter />
+            <Border x:Name="Focus" CornerRadius="12" Margin="-2" BorderBrush="White" BorderThickness="2" Visibility="Collapsed" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Галочка в тон окну: системная — белый квадрат из Windows 7. -->
+  <Style TargetType="CheckBox">
+    <Setter Property="Foreground" Value="{StaticResource Soft}" />
+    <Setter Property="FontFamily" Value="{StaticResource Body}" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="Focus" CornerRadius="8" Margin="-3" Width="24" Height="24" BorderBrush="White" BorderThickness="2" Visibility="Collapsed" />
+            <Border x:Name="Box" Width="18" Height="18" CornerRadius="5" BorderThickness="1.5" BorderBrush="{StaticResource Mist}" Background="Transparent" VerticalAlignment="Center">
+              <Path x:Name="Mark" Data="M3,7.5 L6.2,10.7 L12,4" Stroke="#111112" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed" />
+            </Border>
+            <ContentPresenter x:Name="Cp" Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="HasContent" Value="False">
+              <Setter TargetName="Cp" Property="Visibility" Value="Collapsed" />
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Silver}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Box" Property="Background" Value="{StaticResource Silver}" />
+              <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Silver}" />
+              <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.55" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="TextBox">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="CaretBrush" Value="{StaticResource Text}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontFamily" Value="{StaticResource Body}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style TargetType="ToolTip">
+    <Setter Property="Background" Value="#19191B" />
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+    <Setter Property="FontFamily" Value="{StaticResource Body}" />
+  </Style>
+
+  <!-- Тонкий тёмный скроллбар: системный серый на чёрном фоне режет глаз. -->
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="MinWidth" Value="8" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Track x:Name="PART_Track" IsDirectionReversed="True">
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType="Thumb">
+                    <Border CornerRadius="4" Background="#3A3A3F" Margin="1,2" />
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="Orientation" Value="Horizontal">
+        <Setter Property="Height" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>

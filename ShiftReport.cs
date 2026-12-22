@@ -13,7 +13,8 @@ public sealed record ShiftInput(
     IReadOnlyList<ServerMaintenance.DanglingLink> Dangling,
     int Conflicts,
     int Foreign,
-    int Versioned);
+    int Versioned,
+    int Stale = 0);
 
 // Отчёт смены (2026-12-13).
 //
@@ -40,7 +41,7 @@ public static class ShiftReport
             return new ShiftVerdict(ShiftLevel.Stop, "Клиентов пускать нельзя");
         }
 
-        if (input.Dangling.Count > 0 || input.Foreign > 0 || input.Versioned > 0)
+        if (input.Dangling.Count > 0 || input.Foreign > 0 || input.Versioned > 0 || input.Stale > 0)
         {
             return new ShiftVerdict(ShiftLevel.Attention, "Работает, но есть что починить");
         }
@@ -86,6 +87,11 @@ public static class ShiftReport
         if (input.Versioned > 0)
         {
             sb.AppendLine($"Протухнут пути запуска: {input.Versioned}");
+        }
+
+        if (input.Stale > 0)
+        {
+            sb.AppendLine($"Устарело в пакетах: {input.Stale} (лаунчер обновился, удалённые игры, не та буква диска)");
         }
 
         foreach (var item in broken)

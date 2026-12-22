@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ClubPortableLinker;
 
-public static class Cli
+public static partial class Cli
 {
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
@@ -30,6 +30,35 @@ public static class Cli
                 return 0;
             }
 
+            // Вердикт режима ДО сборки: нужен ли линкер лаунчеру и какой режим (none/reg/full).
+            // Ничего не меняет на ПК — только читает рецепты, каталог и где лежит папка.
+            // Мастер «портировать программу»: один вход — и дальше сам (Cli.Port.cs).
+            if (args.Contains("--port", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunPort(args, output);
+            }
+
+            if (args.Contains("--decide", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunDecide(args, output);
+            }
+
+            // Незнакомая программа: разведка, выученная схема игр, знания PortableApps (Cli.Footprint.cs).
+            if (args.Contains("--footprint", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunFootprint(args, output);
+            }
+
+            if (args.Contains("--learn-games", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunLearnGames(args, output);
+            }
+
+            if (args.Contains("--import-paf", StringComparer.OrdinalIgnoreCase))
+            {
+                return RunImportPaf(args, output);
+            }
+
             if (args.Contains("--auto-folder", StringComparer.OrdinalIgnoreCase))
             {
                 var sourceFolder = ValueAfter(args, "--source")
@@ -51,6 +80,17 @@ public static class Cli
 
                 var autoApply = !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase)
                     && !args.Contains("--plan", StringComparer.OrdinalIgnoreCase);
+
+                // Вердикт режима перед сборкой. Только точное совпадение имени с каталогом/рецептом:
+                // подстрока «VLC» или «App» не должна приписать программе чужой режим. По умолчанию
+                // только предупреждаем (пересборка уже собранных пакетов и автотест живут как раньше);
+                // --strict не даёт собрать пакет, которому вердикт говорит «не нужен».
+                if (DecideForBuild(name, sourceFolder, args, output) is { Effective: LauncherMode.None } noneVerdict &&
+                    args.Contains("--strict", StringComparer.OrdinalIgnoreCase))
+                {
+                    output.WriteLine($"Сборка остановлена (--strict): «{noneVerdict.Name}» пакет не нужен. Уберите --strict, если всё же нужен полный.");
+                    return 2;
+                }
 
                 AutoPortableBuilder.BuildFromInstalledFolder(new AutoBuildRequest
                 {
@@ -116,6 +156,50 @@ public static class Cli
                 var cleanResult = PackageCleaner.Clean(cleanFolder, cleanApply, output.WriteLine);
                 // Код 2 при находках без --apply: скрипт обслуживания видит, что пакет грязный.
                 return cleanResult.Total > 0 && !cleanApply ? 2 : 0;
+            }
+
+            // Автоподключение пакетов при загрузке клиента (ClientUp): задача планировщика от
+            // SYSTEM делает машинную часть каждого пакета до входа юзера — лаунчер, запущенный
+            // с ярлыка игры или по протоколу, находит свои данные и без Run.bat.
+            if (args.Contains("--client-up-install", StringComparer.OrdinalIgnoreCase))
+            {
+                var upRoots = (ValueAfter(args, "--roots") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
+                var upPackages = PackageCatalog.Find(PackageCatalog.OperatorRoots(LinkerSettings.Load(), upRoots));
+                return ClientUp.Install(upPackages, output.WriteLine) ? 0 : 2;
+            }
+
+            if (args.Contains("--client-up-remove", StringComparer.OrdinalIgnoreCase))
+            {
+                return ClientUp.Remove(output.WriteLine) ? 0 : 2;
+            }
+
+            // Закрыть пакет от записи юзерами клуба: служебные файлы, .reg, скрипты запуска и
+            // папки exe служб — только чтение; данные программы — как были (PackageAcl).
+            if (args.Contains("--harden-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var hardenFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --harden-package.");
+                var hardenRoot = ConfigStore.ResolvePortableRoot(hardenFolder);
+                var hardenProfile = ConfigStore.Load(hardenRoot).Profiles[0];
+                var weak = PackageAcl.FindWeakSpots(hardenRoot, hardenProfile);
+                foreach (var spot in weak)
+                {
+                    output.WriteLine($"  ОТКРЫТО НА ЗАПИСЬ: {spot.What} — {spot.Path} ({spot.Who})");
+                }
+
+                if (weak.Count == 0)
+                {
+                    output.WriteLine("Пакет закрыт: юзеры не могут менять служебные файлы и папки служб.");
+                    return 0;
+                }
+
+                if (!args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+                {
+                    output.WriteLine($"Открытых мест: {weak.Count}. Это ПЛАН, ничего не изменено — добавьте --apply.");
+                    return 2;
+                }
+
+                return PackageAcl.Harden(hardenRoot, hardenProfile, output.WriteLine) ? 0 : 2;
             }
 
             // Портабл ЛЮБОЙ игры, включая не принадлежащую платформе (репак, сборка,
@@ -324,6 +408,30 @@ public static class Cli
                 return 0;
             }
 
+            // Рецепты лаунчеров: что вшито, что перекрыл оператор, что отклонено и почему.
+            // Код 2 — есть отклонённые файлы (опечатка или опасный ключ реестра).
+            if (args.Contains("--check-recipes", StringComparer.OrdinalIgnoreCase))
+            {
+                output.WriteLine($"Рецепты оператора: {RecipeStore.OperatorRoot}");
+                var problems = new List<string>();
+                var recipes = RecipeStore.Load(problems.Add);
+                foreach (var recipe in recipes)
+                {
+                    var source = recipe.BuiltIn ? "встроен" : Path.GetFileName(recipe.SourceFile);
+                    var verified = recipe.Verified?.Mode is { Length: > 0 } ? "проверен на откате" : "не проверен на откате";
+                    output.WriteLine($"  {recipe.Id,-12} {recipe.Name} — режим {recipe.Mode} ({verified}), {source}");
+                }
+
+                foreach (var problem in problems)
+                {
+                    output.WriteLine("  ! " + problem);
+                }
+
+                var rejected = problems.Count(p => p.Contains("пропущен", StringComparison.Ordinal));
+                output.WriteLine(rejected == 0 ? $"Рецептов: {recipes.Count}, все годны." : $"Рецептов: {recipes.Count}, отклонено файлов: {rejected}.");
+                return rejected == 0 ? 0 : 2;
+            }
+
             // Выгрузить заготовку профиля из собранного пакета — чтобы править файлом, а не кодом.
             if (args.Contains("--export-profile", StringComparer.OrdinalIgnoreCase))
             {
@@ -446,6 +554,21 @@ public static class Cli
 
                 var results = ServerMaintenance.Run(packages, capture, output.WriteLine);
 
+                // Автоподключение на клиентах: если включено — держим список пакетов свежим
+                // (новый пакет иначе не подключится при загрузке, пока не вспомнят про команду).
+                if (string.IsNullOrWhiteSpace(single))
+                {
+                    output.WriteLine("");
+                    if (!ClientUp.IsInstalled())
+                    {
+                        output.WriteLine("Автоподключение при загрузке выключено: лаунчер с ярлыка игры или по протоколу стартует без данных пакета. Включить: --client-up-install");
+                    }
+                    else if (capture)
+                    {
+                        ClientUp.RefreshIfInstalled(packages, output.WriteLine);
+                    }
+                }
+
                 var broken = results.Where(r => r.State == PackageState.Broken).ToList();
                 var notApplied = results.Where(r => r.State == PackageState.NotApplied).ToList();
                 var stillInvisible = results.Sum(r => Math.Max(0, r.GamesInvisibleBefore - r.GamesCaptured));
@@ -501,6 +624,7 @@ public static class Cli
                 // Отчёт смены: файл всегда, Telegram — по --report (ночная задача планировщика).
                 var foreignCount = 0;
                 var versionedCount = 0;
+                var staleCount = 0;
                 foreach (var item in results)
                 {
                     try
@@ -510,6 +634,7 @@ public static class Cli
                             if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
                             if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
                             else if (issue.Code == "launcher_versioned_path") versionedCount++;
+                            else if (issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive") staleCount++;
                         }
                     }
                     catch
@@ -518,7 +643,7 @@ public static class Cli
                     }
                 }
 
-                var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount);
+                var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount, staleCount);
                 output.WriteLine("");
                 output.WriteLine("Вердикт: " + ShiftReport.Decide(shiftInput).Title);
                 var shiftText = ShiftReport.BuildText(shiftInput, DateTime.Now, Environment.MachineName);
@@ -633,10 +758,27 @@ public static class Cli
                 var portableRoot = PathTokens.Expand(syncProfile.PortableRoot, syncProfile);
 
                 var added = GameSync.Sync(syncProfile, portableRoot, output.WriteLine);
-                if (added > 0)
+
+                // Игры, которых уже нет на месте: уехавшим на другую букву переписываем путь
+                // всегда (оригинал — в карантин), удалённые убираем только по явному --prune.
+                output.WriteLine("Игры, которых нет на своём месте:");
+                var tidy = GameStalenessCheck.Tidy(
+                    syncProfile, portableRoot,
+                    prune: args.Contains("--prune", StringComparer.OrdinalIgnoreCase),
+                    apply: true,
+                    output.WriteLine,
+                    force: args.Contains("--force", StringComparer.OrdinalIgnoreCase));
+                if (!tidy.Changed && tidy.Skipped == 0)
+                {
+                    output.WriteLine("  все игры пакета на месте");
+                }
+
+                if (added > 0 || tidy.Changed)
                 {
                     ConfigStore.SavePackage(syncProfile.ConfigDirectory, syncConfig);
-                    output.WriteLine($"Добавлено игр в пакет: {added}. Пересобираю Run.bat…");
+                    output.WriteLine(added > 0
+                        ? $"Добавлено игр в пакет: {added}. Пересобираю Run.bat…"
+                        : $"Игр переписано на новый диск: {tidy.Retargeted}, убрано удалённых: {tidy.Pruned}. Пересобираю Run.bat…");
                     var batchResult = PortableEngine.Execute(
                         syncProfile, new ExecutionOptions(true, OperationMode.Batches), output.WriteLine);
                     PackageIntegrity.Write(portableRoot, output.WriteLine);
@@ -645,7 +787,7 @@ public static class Cli
                     // пакет раздавать нельзя, и скрипт обязан об этом узнать по коду выхода.
                     if (!batchResult.Success)
                     {
-                        output.WriteLine("ВНИМАНИЕ: reg игр захвачен, но Run.bat пересобрать не удалось — пакет неполный.");
+                        output.WriteLine("ВНИМАНИЕ: регистрация игр в пакете изменена, но Run.bat пересобрать не удалось — пакет неполный.");
                         return 2;
                     }
                 }
@@ -654,6 +796,59 @@ public static class Cli
                     output.WriteLine("Новых игр для захвата нет — пакет уже полный.");
                 }
 
+                // Код 2: остались игры, которые клиент увидит неправильно (удалённые без --prune,
+                // диск отсутствует) — скрипту обслуживания есть о чём сказать оператору.
+                return tidy.Skipped > 0 ? 2 : 0;
+            }
+
+            // Лаунчер обновился после сборки: показать, что нового он завёл, и принять версию.
+            // Без --apply только показывает; код 2 = версия разошлась, а принять не просили.
+            if (args.Contains("--accept-launcher", StringComparer.OrdinalIgnoreCase))
+            {
+                var acceptPackage = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --accept-launcher.");
+                var acceptRoot = ConfigStore.ResolvePortableRoot(acceptPackage);
+                var acceptConfig = ConfigStore.Load(acceptRoot);
+                var acceptProfile = ResolveProfile(args, acceptConfig);
+                var drift = LauncherStamps.FindDrift(acceptProfile);
+                if (drift.Count == 0)
+                {
+                    output.WriteLine(acceptProfile.LauncherStamps is { Count: > 0 }
+                        ? "Версия лаунчера совпадает с пакетом — принимать нечего."
+                        : "В пакете ещё нет отметки версии — ставлю её сейчас.");
+                    if (acceptProfile.LauncherStamps is not { Count: > 0 } && args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+                    {
+                        ConfigStore.SavePackage(acceptRoot, acceptConfig);
+                        PackageIntegrity.Write(acceptRoot, output.WriteLine);
+                    }
+
+                    return 0;
+                }
+
+                foreach (var item in drift)
+                {
+                    output.WriteLine($"  {item.Batch}: в пакете {item.Was}, на диске {item.Now}{(item.Downgraded ? " (ОТКАТ версии)" : "")}");
+                }
+
+                output.WriteLine("");
+                output.WriteLine("Что новая версия завела вне пакета:");
+                var fresh = AutoPortableBuilder.DiffPackage(acceptRoot, acceptProfile.Name, output.WriteLine);
+
+                if (!args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+                {
+                    output.WriteLine("");
+                    output.WriteLine(fresh > 0
+                        ? "Есть новые папки — их нет в пакете, на клиенте после отката они пропадут. Пересоберите пакет или добавьте их, потом примите версию: --accept-launcher --apply"
+                        : "Новых папок нет. Принять версию: --accept-launcher --apply");
+                    return 2;
+                }
+
+                LauncherStamps.Restamp(acceptProfile);
+                ConfigStore.SavePackage(acceptRoot, acceptConfig);
+                PackageIntegrity.Write(acceptRoot, output.WriteLine);
+                output.WriteLine(fresh > 0
+                    ? $"Версия принята, но новых папок вне пакета: {fresh} — не забудьте пересобрать пакет."
+                    : "Версия принята.");
                 return 0;
             }
 
@@ -1010,14 +1205,24 @@ public static class Cli
     // (у Ubisoft это прямые слеши и завершающий слеш, иначе лаунчер игру не подхватит).
     private static DiscoveredGame WithManualId(DiscoveredGame game, string id)
     {
+        // Платформа с рецептом: шаблон ветки — Games.Write рецепта (Ubisoft: Installs\{id},
+        // путь с прямыми слешами). Шаблонов с {id} нет — номер этой платформе не нужен.
+        if (game.RecipeId is not null && RecipeStore.Get(game.RecipeId) is { } recipe)
+        {
+            var hasIdTemplate = recipe.Games?.Write.Any(w =>
+                (w.Key + w.Value + w.Data).Contains("{id}", StringComparison.OrdinalIgnoreCase)) == true;
+            if (!hasIdTemplate)
+            {
+                throw new InvalidOperationException(
+                    $"Для платформы «{game.Platform}» номер установки вручную не задаётся — она помнит игры иначе.");
+            }
+
+            var recipePlan = RecipeGameScanner.PlanFromTemplates(recipe, game.InstallDir, id, game.Name);
+            return game with { GameId = id, RegistryPlan = recipePlan.ToList(), Evidence = game.Evidence + $", номер задан вручную ({id})" };
+        }
+
         var plan = game.Platform switch
         {
-            "Ubisoft Connect" => new List<RegistryValue>
-            {
-                new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\{id}",
-                    "InstallDir",
-                    game.InstallDir.Replace('\\', '/').TrimEnd('/') + "/")
-            },
             "GOG Galaxy" => new List<RegistryValue>
             {
                 new($@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GOG.com\Games\{id}", "path", game.InstallDir.TrimEnd('\\')),
@@ -1089,14 +1294,17 @@ public static class Cli
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
-        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
-        "--profiles", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
+        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
+        "--profiles", "--check-recipes", "--accept-launcher", "--prune", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
         "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
-        "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes"
+        "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
+        "--decide", "--all", "--in-image", "--strict",
+        "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full",
+        "--footprint", "--write-recipe", "--learn-games", "--import-paf", "--installed"
     };
 
     private static void ValidateKnownFlags(string[] args)
@@ -1120,6 +1328,156 @@ public static class Cli
             {
                 throw new InvalidOperationException($"Неизвестный аргумент: {token}. Список — в --help.");
             }
+        }
+    }
+
+    private static InImageAnswer InImageFrom(string[] args)
+    {
+        var raw = ValueAfter(args, "--in-image");
+        if (args.Contains("--in-image", StringComparer.OrdinalIgnoreCase))
+        {
+            var parsed = ModeDecider.ParseInImage(raw);
+            if (parsed == InImageAnswer.Unknown && !string.Equals(raw, "unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"--in-image ждёт yes|no|unknown, получено: {raw ?? "(пусто)"}.");
+            }
+
+            return parsed;
+        }
+
+        // Ответ, который оператор уже дал в окне (linker.settings.json рядом с exe).
+        return ModeDecider.ParseInImage(LinkerSettings.Load().LaunchersInImage);
+    }
+
+    // --decide <имя|id> | --decide --all [--in-image yes|no] [--json]
+    private static int RunDecide(string[] args, TextWriter output)
+    {
+        var inImage = InImageFrom(args);
+        var recipes = ModeDecider.LoadRecipes(output.WriteLine);
+        var query = ValueAfter(args, "--decide");
+        var verdicts = new List<LauncherVerdict>();
+
+        if (query is null || args.Contains("--all", StringComparer.OrdinalIgnoreCase))
+        {
+            verdicts.AddRange(LauncherCatalog.All.Select(l => ModeDecider.Decide(l, inImage, recipes)));
+            // Рецепты оператора на лаунчеры, которых нет в каталоге, — тоже в таблицу.
+            verdicts.AddRange(recipes
+                .Where(r => !LauncherCatalog.All.Any(l => ModeDecider.RecipeFor(l, [r]) is not null))
+                .Select(r => ModeDecider.Decide(r, inImage)));
+        }
+        else
+        {
+            var (launcher, recipe, candidates) = ModeDecider.Resolve(query, LauncherCatalog.All, recipes);
+            if (launcher is not null)
+            {
+                verdicts.Add(ModeDecider.Decide(launcher, inImage, recipes));
+            }
+            else if (recipe is not null)
+            {
+                verdicts.Add(ModeDecider.Decide(recipe, inImage));
+            }
+            else if (candidates.Count > 0)
+            {
+                output.WriteLine($"«{query}» подходит к нескольким лаунчерам: {string.Join(", ", candidates)}. Уточните имя.");
+                return 2;
+            }
+            else if (Directory.Exists(query))
+            {
+                // Не имя, а папка незнакомой программы — разведка вместо слепого «full».
+                verdicts.Add(ModeDecider.Explore(Path.GetFileName(query.TrimEnd('\\')), query, inImage));
+            }
+            else
+            {
+                verdicts.Add(ModeDecider.Unknown(query, inImage));
+            }
+        }
+
+        if (args.Contains("--json", StringComparer.OrdinalIgnoreCase))
+        {
+            output.WriteLine(JsonSerializer.Serialize(verdicts.Select(v => new
+            {
+                v.Name,
+                v.Id,
+                Mode = v.Effective.ToString().ToLowerInvariant(),
+                Recommended = v.Recommended.ToString().ToLowerInvariant(),
+                PortableNow = v.IsPortableNow,
+                v.Verified,
+                v.NeedsConfirm,
+                v.UnknownVersion,
+                v.Reason,
+                v.Source,
+                v.Folder,
+                Placement = v.Placement.ToString(),
+                InImage = ModeDecider.InImageText(v.InImage),
+                v.Warnings,
+                v.Advice
+            }), new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return 0;
+        }
+
+        if (verdicts.Count == 1)
+        {
+            foreach (var line in ModeDecider.Describe(verdicts[0]))
+            {
+                output.WriteLine(line);
+            }
+
+            return 0;
+        }
+
+        // Таблица: найденные сверху, как в окне.
+        output.WriteLine($"Лаунчеры в образе: {ModeDecider.InImageText(inImage)}  (--in-image yes|no)");
+        output.WriteLine($"  {"ЛАУНЧЕР",-30} {"РЕЖИМ",-16} {"В ОБРАЗЕ",-14} {"НА ПК",-10} ПОЧЕМУ");
+        foreach (var v in verdicts.OrderByDescending(v => v.Placement != LauncherPlacement.NotFound).ThenBy(v => v.Name))
+        {
+            var found = v.Placement == LauncherPlacement.NotFound ? "нет на ПК" : "найден";
+            // «В образе» — каким был бы режим, если лаунчер переживает откат; «?» — не проверено.
+            var inImageMode = ModeDecider.Label(v.Recommended) + (v.Verified || v.Recommended == LauncherMode.Full ? "" : "?");
+            output.WriteLine($"  {v.Name,-30} {v.Pill,-16} {inImageMode,-14} {found,-10} {v.Reason}");
+        }
+
+        output.WriteLine("Подробно по одному: --decide <имя>.");
+        return 0;
+    }
+
+    // Вердикт для сборки по имени пакета (точное совпадение) — печатаем, если он не «полный».
+    private static LauncherVerdict? DecideForBuild(string name, string sourceFolder, string[] args, TextWriter output)
+    {
+        try
+        {
+            var recipes = ModeDecider.LoadRecipes();
+            var known = LauncherCatalog.All.FirstOrDefault(l =>
+                string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(l.Id, name, StringComparison.OrdinalIgnoreCase));
+            var recipe = known is null
+                ? recipes.FirstOrDefault(r => string.Equals(r.Id, name, StringComparison.OrdinalIgnoreCase) ||
+                                              string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                                              r.Aliases.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase)))
+                : null;
+            if (known is null && recipe is null)
+            {
+                return null;
+            }
+
+            var verdict = known is not null
+                ? ModeDecider.Decide(known, InImageFrom(args), recipes, sourceFolder)
+                : ModeDecider.Decide(recipe!, InImageFrom(args), sourceFolder);
+            if (verdict.Effective != LauncherMode.Full || verdict.Recommended != LauncherMode.Full)
+            {
+                output.WriteLine("Вердикт режима:");
+                foreach (var line in ModeDecider.Describe(verdict))
+                {
+                    output.WriteLine(line);
+                }
+            }
+
+            return verdict;
+        }
+        catch (Exception ex)
+        {
+            // Вердикт — подсказка, а не условие сборки: его поломка не должна ронять сборку.
+            output.WriteLine($"Вердикт режима не посчитан: {ex.Message}");
+            return null;
         }
     }
 
@@ -1198,6 +1556,25 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe");
         output.WriteLine();
         output.WriteLine("Командная строка:");
+        output.WriteLine("  --- мастер «нажал и забыл»: распознать, решить, поставить, собрать, проверить, отрепетировать ---");
+        output.WriteLine(@"  ClubPortableLinker.exe --port --source ""C:\Downloads\SteamSetup.exe""          (установщик)");
+        output.WriteLine(@"  ClubPortableLinker.exe --port --source ""C:\Program Files (x86)\Steam\steam.exe"" (уже установлена)");
+        output.WriteLine(@"  ClubPortableLinker.exe --port --source ""C:\Program Files\MyApp"" --plan         (только вердикт, ничего не менять)");
+        output.WriteLine("  ClubPortableLinker.exe --port --resume   (продолжить прерванное: состояние лежит в <диск>\\Programs\\.cpl-wizard)");
+        output.WriteLine("    --name, --destination   по умолчанию: имя из установщика/папки, <игровой диск>\\Programs\\<имя>");
+        output.WriteLine("    --silent                тихая установка (MSI/NSIS/Inno), --first-run-wait N  сколько ждать на первом запуске");
+        output.WriteLine("    --yes                   без вопросов (ответы по умолчанию), --full  собрать полный даже при вердикте «не нужен»");
+        output.WriteLine("    --no-first-run, --no-drill, --in-image yes|no, --json;  код 0 = готово или пакет не нужен, 2 = проблемы");
+        output.WriteLine();
+        output.WriteLine("  --- незнакомая программа: линкер разбирается сам ---");
+        output.WriteLine(@"  ClubPortableLinker.exe --footprint ""C:\Program Files\HoYoPlay""   (что ей принадлежит и почему: папки, реестр, протоколы,");
+        output.WriteLine(@"        службы, файрвол, где путь к играм, догадка режима; --json; --write-recipe — черновик recipes\<id>.json)");
+        output.WriteLine(@"  ClubPortableLinker.exe --decide ""C:\Program Files\Незнакомая""   (вердикт по разведке, а не слепое «полный»)");
+        output.WriteLine(@"  ClubPortableLinker.exe --learn-games --package ""D:\Programs\Лаунчер""   (по захваченной игре выучить, как лаунчер");
+        output.WriteLine("        регистрирует игры; дальше новые подхватит --sync-games/--serve. Первая игра — --reg-snapshot + --reg-capture)");
+        output.WriteLine(@"  ClubPortableLinker.exe --import-paf ""X:\PortableApps\FooPortable"" --installed ""C:\Program Files\Foo""");
+        output.WriteLine(@"        (папки и ветки из launcher.ini PortableApps.com → profiles\Foo.json)");
+        output.WriteLine();
         output.WriteLine("  ClubPortableLinker.exe --init --config profiles.json");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files\\Epic Games\" --destination \"E:\\Programs\\Epic\" --name Epic");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\"");
@@ -1221,12 +1598,23 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --safe");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --plan   (показать план, ничего не менять)");
         output.WriteLine();
+        output.WriteLine("Нужен ли линкер лаунчеру и какой режим — ДО сборки (ничего не меняет):");
+        output.WriteLine("  ClubPortableLinker.exe --decide Ubisoft                (не нужен / только reg / полный + почему и что делать)");
+        output.WriteLine("  ClubPortableLinker.exe --decide --all                  (таблица по всем известным лаунчерам)");
+        output.WriteLine("  ClubPortableLinker.exe --decide Wargaming --in-image yes   (лаунчеры стоят в образе C: клуба; no — не стоят)");
+        output.WriteLine("  Без ответа про образ вердикт берёт полный: он работает в обоих случаях. Знания — recipes\\<id>.json");
+        output.WriteLine("  (свои кладите в папку recipes рядом с exe). --auto-folder печатает вердикт, если он не «полный»;");
+        output.WriteLine("  с --strict не собирает пакет, которому вердикт говорит «не нужен» (код 2).");
+        output.WriteLine();
         output.WriteLine("Игры внутри платформы (Ubisoft/EA/Battle.net помнят их в РЕЕСТРЕ — на клиенте он откатывается):");
         output.WriteLine(@"  ClubPortableLinker.exe --reseal --package ""D:\Programs\EA""   (пересчитать целостность после ручной правки)");
+        output.WriteLine(@"  ClubPortableLinker.exe --harden-package --package ""D:\Programs\EA"" --apply   (закрыть от записи юзерами: .reg, скрипты, папки служб; код 2 = открыт)");
+        output.WriteLine(@"  ClubPortableLinker.exe --clean-package --package ""D:\Programs\EA"" --apply    (убрать чужие и запрещённые ветки реестра в карантин)");
         output.WriteLine(@"  ClubPortableLinker.exe --refresh-profile --package ""D:\Programs\BlueStacks"" --apply   (обновить правила запуска старого пакета)");
         output.WriteLine(@"  ClubPortableLinker.exe --adopt-orphans --package ""D:\Programs\Epic"" --apply   (ссылки в пакет, которых нет в манифесте: живые взять, мёртвые снять)");
         output.WriteLine(@"  ClubPortableLinker.exe --audit-ready --package ""D:\Programs\RAGEMP""   (хватит ли пакету библиотек на ЧИСТОМ ПК; код 2 = не хватит)");
         output.WriteLine(@"  ClubPortableLinker.exe --profiles                                       (профили-файлы из папки profiles рядом с exe)");
+        output.WriteLine(@"  ClubPortableLinker.exe --check-recipes                                  (рецепты лаунчеров: встроенные и из recipes рядом с exe; код 2 = есть отклонённые)");
         output.WriteLine(@"  ClubPortableLinker.exe --export-profile --package ""D:\Programs\MyApp""  (выгрузить рецепт пакета в файл — правится без пересборки)");
         output.WriteLine();
         output.WriteLine("Ежедневное обслуживание сервера (одна команда на все пакеты):");
@@ -1235,12 +1623,21 @@ public static class Cli
         output.WriteLine("  ClubPortableLinker.exe --serve --no-capture         (только отчёт, ничего не менять)");
         output.WriteLine("  код 2 = есть проблемы, конфликты путей или игры, которых клиент не увидит");
         output.WriteLine();
+        output.WriteLine("Автоподключение на клиентах (задача при загрузке ПК, от SYSTEM; потом сохранить образ C:):");
+        output.WriteLine(@"  ClubPortableLinker.exe --client-up-install [--roots ""D:\Programs""]   (ярлыки игр и протоколы лаунчеров работают и без Run.bat)");
+        output.WriteLine("  ClubPortableLinker.exe --client-up-remove");
+        output.WriteLine();
         output.WriteLine("  ClubPortableLinker.exe --list-games   (что вообще установлено на этом ПК и где)");
         output.WriteLine(@"  ClubPortableLinker.exe --scan-games --package ""D:\Programs\Ubisoft""   (что стоит и увидит ли клиент; код 2 = есть невидимые)");
-        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft""   (захватить reg новых игр в пакет)");
+        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft""   (захватить reg новых игр в пакет;");
+        output.WriteLine("      игре, уехавшей на другую букву диска, переписать путь в reg; код 2 = остались игры не на месте)");
+        output.WriteLine(@"  ClubPortableLinker.exe --sync-games --package ""D:\Programs\Ubisoft"" --prune   (ещё и убрать reg УДАЛЁННЫХ игр в .portable\Removed;");
+        output.WriteLine("      если нет и папки библиотеки — не трогает, тогда --prune --force)");
         output.WriteLine();
         output.WriteLine("Что разъехалось с момента сборки (лаунчер обновился и завёл новые папки):");
         output.WriteLine("  ClubPortableLinker.exe --diff-package --package \"E:\\Programs\\Epic\"   (код 2 = есть новое)");
+        output.WriteLine("  ClubPortableLinker.exe --accept-launcher --package \"E:\\Programs\\Epic\"          (версия в пакете и на диске + что нового; код 2 = разошлась)");
+        output.WriteLine("  ClubPortableLinker.exe --accept-launcher --package \"E:\\Programs\\Epic\" --apply  (принять новую версию: проверка перестанет говорить launcher_updated)");
         output.WriteLine();
         output.WriteLine("Вернуть как было (снять junction и увезти данные обратно на путь Windows):");
         output.WriteLine("  ClubPortableLinker.exe --restore-package --package \"E:\\Programs\\Epic\"          (только план)");

@@ -1,7 +1,7 @@
 ﻿# ClubPortableLinker — мастер-план «от А до Я»
 
 Единая точка входа. Написан 2026-08-17 с нуля вместо накопившегося списка правок.
-История закрытых находок — в `archive\ROADMAP-2026-08-17-archive.md` и `AUDIT-2026-07-28.md`.
+История закрытых находок — в истории git (архив ROADMAP и июльский аудит удалены 20.12.2026).
 
 **Как начинать работу в новом чате:** написать `делай ROADMAP, этап N`. Этот файл и есть
 контекст — пересказывать ничего не нужно.
@@ -10,7 +10,7 @@
 
 # 0. Что это и где лежит
 
-**ClubPortableLinker** (.NET 8, WinForms + CLI, интерфейс русский) превращает установленную
+**ClubPortableLinker** (.NET 10, WPF + CLI, интерфейс русский) превращает установленную
 программу в переносимый пакет: данные уезжают с системного диска на игровой, на старых путях
 остаются junction-ссылки, нужные ветки реестра экспортируются в пакет. На клубном ПК пакет
 запускается через `Run.bat`, который сам чинит ссылки и импортирует реестр. Цель —
@@ -78,9 +78,8 @@
   другому пакету, применение отклоняется с указанием пакета-владельца
   (`path_owned_by_other_package`). Раньше второй пакет перебивал junction на себя — так и
   сломался OpenTTD.
-- **Визуальный автотест интерфейса** `--ui-selftest` (`tools\ui-shots.ps1`): снимает 4 вкладки
-  в трёх геометриях, МЕРЯЕТ обрезанные тексты и вылезшие за родителя контролы, проверяет,
-  что у каждой кнопки есть обработчик, и жмёт безопасные вживую. Сейчас 0 расхождений.
+- **Снимки интерфейса** `--wpf-shot` (`tools\ui-shots.ps1`): все разделы окна в двух ширинах.
+  Прежний `--ui-selftest` ушёл вместе с WinForms; всё про `Form1`/`DesignKit` ниже — история.
 - Команды CLI: `--auto-folder`, `--apply-package`, `--verify-package`, `--diff-package`,
   `--restore-package`, `--history`, `--reg-snapshot`, `--reg-capture`, `--capture-delta`,
   `--fs-snapshot`, `--preview`, `--export-zip`. Для скриптов — `cpl.cmd` (отдаёт код выхода).
@@ -153,7 +152,8 @@
 итог проверки переживают перезапуск (`CatalogMarks` в настройках), игра без reg-файла
 подсвечена красным в списке игр.
 
-**Правила, которые нельзя нарушать (это WinForms, не веб):**
+**Правила WinForms-окна (история: окно удалено 2026-12-22, правила WPF — в
+`ClubPortableLinker.Wpf/README.md`):**
 - Шрифты только системные: **Segoe UI**, **Consolas**
 - **Свой заголовок окна не делать** — ломает прилипание к краям, Aero Shake, мультимонитор
 - Blur и сложные тени не воспроизводятся: плоские заливки, линейные градиенты, скругления
@@ -1899,3 +1899,231 @@ EV, EZTECH HUB) — проект выбирается уже внутри окн
 - В пакете EPIC остался мёртвый `Local\Epic Games` (120 МБ, ни к чему не привязан) — не трогал.
 - Не установлены и ждут установщиков/GUI: HoYoPlay, Kuro, GameLoop (TGBDownloader ждёт клика),
   4game, TLauncher, BDO, ICCup, Astrum, NextRP, BFME.
+
+### 20.12 — вердикт режима ДО сборки: не нужен / только reg / полный
+- `ModeDecider.cs`: по лаунчеру — режим, причина, откуда знание (рецепт / встроенное правило / нет
+  данных), где лежит папка на ПК и совет. Знание: `recipes/<id>.json` (схема v2, вшиты в exe,
+  `recipes\` рядом с exe перекрывает), иначе встроенная таблица (Arena → none,
+  Ubisoft/EA/Battle.net/Wargaming/Lesta → reg, остальной каталог → full). `Is*`/`Add*Rules` не тронуты.
+- Режим рецепта = «лаунчер переживает откат». На ПК: папка на игровом диске или «в образе» →
+  режим рецепта; «не в образе» → full; папка на C: — junction в пакет → «сейчас портабл»,
+  переход только советуем; не знаем → full с предупреждением. Ответ про образ —
+  `LinkerSettings.LaunchersInImage`, в CLI `--in-image yes|no`.
+- Непроверенный (`Verified.Mode: null`) режим — «гипотеза»: для none окно переспрашивает.
+  Рецепт с `Variants`, под которые установленный лаунчер не подошёл → «неизвестная версия».
+- CLI: `--decide <имя>`, `--decide --all`, `--json`. `--auto-folder` печатает вердикт, если он
+  не «полный»; `--strict` не собирает пакет с вердиктом «не нужен» (код 2).
+- GUI: колонка РЕЖИМ в «Известных лаунчерах», кнопка «Образ C:», «Найти и собрать» для none не
+  подставляет папку в сборку, а пишет ярлык/библиотеку.
+- Рецепт `recipes/wargaming.json`: **reg, проверено 20.12 на живой WoT** — после отката WGC игру сам
+  не находит (список игр в `ProgramData\Wargaming.net\GameCenter\preferences.xml`). Гипотеза none снята. Временный читатель рецептов внутри
+  ModeDecider заменится загрузчиком v2 (RecipeStore) после его мержа.
+
+### 20.12 — Ubisoft, EA, Battle.net, Epic переехали в рецепты v2
+- Знания о четырёх платформах теперь в `recipes/<id>.json` (схема — `ops/RECIPES.md`), а не в
+  `Is*/Add*Rules`, `ExportSpecialRegistry`, `LibrarySpecs`, `LauncherCatalog`, синонимах
+  `PlatformGameScanner` и вендорных ветках `RegistryGameCollector`. Скрипты библиотек лежат рядом:
+  `recipes/Library-<Имя>.ps1`, имя в пакете прежнее (`.portable\Library-Ubisoft.ps1`).
+- Загрузчик `RecipeStore`: рецепты вшиты в exe; `recipes\` рядом с exe перекрывает по Id.
+  Отклоняется рецепт, у которого ключ реестра не под своими `Registry.Owns.Prefixes` или префикс
+  шире `SOFTWARE\<Вендор>`. Свой `.ps1` можно только встроенным рецептам. `--check-recipes`
+  показывает, что загружено и что отклонено (код 2).
+- Поведение один в один: `RecipeParityTests` сравнивают рецепт с прежними правилами
+  (`AutoPortableBuilder.Legacy.cs`, удалить после подтверждения на живых пакетах), сборка
+  `--auto-folder --no-apply` старым и новым exe на живых Ubisoft/EA/Battle.net/Epic дала
+  одинаковые manifest, Run.bat, PreRun, Library-*.ps1 и .reg (отличаются только дата и путь пакета).
+- xUnit 363/363, smoke OK, autotest 24/24. Сценарий 12 один раз упал при параллельной сборке
+  второго exe, повтор без нагрузки — зелёный.
+- Режим (Mode) пока только записан в рецептах, сборка этих четырёх остаётся полным портаблом.
+  Сканеры игр (`PlatformGameScanner`/`DiskGameScanner`, секция `Games`) ещё в коде — следующий шаг.
+
+### 20.12 — Мастер «портировать программу» (--port, «Портировать программу» в окне)
+- Слой `PortWizard` (PortWizard.cs / .Model.cs / .Backend.cs) без WinForms: этапы Preflight →
+  Identify → Decide → Install → FirstRun → Build → Verify → Drill, события `WizardEvent`, вопросы
+  `WizardPrompt` (с таймаутом), итог `WizardReport`. Окно (Form1.Wizard.cs) и CLI (Cli.Port.cs)
+  только подписываются — редизайн может перерисовать окно, не трогая логику.
+- Установщик идёт в Job object: ждём всё дерево процессов, а не первый распаковщик; программу,
+  которую установщик запустил сам, закрываем. Тихие ключи только с `--silent` (MSI/NSIS/Inno).
+- Игровой диск — по содержимому (`\Programs` с пакетами, `\Games`), флешка без них не кандидат.
+- Состояние и снимки «до» — на игровом диске (`Programs\.cpl-wizard\<имя>`), `--resume`
+  продолжает с этапа; посреди переноса — повторное применение, а не пересборка.
+- Программа уже в пакете (папка на C: — junction) — не пересобираем, проверяем и репетируем.
+- Сбой после переноса не откатывается молча: в итоге готовая команда `--restore-package`.
+- Заодно: Run.bat :absorb и PreRun RAGE MP — robocopy с /XJ (аудит 20.12).
+- Ветка стоит на PR 1 (вердикт) + PR 2 (рецепты); при слиянии `RecipeVariant` вердикта
+  переименован в `VerdictVariant` (конфликт имён с загрузчиком рецептов).
+- xUnit 406/406, smoke OK, autotest 24/24, `--port --plan` на живых Steam / Notepad++ / Ubisoft.
+- Живой прогон: `--port --source WinMerge-2.16.44-x64-Setup.exe --silent --yes` (Inno) — 1 мин 43 с,
+  все этапы зелёные: установка в Program Files, первый запуск, пакет D:\Programs\WinMerge (27 МБ, 6 веток
+  реестра), --verify-package «исправен», --rollback-drill --clean-pc 12/12, окно WinMerge на снимке.
+
+
+### 20.12 (2) — игры лаунчеров тоже из рецептов
+- Секция `Games` рецептов теперь работает: игры Ubisoft, EA, Battle.net и Epic ищет один движок
+  `RecipeGameScanner` по данным рецепта (что помнит лаунчер — реестр или манифесты; что за папка на
+  диске — маркер + хук номера; что прописать — шаблон `Write`). Хуки — `RecipeHooks.cs`. Таблица
+  кодов Blizzard (`sc2` → `StarCraft II`) переехала в `battlenet.json`. Захардкоженные
+  `ScanUbisoft/Ea/BattleNet/Epic` и `IdentifyUbisoft/Ea/BattleNet/Epic` удалены; GOG и Steam пока в коде.
+- Реестр читается через `IRegistryView` — сканеры впервые покрыты тестами на реестре в памяти.
+  `GameRecipeParityTests` сравнивают рецепт с дословной копией старого кода (`tests\…\Legacy`).
+- Привязка игры к пакету — по Id рецепта. Попутно ушло расхождение: одна платформа звалась
+  «Epic» в одном сканере и «Epic Games» в другом. `FileBasedPlatforms` → `Games.Discovery = files`.
+- Безопасность: `GameWriteGuard`. Ветку для EA называет сам файл игры (`installerdata.xml`, Apex →
+  `Respawn\Apex`) — она проходит отдельное узкое правило (вендор\игра в HKLM\SOFTWARE, не системный,
+  не чужой платформы, значения из белого списка рецепта), а не «под Owns». Подложенный xml с
+  `Microsoft\Windows\CurrentVersion\Run` больше ничего не пропишет. Проверка стоит и в сканере, и
+  перед записью .reg в `--register-games`. Корни реестра игр рецепта обязаны быть под `Owns`.
+- Сверка старого и нового exe на живых пакетах D: (`--list-games`, `--register-games` без `--apply`
+  для Ubisoft/EA/Battle.net/Epic) нашла старый баг: сравнение по словам брало «App» из «EA App» и
+  находило его в «AppData» ссылок, так что Apex Legends считалась игрой пакетов Ubisoft, Battle.net и
+  Epic (с `--apply` ветка `Respawn\Apex` уехала бы в чужой пакет). Теперь «другая платформа». Других
+  отличий нет. xUnit 419/419, smoke OK.
+- Не менял поведения: `Uninstall\Uplay Install {id}` для Ubisoft по-прежнему не захватывается —
+  нужна ли она лаунчеру, проверить живым откатом.
+- Порядок опознания папки: рецепты (по Id: battlenet, ea, epic, ubisoft), потом GOG, Steam, «без
+  платформы». Раньше Epic шёл после Steam — папка с `.egstore` и `steam_appid.txt` одновременно
+  теперь считается Epic.
+
+### 20.12 — Доверенный пакет: что исполняется под админом (эпик 1 аудита)
+Аудит «чего не хватает для боевого клуба» (5 эпиков) — в project-доке. Это первый.
+- **Баг /XJ.** `:absorb` в Run.bat делал `robocopy /MOVE /E` без `/XJ` — заходил во вложенный
+  junction и уносил данные соседа. То же у RAGE MP (`/E /XO`). Исправлено, тест на все robocopy в Run.bat.
+- **Запрещённые ветки** (`PackageTrust`): автозапуск, IFEO/exefile, Winlogon, Command Processor,
+  политики, Session Manager, LSA, Защитник. Не экспортируются при сборке, линкер их не импортирует,
+  а Run.bat проверяет КАЖДЫЙ .reg перед импортом (`:regimport`: `type | findstr /i /l`) — подложенный
+  после сборки файл не исполнится. Проверка `registry_forbidden_key` смотрит все .reg глоба, а не
+  только манифест; `--clean-package --apply` убирает в карантин (и у игр).
+- **Права** (`PackageAcl`): игровой диск по умолчанию даёт юзерам изменение. Теперь после применения
+  и в `--serve`: корень, `.portable`, Run/Stop.bat и папки exe служб — юзерам RX; данные (Data\,
+  цели ссылок) — M, как было. `--harden-package [--apply]`, проверка `package_acl_weak`, кнопка
+  «Закрыть от записи юзерами». Не трогает папку без манифеста и пакеты, где корень = данные.
+- **Целостность v2**: под контролем ещё и скрипты `.portable` (*.bat/*.cmd/*.ps1). Старые файлы без
+  поля `Version` новые скрипты поломкой не считают; `--serve` апгрейдит, только если всё сошлось.
+- Тесты: `PackageTrustTests` (25, включая НАСТОЯЩИЙ Run.bat с подложенным Run-ключом в UTF-16 и
+  icacls на стенде), всего 351/351. smoke OK.
+- Не закрыто: лаунчер стартует из Run.bat повышенным, его exe в данных (юзеру на запись) — это
+  эпик 2 (запуск без повышения, client-up). Подписи пакета ключом сервера нет — нужна для пакетов
+  из чужих рук, после эпика 2.
+
+### 20.12 — Клиентский старт: лаунчер без админа, автоподключение при загрузке (эпик 2 аудита)
+- Run.bat из двух частей. Машинная (ссылки вне %USERPROFILE%, .reg с HKLM/HKCR/HKU, PreRun) и
+  пользовательская (ссылки в профиле, HKCU-only .reg, PreRun с %*, запуск). Столбец ссылок стал
+  подпрограммой `:links`; каждая часть берёт свои строки в `:link` по CPL_PHASE. Отпечаток и
+  RunBatLinks.Read не изменились.
+- Под админом — CPL_PHASE=all, один проход как раньше. Юзером — `:up_check`: метка
+  HKLM\SOFTWARE\ClubPortableLinker\Up\<UpMarkName> + все машинные ссылки на месте (атрибут l) →
+  без UAC; иначе `Start-Process -Verb RunAs '/cpl-machine' -Wait`, а запуск остаётся в окне юзера.
+  UpMarkName = имя + SHA256(ссылки, список .reg, PreRun) — меняется при пересборке, от времени не
+  зависит.
+- ClientUp.cs: задача `ClubPortableLinker\ClientUp` ONSTART от SYSTEM, %ProgramData%\ClubPortableLinker\
+  ClientUp.bat (icacls: юзерам RX) ждёт диски и зовёт `Run.bat /cpl-machine` у каждого пакета.
+  Старые Run.bat без /cpl-machine пропускает (иначе лаунчер стартовал бы от SYSTEM). Install
+  предупреждает о пакетах с package_acl_weak. CLI --client-up-install/--client-up-remove, --serve
+  обновляет список (и подсказывает, если выключено), GUI «Обслуживание» → «Автоподключение».
+- Проверено: ClientUpTests (5, включая настоящий `/cpl-machine` под админом: машинная ссылка и
+  метка есть, профильной нет, затем полный прогон её ставит), всего 356/356, smoke OK, autotest
+  24/24. Стенд без прав (runas /trustlevel:0x20000, net session = отказ): при метке UAC не было,
+  ссылка в профиле и HKCU встали, HKLM пользовательская часть не трогала. Ubisoft: apply, drill
+  (все OK), verify OK; `Run.bat /cpl-machine` лаунчер не запускает.
+- Не проверено вживую: сама задача планировщика (установку задачи от SYSTEM в сессии зарезал
+  авто-режим — запускает юзер). Остаток: смешанный HKLM+HKCU .reg идёт в машинную часть; HKCU из
+  PreRun/Library при ClientUp уходит в профиль SYSTEM (пользовательская часть повторяет).
+
+### 20.12 — Пакет не протухает (эпик 4 аудита) + хвосты serve/ClientUp
+- База: PR 1–5 слиты в одну ветку (мастер ← рецепты/вердикт; + игры по рецептам; + доверенный
+  пакет и ClientUp). Конфликты: Cli.cs KnownFlags, PortableEngine :absorb комментарий, ROADMAP.
+- GameStaleness.cs: пути установки из reg игр (InstallDir/Install Dir/InstallLocation/InstallPath/
+  InstallFolder…, обе формы слешей) → Ok / WrongDrive / DriveAbsent / Missing (SafeToPrune только
+  если папка библиотеки на месте). verify: game_files_missing, game_path_wrong_drive,
+  game_drive_absent. --sync-games переписывает букву (оригинал в .portable\Removed\games-*),
+  --prune убирает reg удалённых в карантин и пустой модуль из манифеста (не Enabled=false: иначе
+  GameSync дописал бы reg в выключенный модуль). --serve переписывает букву только на диск пакета,
+  удалённые не трогает.
+- GameSync.Analyze больше не берёт игры, чьей папки нет (лаунчер помнит удалённую игру в своём
+  реестре — захват тащил её reg обратно сразу после prune).
+- LauncherStamps.cs: AppProfile.LauncherStamps (версия exe запускателя платформы). Ставится при
+  SavePackage, если отметки нет; обновляется только --accept-launcher --apply / кнопкой.
+  verify: launcher_updated (с откатом версии — отдельный текст).
+- Run.bat: строка `rem cpl-gen 3`; без неё/старее — batch_outdated, --serve пересобирает батники
+  у целых пакетов. ClientUp пропускал все пакеты без /cpl-machine — после первого serve их нет.
+- Шум serve: PackageCatalog не берёт отложенные копии (_old, Backup, Архив, *_old/-old) — живой
+  serve на zakat давал 2 «сломанных» из Club\_old и вердикт «клиентов пускать нельзя»; стало
+  30→23 пакета, сломанных 0. ReadinessAudit: логи вида .launcher_log, *-logs, sentry, crashpad —
+  не настройки (War Thunder и EVE давали ложную «переносимость»). ClientUp.Eligible: без пакетов
+  на C: (рабочий стол, папка exe) и отложенных копий.
+- GUI «Обслуживание»: находки launcher_updated/game_*; «Исправить» → «Навести порядок в играх» /
+  «Принять обновление лаунчера». ShiftReport: Stale → «Работает, но есть что починить».
+- Проверено на zakat (C:\Temp\cpl-decide\stale): xUnit 533/533, smoke OK, autotest 24/24.
+  Живьём на копии пакета Ubisoft: Q:→D: переписано (обе reg), verify чистый; несуществующая
+  папка → game_files_missing → --prune: reg в Removed, модуль убран. --serve --no-capture на
+  D:\Programs: все 7 рабочих пакетов batch_outdated (ожидаемо, метки нет ни у кого).
+- Не сделано: признаки версии/апдейтера из Variants рецепта (сейчас только FileVersion exe);
+  шаблон {dir} в Games.Write (буква подставляется на сервере, а не в PreRun на клиенте);
+  пересборка Run.bat живых пакетов и prune — запускает юзер (serve с захватом).
+
+### 20.12 — Умный захват незнакомых программ, 15 рецептов лаунчеров, сессия Discord не едет
+- ProgramFootprint.cs: разведка программы по её папке (Uninstall, издатель, папки во всех корнях,
+  реестр по имени/значению, протоколы, службы, брандмауэр, задачи, библиотека в конфигах), догадка
+  режима, черновик рецепта. CLI --footprint, --decide <папка>; GUI «Разведать программу»; мастер и
+  BuildFromPaths используют разведку, если рецепта нет (TrustFootprint).
+- LearnedGames.cs: способ Б для reg игр — схема регистрации выводится из уже снятых reg (способ А)
+  и дальше --sync-games/--serve находят новые игры сами. --learn-games; автозапуск после --reg-capture.
+- Рецепты: hoyoplay, pearlabyss, astrum, deltaforce, arenabreakoutinfinite, tlauncher, oncehuman, kuro,
+  roblox, discord, iccup, eveonline, gameloop, bfmeallinone, nextrp (все гипотезы, Verified.Mode null).
+  Schema: Secrets[], узкие системные Owns (протокол, Uninstall\X, App Paths\X.exe).
+- Discord: сессия стирается при старте пакета (каждый гость входит сам).
+- PortableAppsImport.cs: --import-paf / «Из PortableApps» (launcher.ini → profiles\*.json).
+- Живой прогон --footprint на zakat (EVE, Discord, Telegram) поймал три бага, исправлены с тестами:
+  главный exe EVE определялся как LogLite.exe (теперь имя exe = имя папки важнее размера);
+  RocketDock\Icons попадал в пакет Discord (у чужих веток только значения Install*/Path/Dir);
+  «Пропущено» перечисляло все ссылки в Program Files (теперь только похожие на программу).
+- Проверено на zakat (Work template\_sandbox\cpl-smart): xUnit 584/584, smoke OK, autotest 24/24.
+- Не сделано: живые сборки и откаты по новым рецептам (ставит и логинит юзер), Wargaming — в другом
+  треде, Majestic/Arizona/RAGE MP/Rockstar/4game/Gaijin/Minecraft уже были в коде до этого.
+
+## 2026-12-20 — фиксы из старого ревью (имя пакета, HKCR, удаления в .reg, ANSI .reg)
+- Имя пакета/профиля с переводом строки (\r\n, U+2028/2029, любой char.IsControl) давало новую
+  строку Run.bat/Stop.bat/PortablePreRun.bat под админом (ClientUp — от SYSTEM). SafeEchoText и
+  SafeCmdName выкидывают управляющие символы; rem в PortablePreRun.bat чистится SafeEchoText
+  (там ещё опасны «^» в конце и «%»).
+- Путь, дописанный в столбец call :link руками, уже шёл через IsDangerousSourceRoot: Sync кладёт
+  его в профиль, план (применение и --verify-package) даёт dangerous_source. Закреплено тестом.
+- PackageTrust: фрагменты Classes\exefile… без ведущей косой (ловят и HKEY_USERS\<SID>_Classes),
+  CLASSES_ROOT\exefile… и \.exe] \.bat] \.cmd] \.com] \.lnk] \.scr] \.pif] \.hta]. Список один на
+  C# и findstr в Run.bat; тест гоняет настоящий findstr на UTF-16 файлах.
+- --verify-package: registry_delete_key (предупреждение) на «[-HKEY…]» и «"имя"=-» в .reg пакета.
+- RegistryExportFix.DetectEncoding: UTF-16/UTF-8 по BOM, REGEDIT4 → cp1251, иначе строгий UTF-8,
+  при ошибке cp1251; пишется обратно в той же кодировке; hex(1) и в REGEDIT4 — UTF-16LE (reg import на NT кладёт байты
+  как есть, ANSI-байты давали иероглифы — поймал живой тест импорта).
+  GameStaleness и RollbackDrill берут ту же функцию (GameStaleness переписывал букву диска и
+  портил кириллицу ANSI-файлов так же).
+
+## 2026-12-20 — Stop.bat закрывает только свой пакет
+- Stop.bat писал taskkill /F /T /IM "<имя.exe>" по каждому запускателю и убивал одноимённые exe
+  соседних пакетов. Теперь: CPL_STOPEXES (имена) + CPL_STOPPATHS (папки пакета, ссылки и точный
+  путь TargetExe), PowerShell находит процессы с таким именем И путём внутри пакета и закрывает
+  их дерево taskkill /T /PID — дочерние процессы лаунчера вне пакета закрываются, как раньше.
+- Тест StopBatScopeTests: текст Stop.bat и живой прогон (PING.EXE как app.exe в своём и чужом
+  пакете, под админом).
+
+## 2026-12-20 — итоговая версия: один exe на .NET 10, мастер и лаунчеры в новом окне
+- Сведены PR #1–#8 и фиксы ревью в одну ветку. WPF-проект шёл от main до рецептов и не вшивал
+  recipes\*.json/*.ps1 — новый exe падал бы на сборке Epic/EA/Ubisoft/Battle.net. Починено.
+- Один ClubPortableLinker.exe (net10.0-windows, WPF + WinForms): без аргументов новое окно, с
+  аргументами CLI (Program.Main), --classic — старое окно напрямую. Отдельного
+  ClubPortableLinker.Wpf.csproj больше нет, тесты тоже на net10. net8 снят с поддержки 11.2026.
+- Новое окно: мастер «портировать программу» (WizardView: этапы, журнал, вопросы с обратным
+  отсчётом, «Продолжить прерванное») и «Лаунчеры на ПК» (LaunchersView: скан, режим и почему,
+  вопрос про образ, «Портировать» отдаёт папку мастеру). Обслуживание пока в старом окне.
+- Удалены: ops/archive, ops/AUDIT-2026-07-28.md, ops/nightly_test.ps1 + ops/README.md,
+  tools/live_cycle_test.ps1, 7 мёртвых методов. Пути exe в tools\*.ps1 → net10.0-windows.
+
+## 2026-12-22 — полный переезд на WPF, WinForms удалён
+- Удалены Form1*.cs, DesignKit.cs, UiSelfTest*.cs и ключи --classic, --ui-selftest, --shell-demo.
+  Вопросы мастера из CLI показывает WPF (CliPrompt), справка — GuideText + GuideView.
+- Настройки одни на процесс (LinkerSettings.Shared) и пишутся атомарно; тяжёлая операция одна на
+  окно (OperationGate).
+- Оболочка (Shell.cs): размер и место окна, горячие клавиши, уведомления, полоса «нет игрового
+  диска», перетаскивание на всё окно, вопрос о несохранённых галочках игр.
+- Дизайн: заголовки Golos Text, плитки на всю ширину, одна белая кнопка на раздел, свои галочки,
+  читаемые недоступные кнопки. Крестик и Esc в вопросах — всегда отмена.

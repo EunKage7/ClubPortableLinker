@@ -1,0 +1,66 @@
+{
+  "SchemaVersion": 2,
+  "Id": "tlauncher",
+  "Name": "TLauncher",
+  "Hint": "Minecraft через TLauncher (install.bat / TLauncher.exe)",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Мир, версии, настройки и аккаунты — %APPDATA%\\.minecraft и .tlauncher (C:), после отката пропадают.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, запуск через Run.bat → TLauncher видит версии и аккаунт?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "TLauncher"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "contains",
+        "Any": [
+          "TLauncher",
+          ".tlauncher"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%APPDATA%\\.minecraft"
+      },
+      {
+        "Dir": "%APPDATA%\\.tlauncher"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "%APPDATA%\\.minecraft",
+      "Why": "игра, версии, миры, настройки"
+    },
+    {
+      "Path": "%APPDATA%\\.tlauncher",
+      "Why": "аккаунты и настройки TLauncher"
+    }
+  ],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [],
+      "Markers": []
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Если в клубе запуск через install.bat — укажите его запускателем: Run.bat умеет стартовать .bat. Нужна Java (в образ клуба). Официальный Minecraft Launcher делит ту же .minecraft — двум пакетам её не делить."
+}

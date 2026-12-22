@@ -1,0 +1,69 @@
+{
+  "SchemaVersion": 2,
+  "Id": "astrum",
+  "Name": "Astrum (Warface RU)",
+  "Hint": "Warface RU — лаунчер Astrum",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Electron-лаунчер ставится в профиль (%LOCALAPPDATA%\\Programs) — после отката его нет вовсе.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Где лаунчер помнит путь к Warface и вход — снять --footprint на живой установке."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Astrum"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "astrum-launcher",
+          "Astrum"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%LOCALAPPDATA%\\Programs\\astrum-launcher"
+      },
+      {
+        "Dir": "%ProgramFiles%\\Astrum"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Astrum"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "сам лаунчер"
+    },
+    {
+      "Path": "%APPDATA%\\astrum-launcher",
+      "Why": "вход и путь к игре (Electron)"
+    }
+  ],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [],
+      "Markers": []
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Лаунчер новый (2025), путь не изучен живьём. Самообновляемый Electron: Run.bat втягивает обновление обратно в пакет. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

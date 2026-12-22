@@ -1,15 +1,30 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- Один exe: окно (WPF, .NET 10) + CLI + движок. Без аргументов открывается окно
+       (ClubPortableLinker.Wpf\WpfProgram), с аргументами — командная строка (Program.Main).
+       .NET 10: net8 снят с поддержки в ноябре 2026. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ClubPortableLinker.ico</ApplicationIcon>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <StartupObject>ClubPortableLinker.Wpf.WpfProgram</StartupObject>
+    <!-- App.xaml — обычная страница: Main пишем сами (CLI-режим, журнал падений). -->
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <!-- Движок писался под net8: новые анализаторы не должны ронять сборку. -->
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0014;CS8981</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WPF-SDK убирает глобальные using System.IO и System.Net.Http (конфликт Path с
+         Shapes.Path), а движок на них рассчитывает. Файлы WPF держат свои using внутри
+         namespace, поэтому Application/Button/Color там однозначно из WPF. -->
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Тесты видят internal-методы: чистые функции, где сидели баги безопасности
@@ -23,6 +38,12 @@
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
+    <!-- Шрифты окна (OFL): Golos Text (4 статичных начертания с хинтингом) — текст, Didact Gothic — заголовки и «Z A K A T».
+         Нет файла — тема падает на Segoe UI / Century Gothic, сборка не ломается. -->
+    <Resource Include="ClubPortableLinker.Wpf\Assets\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+    <!-- Следы прежнего отдельного WPF-проекта (его bin/obj) не должны попасть в сборку. -->
+    <Compile Remove="ClubPortableLinker.Wpf\bin\**;ClubPortableLinker.Wpf\obj\**" />
+    <Page Remove="ClubPortableLinker.Wpf\bin\**;ClubPortableLinker.Wpf\obj\**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +51,11 @@
          Раньше GUIDE.md и README.md копировались рядом с exe: файлы терялись при переносе
          exe на другой сервер, а открывались «Блокнотом» голой разметкой. -->
     <EmbeddedResource Include="GUIDE.md" LogicalName="ClubPortableLinker.GUIDE.md" />
+    <!-- Рецепты лаунчеров (recipes/<id>.json) и их скрипты библиотек вшиты в exe: потеряли папку
+         рядом с exe — встроенные рецепты всё равно работают. Свой рецепт оператор кладёт в
+         recipes\ рядом с exe (тот же Id перекрывает встроенный, свой .ps1 — нельзя). -->
+    <EmbeddedResource Include="recipes\*.json" LogicalName="ClubPortableLinker.recipes.%(Filename).json" />
+    <EmbeddedResource Include="recipes\*.ps1" LogicalName="ClubPortableLinker.recipes.%(Filename).ps1" />
     <!-- Обёртка для скриптов: cmd.exe дожидается GUI-процесса и возвращает его код выхода
          (PowerShell при прямом вызове exe не ждёт и не отдаёт $LASTEXITCODE). -->
     <None Include="cpl.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

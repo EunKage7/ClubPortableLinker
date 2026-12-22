@@ -1,0 +1,102 @@
+{
+  "SchemaVersion": 2,
+  "Id": "battlenet",
+  "Name": "Battle.net",
+  "Hint": "Blizzard Battle.net",
+  "Aliases": ["Battlenet", "Blizzard"],
+
+  "Mode": "reg",
+  "ModeReason": "Battle.net стоит в Program Files (x86) и в образе переживает откат. Игру он ищет по ветке Blizzard Entertainment и записи в Uninstall, обе откатываются вместе с C:.",
+  "AllowedModes": ["reg", "full"],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      { "Date": "2026-12-18", "What": "регистрация StarCraft II через reg — игра видна", "How": "живой прогон" },
+      { "Date": "2026-12-18", "What": "Battle.net сам пересоздаёт ProgramData\\Battle.net_components через ~25 с, ссылку на неё не делаем", "How": "живой прогон" },
+      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat запускает Battle.net.exe, Stop.bat закрывает", "How": "живой прогон" }
+    ],
+    "ToVerify": "Режим reg: Battle.net в образе, пакет = только reg игр + путь библиотеки. Откат → игра видна без «Найти игру»? Вход сохраняется?"
+  },
+
+  "Detect": {
+    "Match": [
+      { "On": "name", "Kind": "contains", "Any": ["Battle.net", "Blizzard"] },
+      { "On": "path", "Kind": "contains", "Any": ["Battle.net", "Blizzard Entertainment"] },
+      { "On": "link", "Kind": "contains", "Any": ["Battle.net", "Blizzard Entertainment"] }
+    ],
+    "Install": [
+      { "Dir": "%ProgramFiles(x86)%\\Battle.net" },
+      { "Dir": "%ProgramFiles%\\Battle.net" }
+    ]
+  },
+
+  "Launcher": {
+    "Exe": ["Battle.net.exe"],
+    "Root": { "ExeDir": true },
+    "Batch": { "Name": "Battle.net", "Args": "%*", "WorkDir": "root" }
+  },
+
+  "Folders": [
+    { "Path": "{root}", "Why": "сам лаунчер" },
+    { "Path": "%ProgramData%\\Battle.net", "Why": "агент и состояние лаунчера" },
+    { "Path": "%ProgramData%\\Blizzard Entertainment", "Why": "список игр и их пути" },
+    { "Path": "%LOCALAPPDATA%\\Battle.net", "Why": "кэш" },
+    { "Path": "%APPDATA%\\Battle.net", "Why": "Battle.net.config, вход" }
+  ],
+
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Blizzard Entertainment",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Blizzard Entertainment",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment"
+    ],
+    "Owns": { "Prefixes": ["SOFTWARE\\Blizzard Entertainment"], "Markers": ["Battle.net", "Blizzard"], "Folders": ["%APPDATA%\\Battle.net"] }
+  },
+
+  "Library": {
+    "Files": ["%APPDATA%\\Battle.net\\Battle.net.config"],
+    "Format": "json",
+    "Key": "Client.Install.DefaultInstallPath",
+    "PathStyle": { "Slash": "\\/", "Trailing": false },
+    "IfMissing": "never",
+    "Folders": ["Battle.net", "Blizzard Games", "Blizzard"],
+    "Script": "Library-BattleNet.ps1"
+  },
+
+  "Games": {
+    "Discovery": "registry",
+    "Registry": {
+      "Roots": ["HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment", "HKEY_LOCAL_MACHINE\\SOFTWARE\\Blizzard Entertainment"],
+      "Id": "subkey",
+      "InstallDirValues": ["InstallPath", "InstallLocation"],
+      "SkipSubkeys": ["Battle.net", "Agent"],
+      "Source": "реестр Blizzard Entertainment",
+      "Hook": "blizzard.uninstall"
+    },
+    "OnDisk": {
+      "Marker": ".build.info",
+      "IdHook": "blizzard.build-info",
+      "IdNames": {
+        "sc2": "StarCraft II",
+        "s2": "StarCraft II",
+        "s1": "StarCraft",
+        "war3": "Warcraft III",
+        "w3": "Warcraft III",
+        "wow": "World of Warcraft",
+        "wow_classic": "World of Warcraft Classic",
+        "d3": "Diablo III",
+        "d2r": "Diablo II Resurrected",
+        "fenris": "Diablo IV",
+        "hero": "Heroes of the Storm",
+        "hsb": "Hearthstone",
+        "pro": "Overwatch",
+        "prometheus": "Overwatch",
+        "odin": "Call of Duty Modern Warfare",
+        "viper": "Call of Duty Black Ops 4"
+      }
+    },
+    "Write": [
+      { "Key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Blizzard Entertainment\\{name}", "Value": "InstallPath", "Data": "{dir}" }
+    ]
+  }
+}

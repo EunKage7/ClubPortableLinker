@@ -34,7 +34,7 @@ param(
     # Папка с уже скачанными дистрибутивами: если файл там есть, качать не будем.
     # Пусто — вычислим сами относительно tools\ (см. ниже).
     [string]$LocalDistr = '',
-    [string]$Exe = "$PSScriptRoot\..\bin\Release\net8.0-windows\ClubPortableLinker.exe",
+    [string]$Exe = "$PSScriptRoot\..\bin\Release\net10.0-windows\ClubPortableLinker.exe",
     [string]$WorkRoot = (Join-Path $env:TEMP ("cpl-autotest-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     # Копия установки на время цикла занимает столько же места, сколько сама программа,
     # плюс столько же под пакет. Лимит бережёт системный диск от неожиданных 60 ГБ.

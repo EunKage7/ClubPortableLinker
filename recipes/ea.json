@@ -1,0 +1,88 @@
+{
+  "SchemaVersion": 2,
+  "Id": "ea",
+  "Name": "EA App",
+  "Hint": "EA Desktop (бывш. Origin)",
+  "Aliases": ["EA", "EADesktop", "Origin"],
+
+  "Mode": "reg",
+  "ModeReason": "EA app стоит в Program Files и в образе переживает откат. Об игре он узнаёт из ветки реестра игры (Install Dir в HKLM\\SOFTWARE\\WOW6432Node\\<игра>), она откатывается вместе с C:.",
+  "AllowedModes": ["reg", "full"],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      { "Date": "2026-12-18", "What": "machine.ini machine.downloadinplacedir — путь установки по умолчанию", "How": "живой прогон" },
+      { "Date": "2026-12-18", "What": "Apex прописан в Respawn\\Apex Install Dir, а не в EA Games", "How": "живой прогон" },
+      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat запускает EADesktop.exe, Stop.bat закрывает", "How": "живой прогон" }
+    ],
+    "ToVerify": "Режим reg: EA app в образе, пакет = только reg игр + путь библиотеки. Откат → вход в аккаунт нужен заново? Игра видна без «Найти игру»?"
+  },
+
+  "Detect": {
+    "Match": [
+      { "On": "name", "Kind": "equals", "Any": ["EA"] },
+      { "On": "name", "Kind": "word", "Any": ["EA App", "EA Desktop", "Origin", "Electronic Arts"] },
+      { "On": "path", "Kind": "segment", "Any": ["EA Desktop", "Electronic Arts"] },
+      { "On": "link", "Kind": "segment", "Any": ["EA Desktop", "Electronic Arts"] }
+    ],
+    "Install": [
+      { "Dir": "%ProgramFiles%\\Electronic Arts\\EA Desktop" },
+      { "Dir": "%ProgramFiles(x86)%\\Electronic Arts\\EA Desktop" }
+    ]
+  },
+
+  "Launcher": {
+    "Exe": ["EADesktop.exe"],
+    "Root": { "ParentNamed": "EA Desktop" },
+    "Batch": { "Name": "EA", "Args": "%*", "WorkDir": "exe" }
+  },
+
+  "Folders": [
+    { "Path": "{root}", "Why": "сам лаунчер" },
+    { "Path": "%ProgramData%\\EA Desktop", "Why": "machine.ini и состояние лаунчера" },
+    { "Path": "%ProgramData%\\Electronic Arts", "Why": "общие данные EA" },
+    { "Path": "%LOCALAPPDATA%\\Electronic Arts", "Why": "вход и кэш" },
+    { "Path": "%ProgramFiles%\\EA Games", "Why": "папка игр по умолчанию" }
+  ],
+
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Electronic Arts",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Electronic Arts",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\EA Games",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Origin"
+    ],
+    "Owns": {
+      "Prefixes": ["SOFTWARE\\Electronic Arts", "SOFTWARE\\EA Games", "SOFTWARE\\Origin"],
+      "Markers": ["EA", "Electronic Arts", "Origin"], "Folders": ["%ProgramData%\\EA Desktop"]
+    }
+  },
+
+  "Library": {
+    "Files": ["%ProgramData%\\EA Desktop\\machine.ini"],
+    "Format": "ini",
+    "Key": "machine.downloadinplacedir",
+    "PathStyle": { "Slash": "\\", "Trailing": true },
+    "IfMissing": "append",
+    "Folders": ["EA Games", "EA"],
+    "Script": "Library-EA.ps1"
+  },
+
+  "Games": {
+    "Discovery": "registry",
+    "Registry": {
+      "Roots": ["HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\EA Games", "HKEY_LOCAL_MACHINE\\SOFTWARE\\EA Games"],
+      "Id": "subkey",
+      "InstallDirValue": "Install Dir",
+      "InstallDirValues": ["InstallDir"],
+      "Source": "реестр EA Games",
+      "PathStyle": { "Slash": "\\", "Trailing": true }
+    },
+    "OnDisk": {
+      "Marker": "__Installer\\installerdata.xml",
+      "IdHook": "ea.installerdata",
+      "HookValues": ["Install Dir", "DisplayName", "Product GUID"]
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "SchemaVersion": 2,
+  "Id": "kuro",
+  "Name": "Kuro (Wuthering Waves)",
+  "Hint": "Wuthering Waves (launcher.exe)",
+  "Mode": "none",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Лаунчер Kuro ставится в одну папку с игрой (…\\Wuthering Waves, игра — «Wuthering Waves Game»). Если вся папка на игровом диске, откат C: ей не страшен — хватит ярлыка.",
+  "AllowedModes": [
+    "none",
+    "reg",
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Папка на D:, откат C: → launcher.exe запускается, вход и игра на месте? Если просит реестр — режим reg."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Wuthering Waves",
+          "Kuro"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Wuthering Waves"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\Wuthering Waves"
+      },
+      {
+        "Dir": "C:\\Wuthering Waves"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Wuthering Waves"
+      }
+    ]
+  },
+  "Folders": [],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Kuro Games",
+        "SOFTWARE\\KuroGame"
+      ],
+      "Markers": [
+        "Kuro"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Держите всю папку Wuthering Waves на игровом диске. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

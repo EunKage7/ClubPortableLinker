@@ -17,7 +17,7 @@
     powershell -NoProfile -File tools\test-launchers.ps1 -Exe "путь\к\ClubPortableLinker.exe"
 #>
 param(
-    [string]$Exe = "$PSScriptRoot\..\bin\Release\net8.0-windows\ClubPortableLinker.exe"
+    [string]$Exe = "$PSScriptRoot\..\bin\Release\net10.0-windows\ClubPortableLinker.exe"
 )
 
 $ErrorActionPreference = "Stop"

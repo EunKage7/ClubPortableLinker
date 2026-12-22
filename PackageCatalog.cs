@@ -2,9 +2,9 @@
 
 // Поиск собранных пакетов на дисках.
 //
-// Раньше эта логика жила только внутри окна (Form1.ScanPackageCatalog) и была недоступна
+// Раньше эта логика жила только внутри окна и была недоступна
 // из командной строки. Серверу она нужна не меньше: ночное обслуживание должно обойти те же
-// пакеты, что видит оператор в «Библиотеке», а не отдельный список в скрипте.
+// пакеты, что видит оператор в «Пакетах», а не отдельный список в скрипте.
 public static class PackageCatalog
 {
     // Имена каталогов, в которые не лезем при поиске: скорость и отсутствие смысла.
@@ -48,12 +48,23 @@ public static class PackageCatalog
             .ToList();
     }
 
+    // Отложенные копии: «Club\_old», «Backup», «Архив», «Steam_old». Живой --serve 20.12:
+    // пять заготовок из D:\Programs\Club\_old давали две «сломанных» строки, и вердикт смены
+    // был «клиентов пускать нельзя» при исправных рабочих пакетах.
+    private static readonly string[] RetiredNames =
+        ["old", "_old", "backup", "_backup", "backups", "archive", "_archive", "архив", "старое"];
+
+    internal static bool IsRetiredName(string name) =>
+        RetiredNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+        || name.EndsWith("_old", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith("-old", StringComparison.OrdinalIgnoreCase);
+
     // Папки с .portable\manifest.json внутри указанных корней.
     public static List<string> Find(IEnumerable<string> roots, int maxDepth = 7, int budgetPerRoot = 20000) =>
         FindDetailed(roots, maxDepth, budgetPerRoot).Found;
 
-    // Единый поиск для «Библиотеки», «Обслуживания» и --serve (2026-12-13). Раньше у окна был
-    // свой поиск, и они расходились: «Библиотека» считала отложенные «*.dead-…» папки, а
+    // Единый поиск для «Пакетов», «Обслуживания» и --serve (2026-12-13). Раньше у окна был
+    // свой поиск, и они расходились: «Пакеты» считали отложенные «*.dead-…» папки, а
     // обслуживание не видело папок, добавленных оператором. Бюджет — СВОЙ на каждый корень:
     // один жирный корень не должен лишать соседей скана; обрыв возвращается наружу.
     public static (List<string> Found, bool Truncated) FindDetailed(
@@ -136,7 +147,8 @@ public static class PackageCatalog
             // берём: они специально отложены и будут вечно портить сводку своими ошибками.
             if (name.Contains(".dead", StringComparison.OrdinalIgnoreCase)
                 || name.Contains(".bak", StringComparison.OrdinalIgnoreCase)
-                || name.Contains(".old", StringComparison.OrdinalIgnoreCase))
+                || name.Contains(".old", StringComparison.OrdinalIgnoreCase)
+                || IsRetiredName(name))
             {
                 continue;
             }

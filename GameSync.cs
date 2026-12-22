@@ -52,8 +52,13 @@ public static class GameSync
     // Разбор: что установлено в платформе и что из этого доедет до клиента.
     public static IReadOnlyList<GameCoverage> Analyze(AppProfile profile, Action<string>? log = null)
     {
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
         return Analyze(
-            PlatformGameScanner.ScanForProfile(profile, log),
+            // Игры, чьей папки на игровом диске нет, в разбор не берём. Лаунчер помнит удалённую
+            // игру в своём реестре, и без этого фильтра захват тащил бы её reg в пакет снова и
+            // снова — даже сразу после --sync-games --prune. Нет диска целиком (не воткнули
+            // USB) — тоже не захватываем: пусть сначала появится.
+            PlatformGameScanner.ScanForProfile(profile, log).Where(g => !FolderGone(g, systemRoot)),
             profile.Games.Select(g => g.Name),
             ReadCoveredRegistryKeys(profile),
             Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
@@ -82,6 +87,24 @@ public static class GameSync
         }
 
         return result;
+    }
+
+    internal static bool FolderGone(InstalledGame game, string systemRoot)
+    {
+        if (string.IsNullOrWhiteSpace(game.InstallDir)
+            || game.InstallDir!.StartsWith(systemRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;   // папка неизвестна или на C: — это другие вердикты, не «удалена»
+        }
+
+        try
+        {
+            return !Directory.Exists(game.InstallDir) && !File.Exists(game.InstallDir);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // Ветка покрыта, только если совпадает целиком или лежит ВНУТРИ покрытой (граница «\\»).
@@ -129,6 +152,14 @@ public static class GameSync
 
             Directory.CreateDirectory(gamesDir);
             var module = profile.Games.FirstOrDefault(g => g.Name.Equals(game.Name, StringComparison.OrdinalIgnoreCase));
+            if (module is { Enabled: false })
+            {
+                // Игру выключили галочкой — её reg лежит *.reg.off. Новый экспорт в *.reg тайком
+                // вернул бы её на клиент: Run.bat импортирует все *.reg глобом.
+                log($"  · {game.Name}: выключена в пакете галочкой — не захватываю. Включи галочку, если нужна.");
+                continue;
+            }
+
             if (module is null)
             {
                 module = new GameModule { Name = game.Name, Enabled = true };
@@ -154,6 +185,10 @@ public static class GameSync
                 // «reg import» не умеет читать многострочные строковые значения, которые
                 // «reg export» только что записал, — значение восстановилось бы пустым.
                 RegistryExportFix.NormalizeMultilineValues(filePath);
+                if (!PackageTrust.KeepExport(filePath, key, line => log("  " + line)))
+                {
+                    continue;
+                }
 
                 var token = @"{portableRoot}\" + ConfigStore.PortableDirectoryName + @"\Registry\Games\" + fileName;
                 if (!module.RegistryFiles.Contains(token, StringComparer.OrdinalIgnoreCase))

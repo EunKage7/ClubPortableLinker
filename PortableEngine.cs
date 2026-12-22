@@ -146,6 +146,30 @@ public static class PortableEngine
             }
         }
 
+        // Пакет применён — данные уже лежат в нём, папки служб существуют. Теперь закрываем
+        // его от записи юзерами клуба: Run.bat исполняет .reg и скрипты пакета под админом,
+        // а службы работают от SYSTEM (см. PackageAcl). Без прав администратора права чужих
+        // папок не поменять — тогда только напоминаем.
+        if (options.Apply && options.Mode == OperationMode.All && errors == 0)
+        {
+            try
+            {
+                var root = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
+                if (IsAdministrator())
+                {
+                    PackageAcl.Harden(root, profile, log);
+                }
+                else if (PackageAcl.FindWeakSpots(root, profile).Count > 0)
+                {
+                    log("Пакет открыт юзерам на запись. Закройте с правами администратора: --harden-package --apply.");
+                }
+            }
+            catch (Exception ex)
+            {
+                log($"Права пакета не выставлены: {ex.Message}");
+            }
+        }
+
         if (options.Apply)
         {
             PackageHistory.Append(profile, HistoryOperations.ApplyFinished,
@@ -1213,6 +1237,16 @@ public static class PortableEngine
                 "(не докопировали / вырезал антивирус / обрезался ZIP) — реестр не восстановлен.", path);
         }
 
+        // То же правило, что в Run.bat: автозапуск, перехват exe и системные ветки пакету
+        // прописывать нельзя никогда — даже если файл лежит в манифесте.
+        var forbidden = PackageTrust.FindForbidden(path);
+        if (forbidden.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"В reg-файле запрещённая ветка ({forbidden[0]}): {path}. Пакету нельзя прописывать " +
+                "автозапуск и системные ветки — файл не импортирован. Уберите его: --clean-package --apply.");
+        }
+
         if (apply)
         {
             RunProcess(RegExePath, $"import \"{path}\"");
@@ -1340,17 +1374,10 @@ public static class PortableEngine
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        if (exeNames.Count > 0)
-        {
-            content.AppendLine("rem --- Закрыть процессы лаунчера ---");
-            foreach (var name in exeNames)
-            {
-                // Имя файла может содержать литеральный '%' — внутри кавычек cmd всё равно
-                // раскрыл бы его как переменную.
-                content.AppendLine($"taskkill /F /T /IM \"{EscapeBatchPercent(name)}\" >nul 2>nul");
-            }
-            content.AppendLine();
-        }
+        // taskkill /IM по имени здесь больше НЕ пишем: он убивал одноимённые exe ЧУЖИХ пакетов
+        // (два пакета с launcher.exe, «Stop.bat» одного закрывал оба). Дерево процессов
+        // лаунчера закрываем по PID, и только у процессов, чей путь лежит в этом пакете
+        // (CPL_STOPEXES ниже).
 
         // Всё, что запущено из папок пакета (дочерние процессы лаунчера/служб).
         var likePaths = new List<string> { "%~dp0*" };
@@ -1359,6 +1386,17 @@ public static class PortableEngine
             var src = ToKnownFolderBatchPath(Path.GetFullPath(PathTokens.Expand(link.Source, profile)));
             likePaths.Add(src.TrimEnd('\\') + "\\*");
         }
+
+        // Точный путь exe каждого запускателя: лаунчер может жить вне папок пакета и ссылок
+        // (на игровом диске рядом), раньше его ловил только taskkill по имени.
+        foreach (var batch in profile.AllBatches())
+        {
+            var exe = PathTokens.Expand(batch.TargetExe, profile);
+            if (!string.IsNullOrWhiteSpace(exe) && Path.IsPathFullyQualified(exe))
+            {
+                likePaths.Add(ToKnownFolderBatchPath(Path.GetFullPath(exe)));
+            }
+        }
         // Пути передаём через cmd-переменную (cmd корректно раскрывает %~dp0/%ProgramFiles%
         // и не парсит кавычки), а PowerShell читает $env и сплитит по ';'. Так путь пакета
         // с апострофом (напр. "Mike's Games") или '&' не ломает PS-массив. ';' в путях не бывает.
@@ -1366,6 +1404,11 @@ public static class PortableEngine
         content
             .AppendLine("rem --- Закрыть всё, что запущено из папок пакета ---")
             .AppendLine($"set \"CPL_STOPPATHS={joined}\"")
+            // Имена exe запускателей — для закрытия ДЕРЕВА лаунчера (taskkill /T по PID): его
+            // дочерние процессы (игра с игрового диска) могут лежать вне пакета. Берём только
+            // процессы с таким именем И путём внутри пакета — чужой launcher.exe не трогаем.
+            .AppendLine($"set \"CPL_STOPEXES={EscapeBatchPercent(string.Join(";", exeNames))}\"")
+            .AppendLine("if defined CPL_STOPEXES powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); Get-Process | Where-Object{$_.Path -and ($n -contains [System.IO.Path]::GetFileName($_.Path))} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0} | ForEach-Object{ taskkill.exe /F /T /PID $_.Id 2>&1 | Out-Null }\"")
             // СЛУЖБЫ останавливаем ДО процессов и отдельно от них. Убить процесс службы
             // мало: диспетчер служб поднимет его заново, и файл снова окажется занят.
             // Живой случай этапа 6: «Battle.net Update Helper Svc» из
@@ -1493,8 +1536,85 @@ public static class PortableEngine
     //  Линкер читает этот столбец обратно (RunBatLinks), так что правка руками
     //  не расходится с проверкой и применением.
     // ======================================================================
+    // Поколение генератора Run.bat. Растёт, когда в батнике меняется то, что пакетам нужно
+    // получить ВСЕМ: 3 — robocopy /XJ в :absorb, две части (/cpl-machine), фильтр .reg.
+    // Run.bat без метки или со старым числом — собран старым линкером: проверка говорит
+    // batch_outdated, --serve пересобирает такие батники сам (данные пакета не трогаются).
+    internal const int RunBatGeneration = 3;
+    internal const string RunBatGenerationPrefix = "rem cpl-gen ";
+
+    internal static bool IsRunBatOutdated(string path)
+    {
+        try
+        {
+            foreach (var line in File.ReadLines(path).Take(12))
+            {
+                if (line.StartsWith(RunBatGenerationPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return !int.TryParse(line[RunBatGenerationPrefix.Length..].Trim(), out var gen) || gen < RunBatGeneration;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;   // нет файла или нечитаем — это уже batch_missing, не «устарел»
+        }
+    }
+
     internal const string RunBatLinksHeader = "rem ===== Папки программы: путь в Windows. В пакете они лежат в Data\\ по тому же пути =====";
     private const string RunBatServiceLine = "rem ======================= ниже служебное, править не нужно =======================";
+
+    // Имя метки «машинная часть сделана» (HKLM\SOFTWARE\ClubPortableLinker\Up). Зависит от
+    // того, что машинная часть делает: ссылки, набор .reg, PortablePreRun. Поменялось (новая
+    // игра, новая папка) — новое имя, и клиент с меткой от прежнего Run.bat сделает машинную
+    // часть заново. От времени не зависит: иначе каждое применение плодило бы бэкап Run.bat.
+    internal static string UpMarkName(AppProfile profile, BatchRule batch)
+    {
+        var seed = new StringBuilder()
+            .Append(profile.Name).Append('|').Append(batch.Name).Append('|').Append(batch.TargetExe).Append('|');
+        foreach (var line in RunBatLinkLines(profile))
+        {
+            seed.Append(line).Append('|');
+        }
+
+        string portableRoot;
+        try
+        {
+            portableRoot = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
+        }
+        catch
+        {
+            portableRoot = "";
+        }
+
+        foreach (var file in CollectRegistryFilesForApply(profile)
+                     .Select(f => SafeFullPath(PathTokens.Expand(f, profile)))
+                     .Where(f => !string.IsNullOrEmpty(f))
+                     .Select(f => portableRoot.Length > 0 && f.StartsWith(portableRoot, StringComparison.OrdinalIgnoreCase) ? f[portableRoot.Length..] : f)
+                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            seed.Append(file.ToLowerInvariant()).Append('|');
+        }
+
+        var preRun = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
+        if (portableRoot.Length > 0 && File.Exists(preRun))
+        {
+            try
+            {
+                seed.Append(File.ReadAllText(preRun));
+            }
+            catch
+            {
+                // не прочитали — метка просто не учтёт PreRun
+            }
+        }
+
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(seed.ToString())), 0, 6).ToLowerInvariant();
+        var name = new string((profile.Name ?? "pkg").Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_').ToArray());
+        return $"{(name.Length == 0 ? "pkg" : name)}-{hash}";
+    }
 
     private static StringBuilder BuildRunBatch(AppProfile profile, BatchRule batch, string path, string rootPrefix, string batchExe, string batchWorkDir)
     {
@@ -1504,40 +1624,66 @@ public static class PortableEngine
             .AppendLine("chcp 65001 >nul")
             .AppendLine("setlocal EnableExtensions")
             .AppendLine($"title {SafeCmdName(batch.Name)}")
+            .AppendLine($"{RunBatGenerationPrefix}{RunBatGeneration}")
             .AppendLine($"set \"PORTABLE_ROOT={rootPrefix}\"")
             .AppendLine("set \"CPL_FAILED=\"")
-            // :admin: 0 — уже админ; 2 — перезапущен с правами (этот экземпляр выходит успешно);
-            // 1 — прав не дали.
-            .AppendLine("call :admin")
-            .AppendLine("if errorlevel 2 exit /b 0")
-            .AppendLine("if errorlevel 1 exit /b 1")
+            .AppendLine("set \"CPL_SELF=%~f0\"")
+            .AppendLine($"set \"CPL_UP={UpMarkName(profile, batch)}\"")
+            // Две части (2026-12-20). Машинная — ссылки вне профиля, реестр машины, службы —
+            // нужна админу; пользовательская — ссылки в профиле, HKCU и сам запуск — делается
+            // от имени того, кто запустил. Раньше Run.bat целиком перезапускал себя с правами:
+            // лаунчер (и все игры из него) работал под админом, а при UAC «через плечо»
+            // AppData и HKCU уезжали в профиль админа. /cpl-machine — только машинная часть,
+            // без запуска: так зовёт повышенная копия и автоподключение при загрузке (ClientUp).
+            .AppendLine("if /i \"%~1\"==\"/cpl-machine\" goto :machine_only")
             .AppendLine("echo.")
-            .AppendLine($"echo   {name} - подключаю пакет...");
+            .AppendLine($"echo   {name} - подключаю пакет...")
+            .AppendLine("call :elevate")
+            .AppendLine("if errorlevel 1 exit /b 1")
+            .AppendLine("goto :start");
 
         var links = RunBatLinkLines(profile);
+        content.AppendLine();
         if (links.Count > 0)
         {
             content
-                .AppendLine()
                 .AppendLine(RunBatLinksHeader)
                 .AppendLine("rem      Добавить папку - допишите строку. Убрать - удалите строку.");
-            foreach (var line in links)
-            {
-                content.AppendLine(line);
-            }
         }
+
+        // Столбец — подпрограмма: его проходят дважды (машинная и пользовательская часть),
+        // каждая берёт свои строки (см. :link). Сам столбец и его отпечаток не изменились.
+        content.AppendLine(":links");
+        foreach (var line in links)
+        {
+            content.AppendLine(line);
+        }
+
+        // Строка ниже столбца не исполнилась бы (подпрограмма уже вышла) — говорим об этом прямо.
+        content.AppendLine("exit /b 0 & rem конец списка папок: новые строки дописывайте выше этой");
+
+        // PortablePreRun.bat — только если он реально есть (BlueStacks/RAGE MP/Launcher.ini).
+        // Идёт в ОБЕИХ частях: в машинной делает то, что требует админа (службы, HKLM), в
+        // пользовательской задаёт переменные запуска (BS_INSTANCE, CPL_LAUNCH_ARGS) и правит
+        // конфиги в профиле того, кто запускает. Админские команды там без прав молча не
+        // проходят — они уже сделаны машинной частью.
+        var preRunFile = Path.Combine(Path.GetDirectoryName(path)!, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
+        var preRunLine = File.Exists(preRunFile)
+            ? $"call \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" %*"
+            : null;
 
         content
             .AppendLine()
             .AppendLine("rem ===== Запуск =====")
+            .AppendLine(":start")
+            .AppendLine("call :links")
             .AppendLine("call :reg");
-
-        // PortablePreRun.bat — только если он реально есть (BlueStacks/RAGE MP/Launcher.ini).
-        var preRunFile = Path.Combine(Path.GetDirectoryName(path)!, ConfigStore.PortableDirectoryName, "PortablePreRun.bat");
-        if (File.Exists(preRunFile))
+        if (preRunLine is not null)
         {
-            content.AppendLine($"call \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\PortablePreRun.bat\" %*");
+            content.AppendLine(preRunLine);
         }
+
+        content.AppendLine("if \"%CPL_PHASE%\"==\"all\" call :up_mark");
 
         // Сверху — одна строка: какую программу запускаем. Поиск свежей версии (Roblox:
         // version-<hash>, Squirrel: app-1.2.3), проверка «программа есть» и рабочая папка —
@@ -1549,6 +1695,16 @@ public static class PortableEngine
             .AppendLine()
             .AppendLine()
             .AppendLine(RunBatServiceLine)
+            .AppendLine()
+            .AppendLine("rem Только машинная часть, без запуска программы (повышенная копия, ClientUp при загрузке).")
+            .AppendLine(":machine_only")
+            .AppendLine("set \"CPL_PHASE=machine\"")
+            .AppendLine("net session >nul 2>nul || (echo   [ОШИБКА] /cpl-machine нужны права администратора. & exit /b 1)")
+            .AppendLine("call :links")
+            .AppendLine("call :reg")
+            .AppendLine(preRunLine is null ? "rem (PortablePreRun.bat у пакета нет)" : preRunLine.Replace(" %*", ""))
+            .AppendLine("call :up_mark")
+            .AppendLine("goto :end")
             .AppendLine()
             // Отпечаток столбца: совпал — столбец не трогали, линкер верит манифесту; не совпал —
             // человек правил строки, и линкер подстраивает манифест под них.
@@ -1655,27 +1811,65 @@ public static class PortableEngine
         return match.Success ? "%USERPROFILE%\\" + EscapeBatchPercent(match.Groups["rest"].Value) : batchPath;
     }
 
-    private static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile)
+    internal static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile)
     {
         var log = $"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs";
         content
             .AppendLine()
-            .AppendLine(":admin")
-            .AppendLine("net session >nul 2>nul && exit /b 0")
+            // :elevate — кто делает машинную часть. Уже админ (клуб без UAC, репетиция,
+            // сервер) — всё в этом же окне, одним проходом. Иначе: если машинная часть уже
+            // сделана с последнего отката (метка в HKLM + все ссылки на месте) — UAC не
+            // спрашиваем вовсе; если нет — повышенная КОПИЯ делает только её, а запуск
+            // остаётся в этом окне, от имени того, кто запустил.
+            .AppendLine("rem :elevate - машинная часть: здесь (уже админ), не нужна (сделана) или в повышенной копии.")
+            .AppendLine(":elevate")
+            .AppendLine("net session >nul 2>nul && (set \"CPL_PHASE=all\" & exit /b 0)")
+            .AppendLine("set \"CPL_PHASE=user\"")
+            .AppendLine("call :up_check")
+            .AppendLine("if not defined CPL_NEED exit /b 0")
             .AppendLine("echo   Нужны права администратора - Windows спросит разрешение...")
             // Путь — через переменную: литерал '%~f0' в кавычках PowerShell ломался на
             // апострофе в пути (D:\Mike's Games), и элевация тихо не происходила.
-            .AppendLine("set \"CPL_SELF=%~f0\"")
-            .AppendLine("powershell -NoProfile -Command \"try { Start-Process -Verb RunAs -FilePath $env:CPL_SELF -ErrorAction Stop } catch { exit 1 }\" >nul 2>nul")
-            .AppendLine("if not errorlevel 1 exit /b 2")
+            // 99 — отказ в окне UAC; иначе код повышенной копии (1 — что-то не встало, она
+            // сама показала и записала что).
+            .AppendLine("powershell -NoProfile -Command \"try { $p = Start-Process -Verb RunAs -FilePath $env:CPL_SELF -ArgumentList '/cpl-machine' -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 99 }\" >nul 2>nul")
+            .AppendLine("if errorlevel 99 goto :elevate_refused")
+            .AppendLine("if errorlevel 1 set \"CPL_FAILED=1\"")
+            .AppendLine("exit /b 0")
+            .AppendLine(":elevate_refused")
             .AppendLine("echo   [ОШИБКА] Без прав администратора пакет не подключить: в окне Windows нужно нажать «Да».")
             .AppendLine("if not defined CPL_NOPAUSE pause")
             .AppendLine("exit /b 1")
+            .AppendLine()
+            // Метка «машинная часть сделана» живёт в HKLM — на бездисковом ПК откат образа
+            // стирает её вместе со ссылками и ветками. Имя метки меняется при каждой
+            // пересборке Run.bat (новые игры, ссылки), так что устаревшая метка не обманет.
+            .AppendLine("rem :up_check - нужна ли машинная часть: нет метки или какая-то ссылка вне профиля не стоит.")
+            .AppendLine(":up_check")
+            .AppendLine("set \"CPL_NEED=\"")
+            .AppendLine("reg query \"HKLM\\SOFTWARE\\ClubPortableLinker\\Up\" /v \"%CPL_UP%\" >nul 2>nul || (set \"CPL_NEED=1\" & exit /b 0)")
+            .AppendLine("set \"CPL_PHASE=check\"")
+            .AppendLine("call :links")
+            .AppendLine("set \"CPL_PHASE=user\"")
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            .AppendLine(":up_mark")
+            .AppendLine("if defined CPL_FAILED exit /b 0")
+            .AppendLine("reg add \"HKLM\\SOFTWARE\\ClubPortableLinker\\Up\" /v \"%CPL_UP%\" /d \"%date% %time%\" /f >nul 2>nul")
+            .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem :link \"путь Windows\" [\"папка в пакете\"] [absorb] - направить путь Windows в пакет.")
             .AppendLine(":link")
             .AppendLine("set \"W=%~1\"")
             .AppendLine("set \"T=%~2\"")
+            // Чья строка: путь в профиле (AppData, Документы) — пользовательская часть, от
+            // имени запустившего; остальное (Program Files, ProgramData) — машинная.
+            .AppendLine("set \"CPL_U=\"")
+            .AppendLine("call set \"R=%%W:*%USERPROFILE%\\=%%\"")
+            .AppendLine("if not \"%R%\"==\"%W%\" set \"CPL_U=1\"")
+            .AppendLine("if \"%CPL_PHASE%\"==\"machine\" if defined CPL_U exit /b 0")
+            .AppendLine("if \"%CPL_PHASE%\"==\"user\" if not defined CPL_U exit /b 0")
+            .AppendLine("if \"%CPL_PHASE%\"==\"check\" goto :link_check")
             .AppendLine("if /i \"%T%\"==\"absorb\" set \"T=\"")
             .AppendLine("if not defined T call :target")
             // ГЛАВНАЯ ЗАЩИТА ОТ ПОТЕРИ ДАННЫХ: нет папки в пакете (диск не подключился,
@@ -1698,6 +1892,12 @@ public static class PortableEngine
             .AppendLine(":link_missing")
             .AppendLine("call :fail \"В пакете нет папки - диск не подключён или пакет скопирован не целиком. Ничего не трогал\" \"%T%\"")
             .AppendLine("exit /b 0")
+            // Проверка без прав: стоит ли ссылка (атрибут l = точка повторного разбора).
+            .AppendLine(":link_check")
+            .AppendLine("if defined CPL_U exit /b 0")
+            .AppendLine("for %%A in (\"%W%\") do set \"A=-%%~aA\"")
+            .AppendLine("if \"%A:l=%\"==\"%A%\" set \"CPL_NEED=1\"")
+            .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Папка в пакете = Data\\ + путь Windows без папки пользователя и без C:\\")
             .AppendLine(":target")
@@ -1713,7 +1913,10 @@ public static class PortableEngine
             .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
             .AppendLine("dir /b /a \"%T%\" 2>nul | findstr /r /c:\".\" >nul && exit /b 0")
             .AppendLine("echo   Программа обновилась сама - забираю её обратно в пакет...")
-            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
+            // /XJ обязателен: без него robocopy заходит ВНУТРЬ вложенных junction (соседний пакет,
+            // библиотека игр на D:) и /MOVE утаскивает и стирает ЧУЖИЕ данные. Ссылки, которые
+            // остались, уедут вместе с папкой в .bak ниже — цель их не тронута.
+            .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")
@@ -1722,6 +1925,25 @@ public static class PortableEngine
         AppendRunBatRegistry(content, profile);
 
         content
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            // Импорт одного .reg под админом — только если в нём нет запрещённых веток
+            // (автозапуск, перехват exe, политики: PackageTrust). Файл мог появиться в пакете
+            // ПОСЛЕ сборки — игровой диск доступен на запись юзерам клуба, — поэтому проверка
+            // здесь, на клиенте, а не только на сервере. type переводит UTF-16 из reg export
+            // в текст, который понимает findstr.
+            .AppendLine("rem :regimport \"файл.reg\" - импорт, если в файле нет автозапуска и системных веток.")
+            .AppendLine(":regimport")
+            .AppendLine($"type \"%~1\" 2>nul | findstr /i /l {PackageTrust.FindstrArguments()} >nul 2>nul && (call :fail \"Опасная ветка реестра (автозапуск/системная) - файл НЕ импортирован, покажите администратору\" \"%~1\" & exit /b 0)")
+            // Чей файл: есть ветки машины (HKLM, HKCR, HKU) — машинная часть, иначе (только
+            // HKCU) — пользовательская: в куст того, кто запустил, а не повысившего админа.
+            .AppendLine("if \"%CPL_PHASE%\"==\"all\" goto :regimport_do")
+            .AppendLine("set \"CPL_M=\"")
+            .AppendLine("type \"%~1\" 2>nul | findstr /i /b /l /c:\"[HKEY_LOCAL_MACHINE\" /c:\"[HKEY_CLASSES_ROOT\" /c:\"[HKEY_USERS\" /c:\"[HKEY_CURRENT_CONFIG\" /c:\"[-HKEY_LOCAL_MACHINE\" /c:\"[-HKEY_CLASSES_ROOT\" /c:\"[-HKEY_USERS\" >nul 2>nul && set \"CPL_M=1\"")
+            .AppendLine("if \"%CPL_PHASE%\"==\"machine\" if not defined CPL_M exit /b 0")
+            .AppendLine("if \"%CPL_PHASE%\"==\"user\" if defined CPL_M exit /b 0")
+            .AppendLine(":regimport_do")
+            .AppendLine("reg import \"%~1\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"%~nx1\"")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine(":fail")
@@ -1779,7 +2001,7 @@ public static class PortableEngine
                 regPath.StartsWith("%PORTABLE_ROOT%" + folder + "\\", StringComparison.OrdinalIgnoreCase));
             if (!coveredByGlob)
             {
-                content.AppendLine($"if exist \"{regPath}\" reg import \"{regPath}\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"{regPath}\"");
+                content.AppendLine($"if exist \"{regPath}\" call :regimport \"{regPath}\"");
             }
         }
 
@@ -1787,14 +2009,19 @@ public static class PortableEngine
         foreach (var folder in globFolders)
         {
             content.AppendLine(
-                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do reg import \"%%r\" >nul 2>nul || call :fail \"Не применились настройки реестра\" \"%%~nxr\"");
+                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do call :regimport \"%%r\"");
         }
     }
 
-    // Имя программы в echo: убираем то, что cmd поймёт как команду или переменную.
-    private static string SafeEchoText(string value)
+    // Имя программы в echo/rem: убираем то, что cmd поймёт как команду или переменную.
+    // Управляющие символы (\r, \n, \0, \x1A…) и U+2028/U+2029 — тоже: перевод строки в
+    // имени из manifest давал НОВУЮ строку батника, а Run.bat выполняется под админом,
+    // ClientUp — вообще от SYSTEM при загрузке. «^» в конце строки склеил бы её со
+    // следующей, «%» (в т.ч. «%~») раскрывается даже в rem и может уронить батник.
+    internal static string SafeEchoText(string? value)
     {
-        var chars = (value ?? "").Where(c => c is not ('&' or '|' or '<' or '>' or '^' or '%' or '(' or ')' or '"')).ToArray();
+        var chars = (value ?? "").Where(c => !IsBatchLineBreaker(c)
+            && c is not ('&' or '|' or '<' or '>' or '^' or '%' or '(' or ')' or '"')).ToArray();
         var text = new string(chars).Trim();
         return text.Length == 0 ? "Программа" : text;
     }
@@ -1842,15 +2069,18 @@ public static class PortableEngine
     // Имя службы/задачи/заголовка start подставляется в .cmd внутри кавычек — убираем
     // batch-метасимволы и кавычки, чтобы значение из манифеста не вырвалось из строки.
     // Имена служб/задач Windows эти символы и так не допускают, потерь нет.
-    private static string SafeCmdName(string? value)
+    internal static string SafeCmdName(string? value)
     {
-        var v = value ?? "";
-        foreach (var ch in new[] { '"', '%', '!', '^', '&', '|', '<', '>', '\r', '\n' })
-        {
-            v = v.Replace(ch.ToString(), "");
-        }
-        return v;
+        return new string((value ?? "")
+            .Where(c => !IsBatchLineBreaker(c)
+                && c is not ('"' or '%' or '!' or '^' or '&' or '|' or '<' or '>'))
+            .ToArray());
     }
+
+    // То, чем значение может разорвать строку батника или испортить её разбор: все
+    // управляющие символы плюс разделители строки/абзаца Unicode.
+    private static bool IsBatchLineBreaker(char c)
+        => char.IsControl(c) || c is '\u2028' or '\u2029';
 
     private static string ToKnownFolderBatchPath(string path)
     {

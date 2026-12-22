@@ -339,7 +339,20 @@ public static class ReadinessAudit
     // программа их перезапишет при первом запуске, на переносимость они не влияют.
     // Без этого фильтра каждый лаунчер выдавал ложную тревогу из-за собственного лога.
     private static readonly string[] NoiseFolders =
-        ["logs", "log", "cache", "caches", "temp", "tmp", "crashes", "crashdumps", "dumps", "reports", "telemetry"];
+        ["logs", "log", "cache", "caches", "temp", "tmp", "crashes", "crashdumps", "dumps", "reports", "telemetry",
+         // Живой --serve 20.12: War Thunder ругался на «.launcher_log\*.txt», EVE — на
+         // «sentry\scope_v3.json». Это журнал и кэш отчётов о падениях, не настройки.
+         "sentry", "crashpad", "crashreports", "crash reports", "gpucache", "shadercache", "code cache"];
+
+    private static bool IsNoiseFolder(string part)
+    {
+        var name = part.TrimStart('.');
+        return NoiseFolders.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || name.EndsWith("_log", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("-log", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("_logs", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("-logs", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// Найти в настройках пакета пути, которые сломаются на другом ПК.
@@ -414,7 +427,7 @@ public static class ReadinessAudit
         }
 
         var parts = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return parts.Take(parts.Length - 1).Any(part => NoiseFolders.Contains(part, StringComparer.OrdinalIgnoreCase));
+        return parts.Take(parts.Length - 1).Any(IsNoiseFolder);
     }
 
     private static (List<HardcodedPath> PackageRefs, List<HardcodedPath> UserRefs, int Scanned) ScanHardcodedPaths(
