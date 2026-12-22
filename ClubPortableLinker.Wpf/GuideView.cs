@@ -8,8 +8,8 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
-// Справка в новом окне: тот же GUIDE.md, вшитый в exe, плюс раздел «Если что-то пошло не так»
-// из ErrorHelp — как у старого окна (Form1.HelpWindow), но без перехода в старое окно.
+// Справка: GUIDE.md, вшитый в exe, плюс раздел «Если что-то пошло не так»
+// из ErrorHelp.
 // Разметка простая и своя: заголовки (setext и #), списки, `код`, **жирный**, блоки кода
 // с отступом 4 пробела. Слева оглавление, сверху поиск (Enter — следующее совпадение).
 public sealed class GuideView : UserControl
@@ -84,7 +84,7 @@ public sealed class GuideView : UserControl
         }
     }
 
-    // Перейти к разделу по началу заголовка (как Form1.OpenGuide(section)).
+    // Перейти к разделу по началу заголовка.
     public void GoTo(string? section)
     {
         if (string.IsNullOrWhiteSpace(section)) return;
@@ -228,10 +228,9 @@ public sealed class GuideView : UserControl
     {
         var p = new Paragraph
         {
-            FontFamily = Res<FontFamily>("Display"),
-            FontSize = level switch { 1 => 26, 2 => 20, _ => 15.5 },
+            FontSize = level switch { 1 => 24, 2 => 19, _ => 15.5 },
             Foreground = Res<Brush>("Text"),
-            FontWeight = level >= 3 ? FontWeights.SemiBold : FontWeights.Normal,
+            FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, _doc.Blocks.Count == 0 ? 0 : level <= 2 ? 22 : 12, 0, 8)
         };
         p.Inlines.Add(new Run(text.TrimStart('#', ' ')));

@@ -9,7 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Shapes = System.Windows.Shapes;
 
-// «Обслуживание» в новом окне — то же, что команда --serve:
+// «Обслуживание» — то же, что команда --serve:
 //   • «Проверить сервер»: висячие ссылки на путях Windows, конфликты путей между пакетами,
 //     проход по всем пакетам (реестр новых игр, Run.bat), находки проверки пакета;
 //   • вердикт одной фразой + три счётчика (ссылки / чужие записи / пути запускателей) с
@@ -129,7 +129,7 @@ public sealed class MaintenanceView : UserControl
         for (var i = 0; i < 5; i++) counters.ColumnDefinitions.Add(new ColumnDefinition { Width = i % 2 == 1 ? new GridLength(14) : new GridLength(1, GridUnitType.Star) });
         (string Title, string Note, string Tip, Action Show)[] defs =
         [
-            ("Ссылки на путях Windows", "висячих ссылок", "Junction на путях Windows, ведущие в никуда. Нажми — покажу список и причину.", ShowDangling),
+            ("Ссылки Windows", "висячих ссылок", "Junction на путях Windows, ведущие в никуда. Нажми — покажу список и причину.", ShowDangling),
             ("Чужие программы", "записей в пакетах", "Чужие папки и ветки реестра внутри пакетов. Нажми — покажу и предложу убрать.", ShowForeign),
             ("Пути запускателей", "сломаются после обновления", "Запускатели в версионных папках (patch\\13225). Нажми — покажу и переведу на стабильный путь.", ShowVersioned)
         ];
@@ -505,10 +505,10 @@ public sealed class MaintenanceView : UserControl
     // ───────────── починки ─────────────
 
     private bool Ask(string text, string title, bool warning = false) =>
-        MessageBox.Show(Window.GetWindow(this)!, text, title, MessageBoxButton.YesNo, warning ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        Ui.Confirm(this, (warning ? "⚠ " : "") + title, text, "Да", "Нет");
 
     private void Tell(string text, string title = "Обслуживание", bool warning = true) =>
-        MessageBox.Show(Window.GetWindow(this)!, text, title, MessageBoxButton.OK, warning ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        Ui.Tell(this, (warning ? "⚠ " : "") + title, text);
 
     private static bool IsAdmin()
     {
@@ -867,11 +867,11 @@ public sealed class MaintenanceView : UserControl
         bool turnOff;
         if (installed)
         {
-            var answer = MessageBox.Show(Window.GetWindow(this)!,
-                "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты.\n\n«Да» — выключить автоподключение.\n«Нет» — оставить и обновить список пакетов в задаче.",
-                "Автоподключение при загрузке", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
-            if (answer == MessageBoxResult.Cancel) { await RefreshClientUpAsync(); return; }
-            turnOff = answer == MessageBoxResult.Yes;
+            var answer = PromptWindow.Ask(Window.GetWindow(this), new WizardPrompt("client-up", PromptKind.ConfirmVerdict, "Автоподключение при загрузке",
+                "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты. Можно обновить в ней список пакетов или выключить её совсем.",
+                [new PromptAction("refresh", "Обновить список", true), new PromptAction("off", "Выключить", false), new PromptAction("cancel", "Отмена", false)]), cancel: "cancel");
+            if (answer == "cancel") { await RefreshClientUpAsync(); return; }
+            turnOff = answer == "off";
         }
         else
         {

@@ -21,10 +21,6 @@ public sealed class LinkerSettings
     public int WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
 
-    // Журнал-шторка справа: открыт или свёрнут (макет 2.0 — по умолчанию свёрнут, последняя
-    // строка видна в подвале). Запоминаем выбор оператора между запусками.
-    public bool JournalOpen { get; set; }
-
     // Отчёт смены в Telegram (кнопка «Отчёт смены», флаг --report). Пусто — только файл в Logs\.
     // Файл настроек лежит рядом с exe на сервере клуба и в репозиторий не попадает.
     public string ReportTelegramToken { get; set; } = "";
@@ -39,12 +35,12 @@ public sealed class LinkerSettings
     // поставленных после сборки (выключено — как --serve --no-capture).
     public bool MaintenanceCaptureGames { get; set; } = true;
 
-    // Эффекты нового окна (звёзды, кометы, солнце, плавные появления). Переключаются в визитке
+    // Эффекты окна (звёзды, кометы, солнце, плавные появления). Переключаются в визитке
     // ZAKAT. По умолчанию включены — системную «анимацию Windows» не слушаем: на серверных
     // образах она выключена, и эффекты пропадали без объяснений.
     public bool Effects { get; set; } = true;
 
-    private static string SettingsPath =>
+    internal static string SettingsPath =>
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
             "linker.settings.json");
@@ -77,6 +73,28 @@ public sealed class LinkerSettings
     // раньше ошибка глоталась молча, а интерфейс всё равно писал «Папка поиска добавлена» —
     // при запуске с read-only/откатываемого образа или из Program Files настройки и геометрия
     // окна терялись после перезапуска, и понять почему было невозможно.
+    // Папка, где лежит пакет, попадает в поиск раздела «Пакеты»: оператор мог собрать его не в
+    // <диск>:\Programs. Пакет прямо в корне диска запоминается сам, иначе скан обходил бы весь диск.
+    // true — список изменился.
+    public bool RememberPackage(string packageRoot)
+    {
+        try
+        {
+            var package = Path.GetFullPath(packageRoot).TrimEnd('\\');
+            var parent = Path.GetDirectoryName(package);
+            var root = string.IsNullOrWhiteSpace(parent) || Path.GetPathRoot(package) == parent ? package : parent;
+            if (PackageCatalog.OperatorRoots(this).Contains(root, StringComparer.OrdinalIgnoreCase)) return false;
+            CatalogRoots.Add(root);
+            Save();
+            return true;
+        }
+        catch
+        {
+            return false; // поиск — удобство, сборке и открытию пакета не мешает
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? LastSaveError { get; private set; }
 
     public void Save()

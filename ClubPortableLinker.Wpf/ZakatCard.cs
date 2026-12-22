@@ -53,8 +53,7 @@ public sealed class ZakatCard : UserControl
 
         var col = new StackPanel { Margin = new Thickness(30, 34, 30, 26), HorizontalAlignment = HorizontalAlignment.Center };
         col.Children.Add(Fade(new TextBlock { Text = "ꜱᴛᴇᴀᴍ · ꜱᴀɪ_ᴇᴜɴ", Foreground = mist, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center }));
-        // Солнце садится за горы: мягкий ореол над горизонтом, диск, два слоя хребтов (как в
-        // визитке прежнего окна).
+        // Солнце садится за горы: мягкий ореол над горизонтом, диск, два слоя хребтов.
         var sky = new Grid { Width = 300, Height = 130, Margin = new Thickness(0, 26, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, ClipToBounds = true };
         sky.Children.Add(new Border
         {

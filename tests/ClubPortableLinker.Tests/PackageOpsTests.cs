@@ -2,7 +2,7 @@ using ClubPortableLinker;
 
 namespace ClubPortableLinker.Tests;
 
-// Правила «куда собрать» и проверки назначения, общие для старого и нового окна.
+// Правила «куда собрать» и проверки назначения.
 public class PackageOpsTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "cpl-ops-" + Guid.NewGuid().ToString("N"));

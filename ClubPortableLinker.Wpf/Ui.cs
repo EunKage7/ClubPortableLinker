@@ -119,6 +119,15 @@ internal static class Ui
         return block;
     }
 
+    // Переключатель «одно из нескольких» (способ сборки, пакет, фильтр): выбранный светлее, но
+    // не белый — белая кнопка в разделе одна, главное действие.
+    public static void PaintSegment(Button button, bool on)
+    {
+        button.Background = on ? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) : Brushes.Transparent;
+        button.BorderBrush = on ? new SolidColorBrush(Color.FromRgb(0x6A, 0x6A, 0x72)) : Brush("Line");
+        button.Foreground = on ? Brushes.White : Brush("Soft");
+    }
+
     public static WrapPanel Buttons(params Button[] buttons)
     {
         var wrap = new WrapPanel();
@@ -131,11 +140,12 @@ internal static class Ui
     {
         var prompt = new WizardPrompt("confirm", PromptKind.ConfirmVerdict, title, text,
             [new PromptAction("yes", yes, defaultYes), new PromptAction("no", no, !defaultYes)]);
-        return PromptWindow.Ask(Window.GetWindow(owner), prompt) == "yes";
+        // Крестик и Esc — всегда «нет», даже если по умолчанию предлагается «да».
+        return PromptWindow.Ask(Window.GetWindow(owner), prompt, cancel: "no") == "yes";
     }
 
     public static void Tell(DependencyObject owner, string title, string text) =>
-        PromptWindow.Ask(Window.GetWindow(owner), new WizardPrompt("info", PromptKind.ConfirmVerdict, title, text, [new PromptAction("ok", "Понятно", true)]));
+        PromptWindow.Ask(Window.GetWindow(owner), new WizardPrompt("info", PromptKind.ConfirmVerdict, title, text, [new PromptAction("ok", "Понятно", true)]), cancel: "ok");
 
     public static void Open(string? path, Action<string> log)
     {

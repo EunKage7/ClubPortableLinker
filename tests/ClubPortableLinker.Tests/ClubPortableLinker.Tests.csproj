@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- WPF убирает System.IO из неявных using (конфликт Path с Shapes.Path). -->
+    <Using Include="System.IO" />
   </ItemGroup>
 
 </Project>

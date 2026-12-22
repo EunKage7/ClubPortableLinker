@@ -22,7 +22,7 @@ namespace ClubPortableLinker;
 // Его импорт читает точно, переводы строк внутри данных сохраняются.
 public static class RegistryExportFix
 {
-    // cp1251 и прочие однобайтовые кодировки в .NET 8 живут в CodePagesEncodingProvider —
+    // cp1251 и прочие однобайтовые кодировки в .NET живут в CodePagesEncodingProvider —
     // без регистрации Encoding.GetEncoding(1251) бросает. Регистрация идемпотентна.
     static RegistryExportFix()
     {

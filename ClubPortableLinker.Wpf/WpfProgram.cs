@@ -33,7 +33,9 @@ static class WpfProgram
         var app = new App();
         app.InitializeComponent();
         app.DispatcherUnhandledException += OnUiException;
-        var code = app.Run(new MainWindow());
+        var window = new MainWindow();
+        window.UseSavedPlace();
+        var code = app.Run(window);
         Program.AppendCrashLog("выход WPF штатно");
         return code;
     }

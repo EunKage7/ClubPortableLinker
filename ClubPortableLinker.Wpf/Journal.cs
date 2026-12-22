@@ -5,9 +5,8 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows.Threading;
 
-// Тип записи журнала: по нему цвет, значок и фильтр. Правила те же, что в старом окне
-// (Form1.ClassifyLogColor), чтобы одна и та же строка не была «ошибкой» в одном окне и
-// «обычной» в другом.
+// Тип записи журнала: по нему цвет, значок и фильтр. Одни правила на журнал,
+// уведомления и счётчик ошибок в меню.
 public enum JournalKind { Info, Busy, Success, Warning, Error, Section }
 
 public sealed class JournalEntry
@@ -31,13 +30,14 @@ public sealed class JournalEntry
     public string Line => Time.Length > 0 ? $"[{Time}] {Text}" : new string(' ', 2 + Depth * 2) + Text;
 }
 
-// Журнал сессии нового окна: записи для экрана и тот же текст в Logs\session-*.log рядом с
-// exe (как у старого окна). Add можно звать из любого потока: запись уходит в UI-поток.
+// Журнал сессии: записи для экрана и тот же текст в Logs\session-*.log рядом с
+// exe. Add можно звать из любого потока: запись уходит в UI-поток.
 public sealed class Journal
 {
     private static readonly Regex SectionLine = new(@"^\s*={3,}\s*(.*?)\s*={0,}\s*$", RegexOptions.Compiled);
     private static readonly Regex RuleLine = new(@"^\s*[=\-─]{5,}\s*$", RegexOptions.Compiled);
     private static readonly Regex Stamp = new(@"^\[(\d\d:\d\d:\d\d)\]\s?", RegexOptions.Compiled);
+    private static readonly Regex OkLine = new(@"^\s*(\S+:)?\s*\[OK\]", RegexOptions.Compiled);
 
     // Экран держит последние записи: за длинный день «Проверить сервер» по десятку пакетов
     // даёт десятки тысяч строк, и список начинал подлагивать. Файл пишется целиком.
@@ -104,6 +104,8 @@ public sealed class Journal
     public static JournalKind Classify(string message)
     {
         var t = message.TrimStart();
+        // Итог проверки «[OK] Run.bat не сообщал об отказах» — успех, хоть в тексте и есть «отказ».
+        if (OkLine.IsMatch(message)) return JournalKind.Success;
         if (t.StartsWith('✖') || t.StartsWith('✗') ||
             message.Contains("ОШИБКА", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("FAIL", StringComparison.OrdinalIgnoreCase) ||

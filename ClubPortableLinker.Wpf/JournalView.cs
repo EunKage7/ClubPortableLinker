@@ -10,11 +10,11 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
-// «Журнал» нового окна: всё, что делали окно, мастер, лаунчеры и обслуживание в этой сессии.
+// «Журнал»: всё, что делали окно, мастер, лаунчеры и обслуживание в этой сессии.
 // Время мелким моно, значок по смыслу в цвете типа, текст обычным шрифтом, вложенные шаги
 // с отступом, заголовки «=== … ===» секцией, под ошибкой — «→ Что делать» со ссылкой на
 // раздел справки. Фильтры, поиск, копирование, сохранение в файл и папка журналов —
-// всё, что было у журнала старого окна.
+// всё, что нужно, чтобы разобрать сбой без файла.
 public sealed class JournalView : UserControl
 {
     private readonly Journal _journal;
@@ -121,6 +121,8 @@ public sealed class JournalView : UserControl
     }
 
     // Окно показало раздел: прокрутить к свежему.
+    public void FocusSearch() => _search.Focus();
+
     public void OnShown()
     {
         _follow = true;
