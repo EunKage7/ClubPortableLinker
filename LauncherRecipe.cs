@@ -38,6 +38,10 @@ public sealed class LauncherRecipe
     // клиент оказался бы в чужом аккаунте. Run.bat стирает эти пути перед каждым запуском.
     public List<RecipeFolder> Secrets { get; set; } = [];
 
+    // Папки (хвост пути), права которых лаунчер переписывает сам. Явные права он стирает, поэтому
+    // при закрытии пакета такая папка получает их только по наследству (PackageAcl).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string> SelfAclFolders { get; set; } = [];
+
     // Записан линкером после удачной репетиции (RecipeLearner). Такой рецепт линкер вправе
     // обновить сам, а разведка при сборке продолжает его дополнять (новая версия, новые папки).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Learned { get; set; }

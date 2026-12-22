@@ -458,6 +458,55 @@ public class PackageTrustTests
         }
     }
 
+    // Epic при запуске переписывает права папки Launcher: явные стирает, остаётся пустой список.
+    [Fact]
+    public void Folder_whose_rights_the_launcher_rewrites_gets_them_by_inheritance_only()
+    {
+        if (!IsAdmin())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-trust-self-").FullName;
+        try
+        {
+            var source = @"C:\Program Files\Epic Games";
+            var target = Path.Combine(root, "Data", "Program Files", "Epic Games");
+            var launcher = Path.Combine(target, "Launcher");
+            Directory.CreateDirectory(Path.Combine(launcher, "svc"));
+            WriteManifest(root, source, target);
+            File.WriteAllText(Path.Combine(root, ConfigStore.PortableDirectoryName, AutoPortableBuilder.ServicesPreRunFile),
+                $"@echo off\r\nsc query \"cplsvc\" >nul 2>nul || sc create \"cplsvc\" type= own start= demand binPath= \"{source}\\Launcher\\svc\\svc.exe\" DisplayName= \"cpl\" >nul 2>nul\r\n");
+            Icacls(root, "/grant *S-1-5-11:(OI)(CI)M");
+            var profile = ConfigStore.Load(root).Profiles[0];
+            string Sddl() => new DirectoryInfo(launcher).GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
+
+            Assert.True(PackageAcl.Harden(root, profile, _ => { }));
+            Assert.Empty(PackageAcl.FindWeakSpots(root, profile));
+            var closed = Sddl();
+            Assert.Contains("(D;ID;SD;;;BU)", closed);
+            Assert.Contains("(A;OICIID;0x1301bf;;;BU)", closed);
+
+            // Так поступает лаунчер: убирает явное. Терять нечего — права на месте.
+            var rewritten = new System.Security.AccessControl.DirectorySecurity();
+            rewritten.SetAccessRuleProtection(false, false);
+            new DirectoryInfo(launcher).SetAccessControl(rewritten);
+            Assert.Equal(closed, Sddl());
+
+            // Уже стёртые права видны и чинятся.
+            rewritten.SetAccessRuleProtection(true, false);
+            new DirectoryInfo(launcher).SetAccessControl(rewritten);
+            Assert.Equal(PackageAcl.WipedText, Assert.Single(PackageAcl.FindWeakSpots(root, profile)).What);
+            Assert.True(PackageAcl.Harden(root, profile, _ => { }));
+            Assert.Equal(closed, Sddl());
+        }
+        finally
+        {
+            Icacls(root, "/reset /T /C /L /Q");
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Harden_refuses_a_folder_without_manifest()
     {

@@ -521,6 +521,7 @@ public static class PackageVerifier
                 var first = weak[0];
                 issues.Add(Warning(
                     "package_acl_weak",
+                    first.What == PackageAcl.WipedText ? $"Права: {first.What}. Починить: --harden-package --apply или «Исправить» в «Обслуживании»." :
                     $"Юзеры клуба могут менять пакет: {first.What} открыта на запись ({first.Who})" +
                     (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
                     ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",

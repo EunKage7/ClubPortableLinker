@@ -80,6 +80,10 @@ public static class PackageAcl
             {
                 result.Add(new WeakSpot(guard, who, "путь к папке службы: её можно подменить целиком"));
             }
+            else if (IsWiped(guard))
+            {
+                result.Add(new WeakSpot(guard, "никто", WipedText));
+            }
         }
 
         return result;
@@ -147,7 +151,7 @@ public static class PackageAcl
         // 2а. Путь до папок служб. Сверху вниз: права ниже считаются от уже поправленных.
         foreach (var guard in guards)
         {
-            ok &= GuardPath(guard, log);
+            ok &= GuardPath(guard, guards.Any(g => RewritesOwnAcl(g) && string.Equals(Path.GetDirectoryName(g), guard, StringComparison.OrdinalIgnoreCase)), log);
         }
 
         // 3. Папки exe служб — как Program Files: только чтение. Последним шагом, потому что
@@ -406,6 +410,28 @@ public static class PackageAcl
     }
 
     // Кто из «всех подряд» может писать сюда (null — никто).
+    internal const string WipedText = "права папки стёрты, программа не откроется";
+
+    // Лаунчер сам переписал права своей папки и оставил список пустым (Epic, 22.12.2026):
+    // не войти даже администратору, а «юзер писать не может» выглядело как «всё закрыто».
+    private static bool IsWiped(string path)
+    {
+        try
+        {
+            return new DirectoryInfo(path).GetAccessControl(AccessControlSections.Access)
+                .GetAccessRules(true, true, typeof(SecurityIdentifier)).Count == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Папки, чьи права лаунчер переписывает сам, — из рецептов.
+    private static bool RewritesOwnAcl(string path) => RecipeStore.All
+        .SelectMany(r => r.SelfAclFolders)
+        .Any(tail => path.EndsWith("\\" + tail.Trim('\\'), StringComparison.OrdinalIgnoreCase));
+
     internal static string? BroadWriter(string path) => BroadWriter(path, WriteRights);
 
     private static string? BroadWriter(string path, FileSystemRights wanted)
@@ -423,6 +449,11 @@ public static class PackageAcl
             return null; // прочитать права не можем — не выдумываем находку
         }
 
+        // Запрет, действующий на саму папку. Нужен только для «удалить или переименовать».
+        var denied = rules.Cast<FileSystemAccessRule>()
+            .Where(r => r.AccessControlType == AccessControlType.Deny && !r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)
+                        && r.IdentityReference is SecurityIdentifier sid && (sid == Users || sid == BroadGroups[0] || sid == BroadGroups[1]))
+            .Aggregate((FileSystemRights)0, (all, r) => all | r.FileSystemRights);
         foreach (FileSystemAccessRule rule in rules)
         {
             if (rule.AccessControlType != AccessControlType.Allow ||
@@ -434,7 +465,7 @@ public static class PackageAcl
             }
 
             var rights = (int)rule.FileSystemRights;
-            if ((rule.FileSystemRights & wanted) != 0 || (rights & GenericAll) != 0 ||
+            if ((rule.FileSystemRights & wanted & ~denied) != 0 || (rights & GenericAll) != 0 ||
                 (wanted == WriteRights && (rights & GenericWrite) != 0))
             {
                 return FriendlyName(sid);
@@ -586,12 +617,23 @@ public static class PackageAcl
 
     // Юзер пишет внутрь, но не может удалить или переименовать саму папку. У ссылки — только чтение.
     // Права ставит .NET, а не icacls: он правит саму ссылку, а не её цель.
-    private static bool GuardPath(string path, Action<string> log)
+    //
+    // Лаунчер, который переписывает права своей папки, стирает всё заданное явно, и остаётся пустой
+    // список. Такой папке явного не даём: и доступ, и запрет она наследует от папки выше
+    // (denyBelow). Администратор переименует её всё равно: у него полный доступ к папке выше.
+    private static bool GuardPath(string path, bool denyBelow, Action<string> log)
     {
         try
         {
             var folder = new DirectoryInfo(path);
             var security = new DirectorySecurity();
+            if (RewritesOwnAcl(path) && folder.LinkTarget is null)
+            {
+                security.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
+                folder.SetAccessControl(security);
+                return true;
+            }
+
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             const InheritanceFlags all = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
             var isLink = folder.LinkTarget is not null;
@@ -605,6 +647,12 @@ public static class PackageAcl
             if (!isLink)
             {
                 security.AddAccessRule(new(Users, FileSystemRights.Modify, all, PropagationFlags.InheritOnly, AccessControlType.Allow));
+            }
+
+            if (denyBelow)
+            {
+                security.AddAccessRule(new(Users, FileSystemRights.Delete, InheritanceFlags.ContainerInherit,
+                    PropagationFlags.NoPropagateInherit | PropagationFlags.InheritOnly, AccessControlType.Deny));
             }
 
             folder.SetAccessControl(security);
