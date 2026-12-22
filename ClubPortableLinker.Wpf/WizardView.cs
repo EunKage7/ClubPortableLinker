@@ -44,7 +44,9 @@ public sealed class WizardView : UserControl, IWizardHost
     // Карточка «Что портируем»: живёт в CreateView над названием и папкой пакета.
     public Border SourceCard { get; }
 
-    public bool IsBusy => _worker is { IsAlive: true };
+    // До OnFinished, а не до смерти потока: иначе кнопки соседей обновлялись раньше, чем поток
+    // успевал умереть, и оставались серыми.
+    public bool IsBusy => _worker is not null;
 
     // Название и «Куда собрать» живут в общей карточке раздела «Создать пакет».
     public Func<string>? NameText { get; set; }
@@ -145,15 +147,18 @@ public sealed class WizardView : UserControl, IWizardHost
         _source.Focus();
     }
 
-    // Остановить при закрытии окна. true — можно закрывать.
+    // Остановить при закрытии окна. true — остановка запрошена: окно закроется после Finished.
+    // Закрыть его сразу нельзя — процесс умер бы вместе с потоком мастера посреди переноса.
     public bool ConfirmStop()
     {
-        if (!IsBusy) return true;
+        if (_cts is { IsCancellationRequested: true }) return true;
         if (!Ui.Confirm(this, "Остановить мастер?",
                 "Мастер ещё работает. Сделанное сохранится, продолжить можно кнопкой «Продолжить прерванное».",
                 "Остановить и закрыть", "Не останавливать")) return false;
         // Отмена срабатывает между этапами: перенос посреди robocopy не обрываем.
+        if (!IsBusy) return true; // закончил, пока висел вопрос
         _cts?.Cancel();
+        SetSummary("Доделываю текущий этап, потом окно закроется само…", "Amber");
         return true;
     }
 
@@ -260,6 +265,7 @@ public sealed class WizardView : UserControl, IWizardHost
 
     private void OnFinished(WizardReport report)
     {
+        _worker = null;
         OperationGate.Leave();
         Report = report;
         _go.IsEnabled = true;
@@ -317,8 +323,8 @@ public sealed class WizardView : UserControl, IWizardHost
         }
         catch
         {
-            // окно закрылось или диспетчер остановлен — берём действие по умолчанию
-            return prompt.DefaultAction;
+            // окно закрылось или диспетчер остановлен — отвечать некому
+            return prompt.DismissAction;
         }
     }
 
@@ -464,21 +470,18 @@ public sealed class PromptWindow : Window
 
     public string? Answer { get; private set; }
 
-    // cancel — ответ на крестик и Esc. null (вопрос мастера) — действие по умолчанию.
-    private PromptWindow(WizardPrompt prompt, string? cancel)
+    // cancel — ответ на крестик и Esc.
+    private PromptWindow(WizardPrompt prompt, string cancel)
     {
         _prompt = prompt;
         DarkFrame.Attach(this);
-        if (cancel is not null)
+        PreviewKeyDown += (_, e) =>
         {
-            PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key != System.Windows.Input.Key.Escape) return;
-                e.Handled = true;
-                Answer = cancel;
-                Close();
-            };
-        }
+            if (e.Key != System.Windows.Input.Key.Escape) return;
+            e.Handled = true;
+            Answer = cancel;
+            Close();
+        };
 
         Title = prompt.Title;
         Background = Res("Panel");
@@ -532,18 +535,19 @@ public sealed class PromptWindow : Window
 
     public static string Ask(Window? owner, WizardPrompt prompt, string? cancel = null)
     {
+        cancel ??= prompt.DismissAction;
         try
         {
             var window = new PromptWindow(prompt, cancel);
             if (owner is { IsLoaded: true }) window.Owner = owner;
             else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             window.ShowDialog();
-            return window.Answer ?? cancel ?? prompt.DefaultAction;
+            return window.Answer ?? cancel;
         }
         catch (Exception ex)
         {
             Program.AppendCrashLog("окно вопроса не открылось: " + ex);
-            return cancel ?? prompt.DefaultAction;
+            return cancel;
         }
     }
 

@@ -164,10 +164,15 @@ public sealed class GamesView : UserControl
         await LoadAsync();
     }
 
+    private string? _loadedPath;
+
     private async Task LoadAsync()
     {
         if (_path is null) return;
         var path = _path;
+        // Тот же пакет перечитываем после захвата reg или повторного клика: несохранённые галочки оставляем.
+        var pending = _profile is null || !string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase) ? []
+            : _profile.Games.Where(g => _checks.GetValueOrDefault(g.Name, g.Enabled) != g.Enabled).ToDictionary(g => g.Name, g => _checks[g.Name]);
         _packageLine.Text = path + "  ·  читаю манифест…";
         try
         {
@@ -182,7 +187,8 @@ public sealed class GamesView : UserControl
             // и говорим об этом, чтобы оператор не гадал, чьи игры видит.
             _profile = config.Profiles[0];
             _checks.Clear();
-            foreach (var g in _profile.Games) _checks[g.Name] = g.Enabled;
+            foreach (var g in _profile.Games) _checks[g.Name] = pending.GetValueOrDefault(g.Name, g.Enabled);
+            _loadedPath = path;
             var more = config.Profiles.Count > 1 ? $"  ·  сборок в пакете {config.Profiles.Count}, показана «{_profile.Name}»" : "";
             _packageLine.Text = $"{path}  ·  сборка «{_profile.Name}», игр в манифесте: {_profile.Games.Count}{more}";
         }
@@ -195,6 +201,7 @@ public sealed class GamesView : UserControl
         }
 
         RenderGames();
+        PaintSave();
         UpdateGates();
     }
 
@@ -550,6 +557,7 @@ public sealed class GamesView : UserControl
             // Захват в выключенную галочкой игру не должен тайком включить её reg.
             GameRegistryToggle.Apply(profile, log);
             var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+            if (res.Success) PackageIntegrity.Write(path, log);
             return (count, ok: res.Success);
         }, r => Say(r.ok
             ? $"✔ Reg игры «{name}» сохранён (файлов: {r.count}), Run.bat пересобран."
@@ -594,6 +602,7 @@ public sealed class GamesView : UserControl
         {
             var count = RegistryGameCollector.RefreshExistingRegistryFiles(profile, log);
             ConfigStore.SavePackage(ConfigDir(profile), config);
+            PackageIntegrity.Write(PathTokens.Expand(profile.PortableRoot, profile), log);
             return count;
         }, count => Say($"✔ Reg платформы обновлён. Файлов: {count}."));
     }

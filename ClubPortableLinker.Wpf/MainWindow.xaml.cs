@@ -99,7 +99,7 @@ public partial class MainWindow : Window
         GamesHost.Content = _games;
         _card = new PackageCard(_lib);
         _card.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
-        _card.CloseRequested += CloseDrawer;
+        _card.CloseRequested += () => CloseDrawer();
         DrawerContent.Content = _card;
         Closing += OnClosingWindow;
 
@@ -158,8 +158,8 @@ public partial class MainWindow : Window
     private void ShowErrorToast(JournalEntry entry)
     {
         var guide = entry.HintSection;
-        if (guide is not null) Toast.Show(entry.Text, entry.Hint, "Rose", "Что делать", () => { CloseDrawer(); OpenGuide(guide); }, 14);
-        else Toast.Show(entry.Text, null, "Rose", "Открыть журнал", () => { CloseDrawer(); ShowSection("journal"); }, 14);
+        if (guide is not null) Toast.Show(entry.Text, entry.Hint, "Rose", "Что делать", () => { if (CloseDrawer()) OpenGuide(guide); }, 14);
+        else Toast.Show(entry.Text, null, "Rose", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); }, 14);
     }
 
     // Операция закончилась: ошибка — сразу, успех — только у долгих (их бросают и уходят в другой раздел).
@@ -177,7 +177,7 @@ public partial class MainWindow : Window
         (_operation, _operationError, _operationEnded) = (null, null, DateTime.UtcNow);
         if (_section == "journal") return;
         if (error is not null) ShowErrorToast(error);
-        else if (isLong) Toast.Show("Закончил: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { CloseDrawer(); ShowSection("journal"); });
+        else if (isLong) Toast.Show("Закончил: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); });
     }
 
     private async Task CheckDiskAsync()
@@ -221,7 +221,7 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
         e.Handled = true;
-        CloseDrawer();
+        if (!CloseDrawer()) return;
         if (Directory.Exists(files[0]) && ConfigStore.HasHiddenManifest(files[0]))
         {
             OpenInApply(files[0]);
@@ -349,8 +349,7 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.F1)
         {
-            CloseDrawer();
-            Help_Click(this, new RoutedEventArgs());
+            if (CloseDrawer()) Help_Click(this, new RoutedEventArgs());
             e.Handled = true;
         }
         else if (e.Key == Key.F5 && _section == "library" && !_scanning)
@@ -378,8 +377,7 @@ public partial class MainWindow : Window
     private void Go(string section)
     {
         AboutHost.Visibility = Visibility.Collapsed;
-        CloseDrawer();
-        ShowSection(section);
+        if (CloseDrawer()) ShowSection(section);
     }
 
     // Ctrl+F: поиск того раздела, где стоишь; в разделах без поиска — по пакетам.
@@ -418,7 +416,7 @@ public partial class MainWindow : Window
     // Пакет из сборки, перетаскивания или карточки — в «Применить / Проверить».
     internal void OpenInApply(string folder)
     {
-        CloseDrawer();
+        if (!CloseDrawer()) return;
         ShowSection("apply");
         _apply.Open(folder);
     }
@@ -431,24 +429,28 @@ public partial class MainWindow : Window
         {
             _log.Add($"[{DateTime.Now:HH:mm:ss}] Мастер: {report.Summary}");
             // Новый пакет должен сразу появиться плиткой в библиотеке.
+            if (report.PackageFolder is not null) _lib.Settings.RememberPackage(report.PackageFolder);
+            if (_closeAfterWizard)
+            {
+                Close();
+                return;
+            }
+
             if (report.PackageFolder is null) return;
-            _lib.Settings.RememberPackage(report.PackageFolder);
             await RescanAsync();
         };
         return wizard;
     }
 
-    // Закрытие окна посреди мастера: спросить, остановить между этапами.
+    // Ждём конца этапа мастера, чтобы закрыться (см. OnClosingWindow).
+    private bool _closeAfterWizard;
+
+    // Порядок важен: сначала всё, на что можно ответить «Вернуться», и только потом остановка
+    // мастера — её уже не отменить.
     private void OnClosingWindow(object? sender, CancelEventArgs e)
     {
-        if (!_wizard.ConfirmStop())
-        {
-            e.Cancel = true;
-            return;
-        }
-
         // Сборка, применение, откат или ZIP идут в фоне: закрытие оборвало бы перенос на
-        // середине (данные между старым путём и пакетом, ссылки ещё нет). Мастер уже спрошен выше.
+        // середине (данные между старым путём и пакетом, ссылки ещё нет).
         if (OperationGate.Busy && !_wizard.IsBusy)
         {
             e.Cancel = true;
@@ -457,10 +459,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        if ((_games.HasUnsavedChecks || _card.HasUnsavedGames) && !Ui.Confirm(this, "Галочки игр не сохранены",
+        if (!_closeAfterWizard && (_games.HasUnsavedChecks || _card.HasUnsavedGames) && !Ui.Confirm(this, "Галочки игр не сохранены",
                 "Ты поменял, какие игры включены в пакет, но не нажал «Сохранить галочки». Закрыть без сохранения?", "Закрыть", "Вернуться"))
         {
             e.Cancel = true;
+            return;
+        }
+
+        if (_wizard.IsBusy)
+        {
+            e.Cancel = true;
+            // Мастер мог закончить, пока висел вопрос: тогда Finished уже прошёл, закрываемся сами.
+            if (_wizard.ConfirmStop())
+            {
+                _closeAfterWizard = true;
+                if (!_wizard.IsBusy) _ = Dispatcher.BeginInvoke(Close);
+            }
+
             return;
         }
 
@@ -907,15 +922,22 @@ public partial class MainWindow : Window
         Drawer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
     }
 
-    private void CloseDrawer()
+    // false — карточка осталась открытой: сохраняет галочки или оператор передумал.
+    private bool CloseDrawer()
     {
-        if (DrawerHost.Visibility != Visibility.Visible) return;
-        if (_card.HasUnsavedGames && !_card.IsBusy && Ui.Confirm(this, "Галочки не сохранены",
+        if (DrawerHost.Visibility != Visibility.Visible) return true;
+        if (_card.HasUnsavedGames && OperationGate.Busy)
+        {
+            // Сохранить поверх идущей операции нельзя, а молча выбросить галочки — тем более.
+            if (!Ui.Confirm(this, "Галочки не сохранены",
+                    "Ты поменял, какие игры включены в пакет, а сейчас идёт другая операция — сохранить можно после неё. Закрыть карточку без сохранения?", "Закрыть", "Вернуться")) return false;
+        }
+        else if (_card.HasUnsavedGames && Ui.Confirm(this, "Галочки не сохранены",
                 "Ты поменял, какие игры включены в пакет. Сохранить?", "Сохранить", "Не сохранять", defaultYes: true))
         {
             // Карточка остаётся открытой: видно, чем кончилось сохранение.
             _ = _card.SaveGamesAsync();
-            return;
+            return false;
         }
 
         _card.DropUnsavedGames();
@@ -925,6 +947,7 @@ public partial class MainWindow : Window
         DrawerHost.Visibility = Visibility.Collapsed;
         if (_selected is not null) _selected.PropertyChanged -= SelectedChanged;
         _selected = null;
+        return true;
     }
 
     // Манифест и размер дочитываются в фоне: карточка обновляется, пока открыта.

@@ -70,7 +70,9 @@ public sealed class PackageCard : UserControl
     private AppProfile? _profile;
     private string? _loadError;
     private bool _busy;
-    private bool _gamesDirty;
+    // Галочки игр, которые поставили, но ещё не сохранили: (сборка, игра) → включена. Отдельно от
+    // манифеста: перечитывание их не теряет, а захват reg не записывает раньше «Сохранить».
+    private readonly Dictionary<(string Profile, string Game), bool> _checks = [];
     private Button? _save;
     private TaskCompletionSource<bool>? _answer;
 
@@ -170,19 +172,24 @@ public sealed class PackageCard : UserControl
     public bool IsBusy => _busy;
 
     // Галочки игр сняты или поставлены, но «Сохранить галочки» ещё не нажато.
-    public bool HasUnsavedGames => _gamesDirty;
+    public bool HasUnsavedGames => _config?.Profiles.Any(HasUnsaved) == true;
+
+    private bool HasUnsaved(AppProfile p) => p.Games.Any(g => IsOn(p, g) != g.Enabled);
+
+    private bool IsOn(AppProfile p, GameModule g) => _checks.GetValueOrDefault((p.Name, g.Name), g.Enabled);
 
     // Закрыли карточку с «Не сохранять»: возвращаем то, что записано в пакете.
     public void DropUnsavedGames()
     {
-        if (_gamesDirty) LoadConfig();
+        _checks.Clear();
+        PaintSave();
     }
 
     private void PaintSave()
     {
         if (_save is null) return;
-        ((TextBlock)_save.Content).Text = _gamesDirty ? "Сохранить галочки •" : "Сохранить галочки";
-        _save.BorderBrush = _gamesDirty ? Res<Brush>("Amber") : new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x37));
+        ((TextBlock)_save.Content).Text = HasUnsavedGames ? "Сохранить галочки •" : "Сохранить галочки";
+        _save.BorderBrush = HasUnsavedGames ? Res<Brush>("Amber") : new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x37));
     }
 
     // ───────────── открыть / обновить ─────────────
@@ -197,6 +204,7 @@ public sealed class PackageCard : UserControl
             _out.Clear();
             _outBox.Visibility = Visibility.Collapsed;
             _verdicts.Clear();
+            _checks.Clear();
             _snapshot = null;
             _gameName.Text = "";
             _gameFolder.Text = "";
@@ -232,8 +240,6 @@ public sealed class PackageCard : UserControl
         _config = null;
         _profile = null;
         _loadError = null;
-        _gamesDirty = false;
-        PaintSave();
         if (_item is null) return;
         try
         {
@@ -246,6 +252,8 @@ public sealed class PackageCard : UserControl
         {
             _loadError = ex.Message;
         }
+
+        PaintSave();
     }
 
     public void Refresh()
@@ -554,11 +562,11 @@ public sealed class PackageCard : UserControl
             var folder = game.Links.FirstOrDefault()?.Source ?? "";
             var reg = game.RegistryFiles.FirstOrDefault();
             var has = _verdicts.TryGetValue(game.Name, out var verdict);
-            var box = new CheckBox { IsChecked = game.Enabled, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 10, 0), ToolTip = "Включить игру в сборку (после — «Сохранить галочки»)" };
+            var box = new CheckBox { IsChecked = IsOn(_profile!, game), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 10, 0), ToolTip = "Включить игру в сборку (после — «Сохранить галочки»)" };
             System.Windows.Automation.AutomationProperties.SetName(box, "Включить " + game.Name);
-            var g = game;
-            box.Checked += (_, _) => { g.Enabled = true; _gamesDirty = true; PaintSave(); };
-            box.Unchecked += (_, _) => { g.Enabled = false; _gamesDirty = true; PaintSave(); };
+            var key = (_profile!.Name, game.Name);
+            box.Checked += (_, _) => { _checks[key] = true; PaintSave(); };
+            box.Unchecked += (_, _) => { _checks[key] = false; PaintSave(); };
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = game.Name, FontWeight = FontWeights.SemiBold, Foreground = string.IsNullOrWhiteSpace(reg) ? Res<Brush>("Rose") : Res<Brush>("Text") });
             if (folder.Length > 0) text.Children.Add(new TextBlock { Text = folder, Style = Res<Style>("PathText") });
@@ -643,18 +651,34 @@ public sealed class PackageCard : UserControl
             return;
         }
 
+        // Галочки могли поменять в нескольких сборках пакета — сохраняем все разом.
+        var changed = config.Profiles.Where(HasUnsaved).DefaultIfEmpty(profile).ToList();
+        var states = config.Profiles.SelectMany(p => p.Games.Select(g => (Game: g, On: IsOn(p, g)))).ToList();
         var (ok, done) = await RunOp("Сохраняю игры и пересобираю Run.bat", log =>
         {
+            foreach (var (g, on) in states) g.Enabled = on;
             ConfigStore.SavePackage(profile.ConfigDirectory, config);
-            // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
-            GameRegistryToggle.Apply(profile, log);
-            var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+            var success = true;
+            foreach (var p in changed)
+            {
+                // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
+                GameRegistryToggle.Apply(p, log);
+                success &= PortableEngine.Execute(p, new ExecutionOptions(true, OperationMode.Batches), log).Success;
+            }
+
             // Манифест и Run.bat поменяли мы сами — перепечатываем контроль, иначе проверка
             // справедливо скажет «целостность нарушена».
-            if (res.Success) PackageIntegrity.Write(PathTokens.Expand(profile.PortableRoot, profile), log);
-            return (Enabled: profile.Games.Count(g => g.Enabled), res.Success);
+            if (success) PackageIntegrity.Write(PathTokens.Expand(profile.PortableRoot, profile), log);
+            return (Enabled: profile.Games.Count(g => g.Enabled), Success: success);
         });
-        if (!ok) return;
+        if (!ok)
+        {
+            // Не записалось — в памяти снова то, что на диске, галочки остаются «несохранёнными».
+            LoadConfig();
+            Refresh();
+            return;
+        }
+
         Say(done.Success
             ? $"✔ Игры сохранены. Включено: {done.Enabled} из {profile.Games.Count}."
             : $"⚠ Галочки записаны (включено {done.Enabled} из {profile.Games.Count}), но Run.bat пересобрать не удалось — смотри «ОШИБКА» выше. Пакет раздавать нельзя.");
@@ -702,6 +726,8 @@ public sealed class PackageCard : UserControl
         {
             var n = RegistryGameCollector.CaptureGameRegistry(item.Path, profile.Name, name, folder, snap, log);
             var fresh = ConfigStore.Load(item.Path).FindProfile(profile.Name);
+            // Захват в выключенную галочкой игру не должен тайком включить её reg.
+            GameRegistryToggle.Apply(fresh, log);
             var res = PortableEngine.Execute(fresh, new ExecutionOptions(true, OperationMode.Batches), log);
             if (!res.Success) throw new InvalidOperationException($"Reg игры захвачен (файлов: {n}), но Run.bat пересобрать не удалось — пакет раздавать нельзя.");
             PackageIntegrity.Write(item.Path, log);

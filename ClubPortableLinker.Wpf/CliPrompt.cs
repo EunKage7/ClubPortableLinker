@@ -13,14 +13,17 @@ internal static class CliPrompt
 
     public static string Ask(WizardPrompt prompt)
     {
+        // Планировщик или служба: рабочего стола нет, окно никто не увидит и вопрос без таймаута
+        // висел бы вечно. С таймаутом ответ и так был бы по умолчанию.
+        if (!Environment.UserInteractive) return prompt.TimeoutSeconds is null ? prompt.DismissAction : prompt.DefaultAction;
         try
         {
-            return Ui.Value is { } ui ? ui.Invoke(() => PromptWindow.Ask(null, prompt)) : prompt.DefaultAction;
+            return Ui.Value is { } ui ? ui.Invoke(() => PromptWindow.Ask(null, prompt)) : prompt.DismissAction;
         }
         catch (Exception ex)
         {
             Program.AppendCrashLog("вопрос мастера из CLI: " + ex);
-            return prompt.DefaultAction;
+            return prompt.DismissAction;
         }
     }
 

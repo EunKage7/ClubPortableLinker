@@ -903,6 +903,7 @@ public sealed class MaintenanceView : UserControl
         }
 
         var settings = LinkerSettings.Shared;
+        settings.ReloadHandEdited();
         if (!ShiftReport.TelegramConfigured(settings))
         {
             Log("Telegram для отчёта не настроен — открываю файл. Бот: ReportTelegramToken и ReportTelegramChatId в linker.settings.json.");

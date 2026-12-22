@@ -57,6 +57,32 @@ public class ShellTests
     }
 
     [Fact]
+    public void TelegramWrittenByHand_SurvivesSaveFromOpenWindow()
+    {
+        var file = LinkerSettings.SettingsPath;
+        var before = File.Exists(file) ? File.ReadAllBytes(file) : null;
+        try
+        {
+            File.WriteAllText(file, """{"ReportTelegramToken":"test","ReportTelegramChatId":"42"}""");
+            new LinkerSettings { WindowWidth = 1200 }.Save();   // окно открыли до правки файла
+            var saved = LinkerSettings.Load();
+            Assert.Equal(("test", "42", 1200), (saved.ReportTelegramToken, saved.ReportTelegramChatId, saved.WindowWidth));
+        }
+        finally
+        {
+            if (before is null) File.Delete(file); else File.WriteAllBytes(file, before);
+        }
+    }
+
+    [Fact]
+    public void ClosingPromptWithCross_IsCancelWhenThereIsOne()
+    {
+        PromptAction[] busy = [new("close", "Закрыть их", true), new("cancel", "Отмена")];
+        Assert.Equal("cancel", new WizardPrompt("", PromptKind.BusyFolders, "", "", busy).DismissAction);
+        Assert.Equal("next", new WizardPrompt("", PromptKind.Login, "", "", [new("next", "Готово", true)]).DismissAction);
+    }
+
+    [Fact]
     public void Journal_OkLineAboutRefusals_IsNotError()
     {
         Assert.Equal(JournalKind.Success, Journal.Classify("мастер:   [OK] Run.bat не сообщал об отказах — журнал не пополнялся"));

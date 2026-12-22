@@ -63,16 +63,14 @@ public sealed class LinkerSettings
         }
         catch
         {
-            // битый файл настроек не должен мешать запуску
+            // Битый файл (опечатка при правке руками) не мешает запуску, но следующий Save()
+            // перезапишет его умолчаниями — оставляем копию, чтобы было что вернуть.
+            try { File.Copy(SettingsPath, SettingsPath + ".bad", overwrite: true); } catch { }
         }
 
         return new LinkerSettings();
     }
 
-    // Причина последнего неудачного сохранения (или null). UI показывает её оператору:
-    // раньше ошибка глоталась молча, а интерфейс всё равно писал «Папка поиска добавлена» —
-    // при запуске с read-only/откатываемого образа или из Program Files настройки и геометрия
-    // окна терялись после перезапуска, и понять почему было невозможно.
     // Папка, где лежит пакет, попадает в поиск раздела «Пакеты»: оператор мог собрать его не в
     // <диск>:\Programs. Пакет прямо в корне диска запоминается сам, иначе скан обходил бы весь диск.
     // true — список изменился.
@@ -94,11 +92,33 @@ public sealed class LinkerSettings
         }
     }
 
+    // Причина последнего неудачного сохранения (или null). UI показывает её оператору:
+    // раньше ошибка глоталась молча, а интерфейс всё равно писал «Папка поиска добавлена» —
+    // при запуске с read-only/откатываемого образа или из Program Files настройки и геометрия
+    // окна терялись после перезапуска, и понять почему было невозможно.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? LastSaveError { get; private set; }
 
+    // Бота для отчёта вписывают в файл руками, часто при открытом окне. Интерфейс эти поля не
+    // меняет, поэтому прав всегда файл: иначе закрытие окна затирало бы свежий токен пустым.
+    public void ReloadHandEdited()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath)) return;
+            if (JsonSerializer.Deserialize<LinkerSettings>(File.ReadAllText(SettingsPath)) is not { } disk) return;
+            ReportTelegramToken = disk.ReportTelegramToken;
+            ReportTelegramChatId = disk.ReportTelegramChatId;
+        }
+        catch
+        {
+            // файл занят или битый — остаёмся при своём
+        }
+    }
+
     public void Save()
     {
+        ReloadHandEdited();
         try
         {
             // Через временный файл: обрыв записи не должен оставить обрезанный json — тогда при
