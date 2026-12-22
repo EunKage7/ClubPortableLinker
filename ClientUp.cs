@@ -144,9 +144,25 @@ public static class ClientUp
             return false;
         }
 
+        // %ProgramData% открыт юзерам на создание папок: кто создал нашу папку заранее, тот её
+        // владелец и вернёт себе права на скрипт, который исполняется от SYSTEM.
+        if (Directory.Exists(Folder) && (File.GetAttributes(Folder) & FileAttributes.ReparsePoint) != 0)
+        {
+            log($"ОТКАЗ: {Folder} — ссылка, а не папка. Уберите её и повторите.");
+            return false;
+        }
+
+        // Смена владельца идёт вглубь: подложенная внутри ссылка увела бы её в чужое дерево.
+        if (Directory.Exists(Folder) && PortableEngine.FindReparsePoints(Folder) is { Count: > 0 } planted)
+        {
+            log($"ОТКАЗ: внутри {Folder} лежат ссылки, которых там быть не должно ({planted[0].Path}). Уберите их и повторите.");
+            return false;
+        }
+
+        // Сначала права, потом скрипт: файл рождается уже в закрытой папке.
         Directory.CreateDirectory(Folder);
-        WriteScript(packages);
         var ok = Lock(Folder, log);
+        WriteScript(packages);
 
         // При запуске системы, от SYSTEM, с наивысшими правами: до входа юзера и до того,
         // как оболочка клуба что-нибудь запустит.
@@ -238,13 +254,20 @@ public static class ClientUp
         return true;
     }
 
-    private static void WriteScript(IReadOnlyList<string> packages) =>
-        File.WriteAllText(ScriptPath, BuildScript(packages), new UTF8Encoding(false));
+    // Через новый файл: старый мог лежать с чужими правами, а новый берёт права папки.
+    private static void WriteScript(IReadOnlyList<string> packages)
+    {
+        var temp = ScriptPath + ".new";
+        File.Delete(temp);
+        File.WriteAllText(temp, BuildScript(packages), new UTF8Encoding(false));
+        File.Move(temp, ScriptPath, overwrite: true);
+    }
 
     // Папка исполняется от SYSTEM — юзерам только чтение (как PackageAcl для пакета).
     private static bool Lock(string folder, Action<string> log)
     {
-        var ok = Run("icacls.exe", $"\"{folder}\" /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q", out var a)
+        var ok = Run("icacls.exe", $"\"{folder}\" /setowner *S-1-5-32-544 /T /C /Q", out _)
+                 & Run("icacls.exe", $"\"{folder}\" /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q", out var a)
                  & Run("icacls.exe", $"\"{folder}\" /inheritance:r /C /Q", out var b)
                  & Run("icacls.exe", $"\"{folder}\" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-4 *S-1-3-0 /C /Q", out var c);
         if (!ok)

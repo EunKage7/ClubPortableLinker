@@ -104,7 +104,11 @@ public static class RegistryExportFix
 
         try
         {
-            File.WriteAllLines(regFilePath, output, encoding);
+            // Через временный файл: кончилось место посреди записи — оригинал остаётся целым, а
+            // не обрывается на половине веток.
+            var temp = regFilePath + ".tmp";
+            File.WriteAllLines(temp, output, encoding);
+            File.Move(temp, regFilePath, overwrite: true);
         }
         catch
         {

@@ -920,7 +920,7 @@ public static class PackageVerifier
     }
 
     // Верхний уровень системных корней, куда пакеты ставят ссылки.
-    private static IEnumerable<string> OrphanScanRoots()
+    internal static IEnumerable<string> OrphanScanRoots()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return new[]
@@ -1042,7 +1042,7 @@ public static class PackageVerifier
     // PortableApps\EXBO Launcher, и обе строки означают одно и то же место. Сравнение
     // текстом объявляло это «ссылка ведёт не туда» и «путь занят другим пакетом» —
     // ложная тревога на полностью исправном пакете.
-    private static bool SamePath(string left, string right)
+    internal static bool SamePath(string left, string right)
     {
         if (string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase))
         {

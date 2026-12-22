@@ -68,7 +68,7 @@ public sealed class Library
         else if (mark.State.Contains("не применён", StringComparison.OrdinalIgnoreCase))
         {
             item.Status = TileStatus.Check;
-            item.Explain = "Пакет цел, но на этом ПК ещё не применён: ссылок на C: нет. Run.bat применит его при запуске.";
+            item.Explain = "Пакет цел, но на этом ПК не применён или применён не полностью: ссылок на C: не хватает. Run.bat поставит их при запуске.";
         }
         else
         {
@@ -161,9 +161,10 @@ public sealed class Library
         return total;
     }
 
-    public async Task VerifyAsync(PackageItem item)
+    // false — проверки не было (уже идёт другая) или она упала.
+    public async Task<bool> VerifyAsync(PackageItem item)
     {
-        if (item.Status == TileStatus.Busy) return;
+        if (item.Status == TileStatus.Busy) return false;
         item.Status = TileStatus.Busy;
         PackageVerificationReport report;
         try
@@ -176,7 +177,7 @@ public sealed class Library
             item.Explain = "Проверка не прошла: " + ex.Message;
             Log?.Invoke($"✖ {item.Name}: {ex.Message}");
             Changed?.Invoke();
-            return;
+            return false;
         }
 
         item.LastReport = report;
@@ -197,7 +198,7 @@ public sealed class Library
                 break;
             case PackageState.NotApplied:
                 item.Status = TileStatus.Check;
-                item.Explain = "Пакет цел, но на этом ПК ещё не применён: ссылок на C: нет. Run.bat применит его при запуске.";
+                item.Explain = "Пакет цел, но на этом ПК не применён или применён не полностью: ссылок на C: не хватает. Run.bat поставит их при запуске.";
                 break;
             default:
                 item.Status = TileStatus.Ok;
@@ -207,6 +208,7 @@ public sealed class Library
 
         Log?.Invoke($"{(report.State == PackageState.Broken ? "✖" : "✔")} {item.Name}: {report.StateText}");
         Changed?.Invoke();
+        return true;
     }
 
     private static string DescribeChecked(string utc)

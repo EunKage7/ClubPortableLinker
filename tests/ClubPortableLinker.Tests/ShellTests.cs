@@ -82,6 +82,112 @@ public class ShellTests
         Assert.Equal("next", new WizardPrompt("", PromptKind.Login, "", "", [new("next", "Готово", true)]).DismissAction);
     }
 
+    [Theory]
+    [InlineData("почин", "Починить: Epic|Починить сломанные")]          // исправный Steam не предлагаем
+    [InlineData("gjxby", "Починить: Epic|Починить сломанные")]          // забыл переключить раскладку
+    [InlineData("почин steam", "Починить: Steam")]
+    [InlineData("steam zip", "Запаковать в ZIP: Steam")]
+    [InlineData("epic", "Epic|Починить: Epic")]
+    [InlineData("ничего такого", "")]
+    public void CommandLine_FindsPackageAndAction(string query, string expected)
+    {
+        void None() { }
+        CommandEntry[] all =
+        [
+            new("Epic", "", "", None, "Epic", 1), new("Починить: Epic", "", "починка", None, "Epic", 2),
+            new("Steam", "", "", None, "Steam", 1), new("Починить: Steam", "", "починка", None, "Steam", 0, Quiet: true),
+            new("Запаковать в ZIP: Steam", "", "архив", None, "Steam"), new("Починить сломанные", "", "", None, null, 1)
+        ];
+        Assert.Equal(expected, string.Join("|", CommandSearch.Find(all, query).Select(e => e.Title)));
+    }
+
+    [Theory]
+    [InlineData("", PackageState.Ok, "none")]
+    [InlineData("warning:link_orphan", PackageState.Ok, "none")]
+    [InlineData("warning:batch_outdated", PackageState.Ok, "batches")]
+    [InlineData("pending:link_not_applied warning:batch_outdated", PackageState.NotApplied, "links")]   // после отката
+    [InlineData("pending:package_superseded", PackageState.NotApplied, "manual")]                       // рабочий пакет в другом месте
+    [InlineData("error:link_target_mismatch", PackageState.Broken, "links")]
+    [InlineData("error:integrity_mismatch error:link_target_mismatch", PackageState.Broken, "reseal")]
+    [InlineData("error:integrity_mismatch error:registry_forbidden_key", PackageState.Broken, "manual")] // подмену не узакониваем
+    [InlineData("error:link_target_mismatch error:link_foreign_program", PackageState.Broken, "manual")]
+    [InlineData("error:link_target_missing", PackageState.Broken, "manual")]                            // ссылкой данные не вернуть
+    public void Repair_PicksOneFittingFix(string found, PackageState state, string expected)
+    {
+        var issues = found.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(f => f.Split(':')).Select(f => new PackageVerificationIssue(f[0], f[1], "")).ToList();
+        Assert.Equal(expected, PackageCard.RepairFor(issues, state));
+    }
+
+    [Fact]
+    public void Cable_TellsHealthyFromCut()
+    {
+        var root = Directory.CreateTempSubdirectory("cable").FullName;
+        try
+        {
+            string At(string name) => Path.Combine(root, name);
+            static void Junction(string link, string target) =>
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true })!.WaitForExit();
+            foreach (var d in new[] { "data", "other", "plain" }) Directory.CreateDirectory(At(d));
+            Junction(At("good"), At("data"));
+            Junction(At("astray"), At("other"));
+            Directory.CreateDirectory(At("gone"));
+            Junction(At("dangling"), At("gone"));
+            Directory.Delete(At("gone"));
+
+            Assert.Equal(CableState.Ok, Cable.Inspect(At("good"), At("data")).State);
+            Assert.Equal("ведёт не туда", Cable.Inspect(At("astray"), At("data")).Label);
+            Assert.Equal("данных нет", Cable.Inspect(At("dangling"), At("gone")).Label);
+            Assert.Equal(CableState.Warn, Cable.Inspect(At("plain"), At("data")).State);
+            var absent = Cable.Inspect(At("absent"), At("data"));
+            Assert.Equal(CableState.Cut, absent.Settle(applied: true).State);
+            Assert.Equal(CableState.Idle, absent.Settle(applied: false).State);
+        }
+        finally
+        {
+            foreach (var link in new[] { "good", "astray", "dangling" }) Directory.Delete(Path.Combine(root, link));
+            Directory.Delete(root, true);
+        }
+    }
+
+    // Клавиатура командной строки целиком: набрал, стрелка вниз, Enter — запустилась вторая строка.
+    [Fact]
+    public void CommandBar_ArrowsEnterEscape()
+    {
+        Exception? failure = null;
+        var ran = "";
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = new App();
+                app.InitializeComponent();
+                CommandEntry[] all = [new("Починить: Epic", "", "", () => ran += "epic"), new("Починить: Steam", "", "", () => ran += "steam")];
+                var bar = new CommandBar(() => all);
+                using var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("bar")) { RootVisual = bar };
+                void Press(System.Windows.Input.Key key) => bar.Box.RaiseEvent(
+                    new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+
+                bar.SetText("почин");
+                Press(System.Windows.Input.Key.Down);
+                Press(System.Windows.Input.Key.Enter);
+                Assert.Equal("steam", ran);
+                Assert.Equal("", bar.Box.Text);
+
+                bar.SetText("почин");
+                Press(System.Windows.Input.Key.Escape);
+                Press(System.Windows.Input.Key.Enter);
+                Assert.Equal("steam", ran);
+                Assert.Equal(System.Windows.Visibility.Collapsed, bar.Results.Visibility);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw new Exception(failure.ToString());
+    }
+
     [Fact]
     public void Journal_OkLineAboutRefusals_IsNotError()
     {
@@ -96,6 +202,7 @@ public class ShellTests
     [InlineData(System.Windows.Input.Key.NumPad7, "journal")]
     [InlineData(System.Windows.Input.Key.J, "journal")]
     [InlineData(System.Windows.Input.Key.F, "search")]
+    [InlineData(System.Windows.Input.Key.K, "command")]
     [InlineData(System.Windows.Input.Key.D8, null)]
     [InlineData(System.Windows.Input.Key.C, null)]
     public void Shortcuts_LeadToSections(System.Windows.Input.Key key, string? target)

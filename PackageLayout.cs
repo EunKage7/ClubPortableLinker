@@ -405,32 +405,40 @@ public static class PackageLayout
         var retired = 0;
         foreach (var (stale, fresh) in new[] { ("Run.cmd", "Run.bat"), ("Stop.cmd", "Stop.bat") })
         {
-            var stalePath = Path.Combine(root, stale);
-            var freshPath = Path.Combine(root, fresh);
-            if (!File.Exists(stalePath) || !File.Exists(freshPath) || current.Contains(stalePath))
+            if (!current.Contains(Path.Combine(root, stale)) && RetireScript(root, stale, fresh, log))
             {
-                continue;
+                retired++;
             }
-
-            var text = File.ReadAllText(stalePath);
-            if (!text.Contains(GeneratedScriptMarker, StringComparison.Ordinal)
-                || text.Contains($"call \"%~dp0{fresh}\"", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;   // написан руками или уже переходник
-            }
-
-            var backupDir = Path.Combine(root, ConfigStore.PortableDirectoryName, "BatchBackups");
-            Directory.CreateDirectory(backupDir);
-            File.Copy(stalePath, Path.Combine(backupDir, $"{stale}.{DateTime.Now:yyyyMMdd-HHmmss}.old"), overwrite: true);
-            File.WriteAllText(stalePath,
-                $"@echo off\r\nrem {GeneratedScriptMarker}: legacy {stale}, the package now runs via {fresh}.\r\n" +
-                $"call \"%~dp0{fresh}\" %*\r\n",
-                Encoding.ASCII);
-            log($"  старый {stale} теперь просто вызывает {fresh} (оригинал — в .portable\\BatchBackups)");
-            retired++;
         }
 
         return retired;
+    }
+
+    // Один старый скрипт — в переходник на свежий. Написанные руками не трогаем.
+    internal static bool RetireScript(string root, string stale, string fresh, Action<string> log)
+    {
+        var stalePath = Path.Combine(root, stale);
+        if (!File.Exists(stalePath) || !File.Exists(Path.Combine(root, fresh)))
+        {
+            return false;
+        }
+
+        var text = File.ReadAllText(stalePath);
+        if (!text.Contains(GeneratedScriptMarker, StringComparison.Ordinal)
+            || text.Contains($"call \"%~dp0{fresh}\"", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;   // написан руками или уже переходник
+        }
+
+        var backupDir = Path.Combine(root, ConfigStore.PortableDirectoryName, "BatchBackups");
+        Directory.CreateDirectory(backupDir);
+        File.Copy(stalePath, Path.Combine(backupDir, $"{stale}.{DateTime.Now:yyyyMMdd-HHmmss}.old"), overwrite: true);
+        File.WriteAllText(stalePath,
+            $"@echo off\r\nrem {GeneratedScriptMarker}: legacy {stale}, the package now runs via {fresh}.\r\n" +
+            $"call \"%~dp0{fresh}\" %*\r\n",
+            Encoding.ASCII);
+        log($"  старый {stale} теперь просто вызывает {fresh} (оригинал — в .portable\\BatchBackups)");
+        return true;
     }
 
     // Запускатели, рабочие папки и пути .bat-файлов, указывающие внутрь старых разделов.

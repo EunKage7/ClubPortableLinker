@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private readonly MaintenanceView _maintenance;
     private readonly GamesView _games;
     private readonly PackageCard _card;
+    private readonly CommandBar _commands;
     private readonly Comets _comets;
     private readonly DispatcherTimer _diskTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private bool _diskMissing, _diskChecking, _keepPlace;
@@ -101,6 +102,11 @@ public partial class MainWindow : Window
         _card.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _card.CloseRequested += () => CloseDrawer();
         DrawerContent.Content = _card;
+        _commands = new CommandBar(Commands);
+        CommandHost.Content = _commands;
+        CommandLayer.Children.Add(_commands.Results);
+        _commands.Opened += PlaceCommandResults;
+        SizeChanged += (_, _) => PlaceCommandResults();
         Closing += OnClosingWindow;
 
         BuildNav();
@@ -361,6 +367,7 @@ public partial class MainWindow : Window
         {
             if (Shortcut(e.Key) is not { } target) return;
             if (target == "search") FocusSearch();
+            else if (target == "command") { if (CloseDrawer()) _commands.FocusBox(); }
             else Go(target);
             e.Handled = true;
         }
@@ -371,13 +378,104 @@ public partial class MainWindow : Window
     {
         var number = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : key is >= Key.NumPad1 and <= Key.NumPad9 ? key - Key.NumPad1 : -1;
         if (number >= 0 && number < NavDefs.Length) return NavDefs[number].Key;
-        return key switch { Key.J => "journal", Key.F => "search", _ => null };
+        return key switch { Key.J => "journal", Key.F => "search", Key.K => "command", _ => null };
     }
 
     private void Go(string section)
     {
         AboutHost.Visibility = Visibility.Collapsed;
         if (CloseDrawer()) ShowSection(section);
+    }
+
+    private void PlaceCommandResults()
+    {
+        if (_commands.Results.Visibility != Visibility.Visible) return;
+        var at = _commands.TranslatePoint(new Point(0, _commands.ActualHeight + 6), CommandLayer);
+        Canvas.SetLeft(_commands.Results, at.X);
+        Canvas.SetTop(_commands.Results, at.Y);
+        // На узком окне строка короче, чем нужно подсказкам: список шире неё.
+        _commands.Results.Width = Math.Max(460, _commands.ActualWidth);
+    }
+
+    // Действия над пакетом: ключ для PackageCard.RunCommandAsync, название, пояснение, синонимы.
+    private static readonly (string Key, string Label, string Hint, string Words)[] PackageCommands =
+    [
+        ("repair", "Починить", "ссылки, Run.bat, целостность", "починка исправить fix сломан ссылки целостность"),
+        ("verify", "Проверить", "ничего не меняет", "проверка verify"),
+        ("run", "Запустить", "Run.bat", "run старт открыть программу"),
+        ("stop", "Закрыть программу", "Stop.bat", "stop остановить"),
+        ("folder", "Открыть папку", "в Проводнике", "папка путь проводник folder"),
+        ("zip", "Запаковать в ZIP", "для другого ПК", "архив"),
+        ("shortcut", "Ярлык на рабочем столе", "на Run.bat", "значок"),
+        ("drill", "Репетиция чистого ПК", "спросит подтверждение", "drill откат чистый"),
+        ("games", "Игры и reg", "галочки игр", "игра"),
+        ("history", "История", "что делали с пакетом", "журнал"),
+        ("apply", "Применить всё", "спросит подтверждение", "ссылки реестр junction"),
+        ("restore", "Вернуть на C:", "спросит подтверждение", "откатить restore")
+    ];
+
+    // Всё, что умеет командная строка. Собирается на каждый ввод: пакеты и статусы всегда свежие.
+    private IReadOnlyList<CommandEntry> Commands()
+    {
+        var all = new List<CommandEntry>();
+        foreach (var item in _lib.Items)
+        {
+            var p = item;
+            all.Add(new CommandEntry(p.Name, p.StatusLabel, "пакет карточка", () => _ = RunPackageCommandAsync(p, null), p.Name, 1));
+            foreach (var (key, label, hint, words) in PackageCommands)
+            {
+                var k = key;
+                var broken = k == "repair" && p.Status == TileStatus.Broken;
+                all.Add(new CommandEntry($"{label}: {p.Name}", hint, words, () => _ = RunPackageCommandAsync(p, k), p.Name, broken ? 2 : 0, k == "repair" && !broken));
+            }
+        }
+
+        foreach (var (key, label, _) in NavDefs)
+        {
+            var k = key;
+            all.Add(new CommandEntry(label, "раздел", "", () => Go(k), null, 1));
+        }
+
+        all.Add(new CommandEntry("Портировать программу", "мастер", "создать пакет сборка", () => { if (CloseDrawer()) Port_Click(this, new RoutedEventArgs()); }, null, 1));
+        all.Add(new CommandEntry("Проверить все пакеты", "ничего не меняет", "проверка verify", () => { Go("library"); if (VerifyAllButton.IsEnabled) VerifyAll_Click(this, new RoutedEventArgs()); }, null, 1));
+        all.Add(new CommandEntry("Починить сломанные пакеты", $"сломано: {_lib.Items.Count(i => i.Status == TileStatus.Broken)}", "починка исправить", ShowBroken, null, 1));
+        all.Add(new CommandEntry("Обновить список пакетов", "F5", "скан rescan", () => { Go("library"); _ = RescanAsync(); }));
+        all.Add(new CommandEntry("Справка", "F1", "помощь help", () => { if (CloseDrawer()) OpenGuide(); }, null, 1));
+        all.Add(new CommandEntry("Визитка ZAKAT", "эффекты окна", "о программе", () => Zakat_Click(this, new RoutedEventArgs())));
+        return all;
+    }
+
+    private async Task RunPackageCommandAsync(PackageItem item, string? command)
+    {
+        if (command == "folder")
+        {
+            _card.OpenInExplorer(item.Path);
+            return;
+        }
+
+        if (!CloseDrawer()) return;
+        AboutHost.Visibility = Visibility.Collapsed;
+        OpenDrawer(item);
+        if (command is not null) await _card.RunCommandAsync(command);
+    }
+
+    // Один сломанный — сразу его починка, несколько — список только сломанных: чинить их вслепую нельзя.
+    private void ShowBroken()
+    {
+        var broken = _lib.Items.Where(i => i.Status == TileStatus.Broken).ToList();
+        if (broken.Count == 1)
+        {
+            _ = RunPackageCommandAsync(broken[0], "repair");
+            return;
+        }
+
+        Go("library");
+        _filter = broken.Count == 0 ? "all" : "broken";
+        PaintChips();
+        _tileSeq = 0;
+        _view.Refresh();
+        UpdateEmpty();
+        if (broken.Count == 0) Toast.Show("Сломанных пакетов нет", "Непроверенные посмотрит «Проверить все пакеты».", "Line", "Хорошо", () => { }, 5);
     }
 
     // Ctrl+F: поиск того раздела, где стоишь; в разделах без поиска — по пакетам.
@@ -485,7 +583,7 @@ public partial class MainWindow : Window
     // Для снимка окна: открыть карточку первого пакета или визитку без мыши.
     internal void ShowForShot(string what)
     {
-        if (what.StartsWith("drawer", StringComparison.Ordinal) && _lib.Items.FirstOrDefault() is { } first)
+        if (what.StartsWith("drawer", StringComparison.Ordinal) && !what.Contains('=') && _lib.Items.FirstOrDefault() is { } first)
         {
             // drawer, drawer-games, drawer-actions — карточка первого пакета на нужной вкладке
             OpenDrawer(first);
@@ -496,6 +594,8 @@ public partial class MainWindow : Window
         else if (what.StartsWith("games:", StringComparison.Ordinal)) { ShowSection("games"); _ = _games.SelectAsync(what["games:".Length..]); }
         else if (what.StartsWith("launchers-open:", StringComparison.Ordinal)) { ShowSection("launchers"); _launchers.ExpandForShot(what["launchers-open:".Length..]); }
         else if (what == "guide") OpenGuide();
+        else if (what.StartsWith("command:", StringComparison.Ordinal)) _commands.SetText(what["command:".Length..]);
+        else if (what.StartsWith("drawer=", StringComparison.Ordinal) && _lib.Items.FirstOrDefault(i => i.Name == what["drawer=".Length..]) is { } named) OpenDrawer(named);
         else if (what is "folder" or "installer") { ShowSection("create"); _create.Prepare(null, what); }
         else if (what == "apply-first" && _lib.Items.FirstOrDefault() is { } pkg) OpenInApply(pkg.Path);
         else if (what == "toast") { ShowSection("library"); _log.Add("✖ ОШИБКА: Access is denied (проверка уведомления)"); _ = ShowBannerForShotAsync(); }
@@ -628,17 +728,13 @@ public partial class MainWindow : Window
         PaintChips();
     }
 
-    private FrameworkElement? ChipLed(string key)
+    private static FrameworkElement? ChipLed(string key) => key switch
     {
-        var m = new Thickness(0, 0, 8, 0);
-        return key switch
-        {
-            "ok" => new Shapes.Ellipse { Width = 8, Height = 8, Fill = (Brush)FindResource("Text"), Margin = m, VerticalAlignment = VerticalAlignment.Center },
-            "check" => new Shapes.Ellipse { Width = 8, Height = 8, Stroke = (Brush)FindResource("Amber"), StrokeThickness = 1.5, Margin = m, VerticalAlignment = VerticalAlignment.Center },
-            "broken" => new Shapes.Rectangle { Width = 7, Height = 7, Fill = (Brush)FindResource("Rose"), Margin = m, VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(45) },
-            _ => null
-        };
-    }
+        "ok" => new StatusSun { Status = TileStatus.Ok, Margin = new Thickness(0, 0, 8, 0) },
+        "check" => new StatusSun { Status = TileStatus.Check, Margin = new Thickness(0, 0, 8, 0) },
+        "broken" => new StatusSun { Status = TileStatus.Broken, Margin = new Thickness(0, 0, 8, 0) },
+        _ => null
+    };
 
     private void PaintChips()
     {
@@ -665,13 +761,11 @@ public partial class MainWindow : Window
         library.BadgeText.Text = items.Count.ToString();
 
         // Здоровье
+        HealthSun.Status = broken > 0 ? TileStatus.Broken : check > 0 || items.Count == 0 ? TileStatus.Check : TileStatus.Ok;
         if (broken > 0)
         {
             Health.Background = new LinearGradientBrush(Color.FromArgb(0x14, 0xFF, 0x6B, 0x81), Color.FromArgb(0x08, 0xFF, 0xB8, 0x6B), 0);
             Health.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0x6B, 0x81));
-            HealthLed.Background = (Brush)FindResource("Rose");
-            HealthLed.CornerRadius = new CornerRadius(2);
-            HealthLed.RenderTransform = new RotateTransform(45);
             HealthTitle.Text = $"{Plural(broken, "пакет сломан", "пакета сломаны", "пакетов сломаны")}" + (check > 0 ? $", {Plural(check, "ждёт", "ждут", "ждут", withNumber: true)} проверки" : "");
             HealthText.Text = "Открой сломанный пакет: в карточке написано, что с ним и как починить.";
         }
@@ -679,11 +773,6 @@ public partial class MainWindow : Window
         {
             Health.Background = (Brush)FindResource("Surface2");
             Health.BorderBrush = (Brush)FindResource("Line");
-            HealthLed.Background = check > 0 ? Brushes.Transparent : (Brush)FindResource("Text");
-            HealthLed.BorderBrush = (Brush)FindResource("Amber");
-            HealthLed.BorderThickness = new Thickness(check > 0 ? 1.5 : 0);
-            HealthLed.CornerRadius = new CornerRadius(5);
-            HealthLed.RenderTransform = null;
             HealthTitle.Text = items.Count == 0 ? "Пакетов пока нет" : check > 0 ? $"Сломанных нет, {Plural(check, "пакет ждёт", "пакета ждут", "пакетов ждут")} проверки" : "Все пакеты исправны";
             HealthText.Text = check > 0 ? "Проверка только читает пакет и ничего не меняет. Можно запускать в любой момент." : "Проверка ссылок, реестра и Run.bat прошла у всех пакетов.";
         }
@@ -943,7 +1032,7 @@ public partial class MainWindow : Window
         _card.DropUnsavedGames();
         // Операция в карточке идёт в фоне и закончится сама; карточку можно закрыть,
         // вывод останется в «Журнале».
-        _card.HandleEscape();
+        _card.Leave();
         DrawerHost.Visibility = Visibility.Collapsed;
         if (_selected is not null) _selected.PropertyChanged -= SelectedChanged;
         _selected = null;

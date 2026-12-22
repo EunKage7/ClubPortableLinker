@@ -166,17 +166,66 @@ public static class PackageOps
         var target = Path.Combine(downloads, SafeFileName(fileName));
         log("Скачиваю установщик: " + uri);
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        using var response = http.GetAsync(uri).GetAwaiter().GetResult();
-        response.EnsureSuccessStatusCode();
-        using (var inputStream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-        using (var outputStream = File.Create(target))
-        {
-            inputStream.CopyTo(outputStream);
-        }
-
+        DownloadTo(uri, target, IdleTimeout, log);
         log("Установщик скачан: " + target);
         return target;
+    }
+
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+
+    // Лимит — на ТИШИНУ, а не на всю загрузку: раньше стоял общий предел 10 минут, и установщик
+    // на пару гигабайт с медленного канала не скачивался никогда. Тело пишется сразу на диск (а
+    // не копится в памяти) в .part: оборванная загрузка не выглядит готовым установщиком.
+    internal static void DownloadTo(Uri uri, string target, TimeSpan idle, Action<string> log)
+    {
+        var part = target + ".part";
+        try
+        {
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            using var silence = new CancellationTokenSource(idle);
+            using var response = http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, silence.Token).GetAwaiter().GetResult();
+            response.EnsureSuccessStatusCode();
+            var expected = response.Content.Headers.ContentLength;
+            long received = 0;
+            using (var input = response.Content.ReadAsStreamAsync(silence.Token).GetAwaiter().GetResult())
+            using (var output = File.Create(part))
+            {
+                var buffer = new byte[128 * 1024];
+                var nextReport = DateTime.UtcNow.AddSeconds(5);
+                while (true)
+                {
+                    silence.CancelAfter(idle);
+                    var read = input.ReadAsync(buffer, silence.Token).AsTask().GetAwaiter().GetResult();
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    output.Write(buffer, 0, read);
+                    received += read;
+                    if (DateTime.UtcNow >= nextReport)
+                    {
+                        nextReport = DateTime.UtcNow.AddSeconds(5);
+                        log($"  скачано {received / 1048576} МБ{(expected is > 0 ? $" из {expected / 1048576} МБ" : "")}");
+                    }
+                }
+            }
+
+            if (expected is > 0 && received != expected)
+            {
+                throw new InvalidOperationException($"Загрузка оборвалась: получено {received} из {expected} байт. Повторите.");
+            }
+
+            File.Move(part, target, overwrite: true);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new InvalidOperationException($"Сервер молчит больше {idle.TotalSeconds:0} с — загрузка остановлена: {uri.Host}");
+        }
+        finally
+        {
+            try { File.Delete(part); } catch { /* занят — перезапишется в следующий раз */ }
+        }
     }
 
     public static string SafeFileName(string value)

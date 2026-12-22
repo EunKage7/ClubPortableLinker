@@ -149,7 +149,7 @@ public static partial class RollbackDrill
 
         // 3. Занятые папки. Если лаунчер запущен, Run.bat не сможет пересоздать junction
         // (папка занята) — и репетиция покажет отказ пакета там, где виноват живой процесс.
-        var busy = PortableEngine.FindProcessesHoldingSources(profile);
+        var busy = PortableEngine.FindProcessesHoldingSources(profile, includeTargets: true);
         if (busy.Count > 0)
         {
             log("ОТКАЗ: папки пакета держат живые процессы — сначала Stop.bat:");
@@ -179,6 +179,21 @@ public static partial class RollbackDrill
         var installerBackups = installerKeys.Count > 0
             ? BackupRegistryKeys(installerKeys, drillDir, log, "installer")
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // Ветка в системе ЕСТЬ, а копии нет (диск полон, нет прав) — сносить её нельзя:
+        // вернуть будет неоткуда. Отказываемся, пока ничего не тронуто.
+        var unsaved = registryKeys.Where(key => !backups.ContainsKey(key) && RunReg($"query \"{key}\"") == 0).ToList();
+        if (unsaved.Count > 0)
+        {
+            log($"ОТКАЗ: не удалось сделать бэкап веток ({unsaved.Count}) — ничего не трогаю. Проверьте место на диске пакета.");
+            foreach (var key in unsaved)
+            {
+                log($"  {key}");
+            }
+
+            return new DrillResult(false, [new DrillCheck("Бэкап веток сделан", false, string.Join("; ", unsaved.Take(3)))], 0, 0);
+        }
+
         var serviceStates = services
             .Select(name => CaptureService(name, drillDir))
             .Where(state => state is not null)

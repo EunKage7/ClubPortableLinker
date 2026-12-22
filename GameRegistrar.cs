@@ -39,6 +39,42 @@ public static class GameRegistrar
             ? games.Discovery.Equals("files", StringComparison.OrdinalIgnoreCase)
             : FileBasedPlatforms.Contains(game.Platform);
 
+    /// <summary>Есть ли у «файлового» лаунчера своя запись об игре в этой папке.</summary>
+    internal static bool KnownToLauncher(DiscoveredGame game)
+    {
+        var dir = game.InstallDir.TrimEnd('\\', '/');
+        bool Same(string? other) => other is not null &&
+            string.Equals(other.Trim().Replace('/', '\\').TrimEnd('\\'), dir, StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            if (game.RecipeId is { } id && RecipeStore.Get(id) is { Games: { Files: { } files } } recipe)
+            {
+                if (!string.Equals(files.Format, "xml", StringComparison.OrdinalIgnoreCase))
+                {
+                    return RecipeGameScanner.ScanInstalled(recipe, WindowsRegistryView.Instance).Any(g => Same(g.InstallDir));
+                }
+
+                var element = files.InstallDirKey?.Split('/').Last() ?? "";
+                var folder = Environment.ExpandEnvironmentVariables(files.Dir ?? "");
+                return element.Length > 0 && Directory.Exists(folder) &&
+                       Directory.EnumerateFiles(folder, files.Pattern ?? "*.xml")
+                           .Any(file => System.Xml.Linq.XDocument.Load(file).Descendants(element).Any(e => Same(e.Value)));
+            }
+
+            // Steam: <библиотека>\steamapps\appmanifest_*.acf рядом с common\<папка игры>.
+            var steamapps = Path.GetDirectoryName(Path.GetDirectoryName(dir));
+            return steamapps is not null && Directory.Exists(steamapps) &&
+                   Directory.EnumerateFiles(steamapps, "appmanifest_*.acf")
+                       .Select(file => System.Text.RegularExpressions.Regex.Match(File.ReadAllText(file), "\"installdir\"\\s+\"([^\"]+)\""))
+                       .Any(m => m.Success && m.Groups[1].Value.Equals(Path.GetFileName(dir), StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return false;
+        }
+    }
+
     // Папка внутри пакета для восстановленных записей. Отдельно от Registry\Games (туда
     // пишет --sync-games захваченные ветки), чтобы было видно, что сделано руками линкера,
     // а что снято с живой машины.
@@ -86,12 +122,20 @@ public static class GameRegistrar
                 // нужна помощь оператора.
                 if (IsFileBased(game))
                 {
-                    // Steam и Epic помнят игры файлами, а не реестром: у Steam это
-                    // appmanifest_<appid>.acf в steamapps, у Epic — .item в ProgramData.
-                    // Обе папки уезжают в пакет вместе с платформой, поэтому отдельная
-                    // регистрация им не нужна — а выдумывать за них манифест опасно.
-                    log($"  {game.Name} ({game.Platform}): платформа помнит игры файлами, не реестром — записи не нужны.");
-                    alreadyVisible++;
+                    // Steam, Epic и WGC помнят игры своими файлами. Выдумывать за них запись
+                    // опасно, но и «всё в порядке» говорим, только если лаунчер игру
+                    // действительно знает: принесённую папкой игру он не видит.
+                    if (KnownToLauncher(game))
+                    {
+                        log($"  {game.Name} ({game.Platform}): платформа помнит игры файлами, запись об этой игре есть — ничего не меняю.");
+                        alreadyVisible++;
+                    }
+                    else
+                    {
+                        log($"  {game.Name} ({game.Platform}): файлы игры есть, но {game.Platform} о ней НЕ ЗНАЕТ.");
+                        log($"      Добавьте её в самом лаунчере: «Установить» (или «Импортировать») в папку {game.InstallDir}.");
+                        unknown++;
+                    }
                 }
                 else
                 {

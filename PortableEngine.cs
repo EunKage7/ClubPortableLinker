@@ -10,6 +10,10 @@ public static class PortableEngine
 {
     // Полный путь к reg.exe — защита от подмены бинаря рядом с нашим exe (мы под админом).
     private static readonly string RegExePath = Path.Combine(Environment.SystemDirectory, "reg.exe");
+    // Полным путём: по голому имени Windows сперва ищет рядом с exe и в текущей папке, а
+    // линкер работает под админом и часто запускается с игрового диска, куда пишут юзеры.
+    private static readonly string CmdExePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    private static readonly string RobocopyExePath = Path.Combine(Environment.SystemDirectory, "robocopy.exe");
 
     public static PackagePlan CreatePlan(AppProfile profile)
     {
@@ -192,6 +196,22 @@ public static class PortableEngine
 
         if (apply)
         {
+            // Как и у применения: кто держит папки — выясняем ДО снятия первой ссылки. Раньше
+            // откат снимал ссылку, robocopy упирался в занятый файл, и половина данных
+            // оставалась в пакете, а половина — на C:.
+            var holders = FindProcessesHoldingSources(profile, includeTargets: true);
+            if (holders.Count > 0)
+            {
+                log("Откат остановлен ДО снятия ссылок: папки пакета заняты работающими программами.");
+                foreach (var holder in holders)
+                {
+                    log("  " + holder);
+                }
+
+                log("Закройте их (Stop.bat в корне пакета или диспетчер задач) и повторите.");
+                return new ExecutionResult(false, 1, holders);
+            }
+
             PackageHistory.Append(profile, HistoryOperations.RestoreStarted, note: $"ссылок: {links.Count}");
         }
 
@@ -214,7 +234,7 @@ public static class PortableEngine
 
         log(errors == 0
             ? "Откат завершён. Папку пакета можно удалить, если данные вернулись."
-            : $"Откат завершён с ошибками: {errors}. Проверьте журнал.");
+            : $"Откат завершён НЕ полностью, проблем: {errors}. Папку пакета НЕ удаляйте — в ней остались данные. Подробности выше.");
         PackageHistory.Append(profile, HistoryOperations.RestoreFinished,
             note: errors == 0 ? "успешно" : $"ошибок: {errors}");
         return new ExecutionResult(errors == 0, errors);
@@ -278,26 +298,78 @@ public static class PortableEngine
         var sourceIsLink = (SafeGetAttributes(source) & FileAttributes.ReparsePoint) != 0;
         var targetHasData = Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any();
 
+        // Ссылка есть, но ведёт НЕ сюда: путь занял другой пакет (или диск её пакета сейчас не
+        // подключён). Снять её — отцепить чужую программу и положить на её путь наши данные.
+        if (sourceIsLink && ForeignLinkOwner(source, target) is { } owner)
+        {
+            var text = $"ссылка на пути Windows ведёт не в этот пакет, а в {owner} — не трогаю";
+            if (targetHasData)
+            {
+                throw new InvalidOperationException($"{text}. Данные остались в пакете: {target}");
+            }
+
+            // Живая ссылка в старое место ЭТОГО ЖЕ пакета: данные там, и «папку можно удалить»
+            // было бы враньём.
+            if (TryResolveLinkTarget(source) is { Length: > 0 } current
+                && IsSameOrUnder(SafeFullPath(current), SafeFullPath(PathTokens.Expand(profile.PortableRoot, profile)))
+                && Directory.Exists(current) && Directory.EnumerateFileSystemEntries(current).Any())
+            {
+                throw new InvalidOperationException(
+                    $"ссылка ведёт в другую папку этого же пакета ({current}), а не туда, где её ждёт манифест. Данные там — пересоберите пакет и повторите");
+            }
+
+            log("  " + text);
+            return;
+        }
+
+        var merge = false;
         if (!sourceIsLink && Directory.Exists(source) && Directory.EnumerateFileSystemEntries(source).Any())
         {
-            // На пути Windows уже РЕАЛЬНЫЕ данные (программу переустановили после сборки).
-            // Затирать их данными из пакета нельзя — это была бы потеря свежих данных.
-            log("  на пути Windows уже реальная папка с данными — пропуск, чтобы не потерять их");
-            return;
+            if (!targetHasData)
+            {
+                log("  данные уже на пути Windows, в пакете ничего не осталось");
+                return;
+            }
+
+            // Прошлый откат сорвался на середине: ссылку снял он, часть файлов уже здесь, а
+            // остаток — в пакете. Довозим остаток. Без записи в журнале это настоящая чужая
+            // установка поверх, и затирать её данными пакета нельзя.
+            merge = RestoreWasInterrupted(profile, source);
+            if (!merge)
+            {
+                const string text = "на пути Windows уже реальная папка с данными — не трогаю, чтобы не потерять их";
+                if (apply)
+                {
+                    throw new InvalidOperationException($"{text}. Копия пакета осталась в {target}");
+                }
+
+                log($"  {text}; копия пакета останется в {target}");
+                return;
+            }
+
+            log("  прошлый откат не дошёл до конца — довожу остаток данных из пакета");
         }
 
         if (!apply)
         {
-            log(sourceIsLink
-                ? (targetHasData ? "  план: снять ссылку и вернуть данные из пакета" : "  план: снять ссылку (в пакете данных нет)")
-                : (targetHasData ? "  план: вернуть данные из пакета на путь Windows" : "  план: нечего возвращать"));
+            log(merge
+                ? "  план: довезти остаток данных из пакета (при совпадении имён остаётся более новый файл)"
+                : sourceIsLink
+                    ? (targetHasData ? "  план: снять ссылку и вернуть данные из пакета" : "  план: снять ссылку (в пакете данных нет)")
+                    : (targetHasData ? "  план: вернуть данные из пакета на путь Windows" : "  план: нечего возвращать"));
             return;
         }
 
         if (sourceIsLink)
         {
-            // Directory.Delete(link, false) снимает ТОЛЬКО ссылку, данные по цели не трогает.
-            Directory.Delete(source, recursive: false);
+            // Место проверяем ДО снятия ссылки: иначе программа оставалась и без ссылки, и без данных.
+            if (targetHasData)
+            {
+                EnsureEnoughFreeSpace(target, source, log);
+            }
+
+            // Снимается ТОЛЬКО ссылка (висячая тоже), данные по цели не трогаются.
+            DeleteLinkOnly(source);
             log("  ссылка снята");
             PackageHistory.Append(profile, HistoryOperations.LinkRemoved, source, target, link.Name);
         }
@@ -309,10 +381,66 @@ public static class PortableEngine
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(source.TrimEnd('\\'))!);
+        if (merge)
+        {
+            SetAsideOlderDuplicates(profile, target, source, log, "на пути Windows новее", "старые копии из пакета");
+            // И наоборот: проигравшие файлы с пути Windows тоже сохраняем, а не затираем.
+            SetAsideOlderDuplicates(profile, source, target, log);
+        }
+
+        PackageHistory.Append(profile, HistoryOperations.RestoreMoveStarted, source, target);
         MoveDirectoryResilient(target, source, log);
         log("  данные возвращены на путь Windows");
         PackageHistory.Append(profile, HistoryOperations.DataRestored, source, target,
             "данные из пакета возвращены на путь Windows");
+    }
+
+    // Чей это junction, если не наш. null — наш или мусор: ведёт в папку, которой больше нет,
+    // на подключённом диске, и пакета за ней нет — такой снимаем, данных за ним нет.
+    private static string? ForeignLinkOwner(string source, string target)
+    {
+        var owner = FindConflictingPackage(source, target);
+        if (owner is null || TryResolveLinkTarget(source) is not { Length: > 0 } current)
+        {
+            return owner;
+        }
+
+        // Живость проверяем по ЦЕЛИ: про саму мёртвую ссылку Directory.Exists отвечает «есть».
+        if (Directory.Exists(current) || !Directory.Exists(Path.GetPathRoot(current)))
+        {
+            return owner;   // живая чужая или диск её пакета не подключён
+        }
+
+        for (var dir = Path.GetDirectoryName(current); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+        {
+            if (Directory.Exists(Path.Combine(dir, ConfigStore.PortableDirectoryName)))
+            {
+                return owner;
+            }
+        }
+
+        return null;
+    }
+
+    // Последнее, что журнал знает об этом пути НА ЭТОМ ПК: откат начал возвращать данные, а
+    // записи о конце нет — перенос оборвался (занятый файл, питание). Одного снятия ссылки мало:
+    // если перенос не начинался, папка на C: — это свежая установка, сливать с ней нельзя.
+    private static bool RestoreWasInterrupted(AppProfile profile, string source)
+    {
+        try
+        {
+            var last = PackageHistory.Read(PathTokens.Expand(profile.PortableRoot, profile))
+                .LastOrDefault(entry =>
+                    (entry.Operation is HistoryOperations.LinkRemoved or HistoryOperations.RestoreMoveStarted or HistoryOperations.DataRestored
+                        or HistoryOperations.LinkCreated or HistoryOperations.SourceMoved or HistoryOperations.SourceMerged)
+                    && string.Equals(entry.Machine, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(entry.Source?.TrimEnd('\\'), source.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+            return last?.Operation == HistoryOperations.RestoreMoveStarted;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void LogPlanHeader(PackagePlan plan, bool apply, Action<string> log)
@@ -356,7 +484,8 @@ public static class PortableEngine
                 issues.Add(new PlanIssue(
                     "error",
                     "dangerous_source",
-                    $"Опасный Windows-путь для ссылки «{link.Name}». Корневые и системные папки нельзя линковать.",
+                    $"Опасный Windows-путь для ссылки «{link.Name}». Корневые и системные папки нельзя линковать. " +
+                    "Если пакет собран старой версией — верните данные (--restore-package --apply) и соберите его заново.",
                     source));
             }
 
@@ -611,7 +740,7 @@ public static class PortableEngine
 
     // Процессы, запущенные ИЗ переносимых папок. Именно они делают перенос невозможным:
     // Windows не даёт переместить файл, который держит живой процесс.
-    internal static List<string> FindProcessesHoldingSources(AppProfile profile)
+    internal static List<string> FindProcessesHoldingSources(AppProfile profile, bool includeTargets = false)
     {
         var found = new List<string>();
         var sources = new List<string>();
@@ -623,6 +752,17 @@ public static class PortableEngine
                 if (Directory.Exists(expanded))
                 {
                     sources.Add(expanded);
+                }
+
+                // Процесс, запущенный через ссылку, Windows показывает по НАСТОЯЩЕМУ пути —
+                // в папке пакета. Откату важны оба.
+                if (includeTargets)
+                {
+                    var target = Path.GetFullPath(PathTokens.Expand(link.Target, profile)).TrimEnd('\\');
+                    if (Directory.Exists(target))
+                    {
+                        sources.Add(target);
+                    }
                 }
             }
             catch
@@ -937,7 +1077,8 @@ public static class PortableEngine
     // обновился, будучи запущенным из пакета на другом ПК, а здесь лежит старая установка).
     // Теперь при конфликте побеждает более свежий файл. Проигравший не удаляется: он уезжает
     // в _Replaced\merge-older внутри пакета — вернуть его можно руками.
-    internal static int SetAsideOlderDuplicates(AppProfile profile, string source, string target, Action<string> log)
+    internal static int SetAsideOlderDuplicates(AppProfile profile, string source, string target, Action<string> log,
+        string newerWhere = "в пакете новее", string olderWhat = "старые копии с пути Windows")
     {
         var portableRoot = PathTokens.Expand(profile.PortableRoot, profile);
         var asideRoot = Path.Combine(portableRoot, "_Replaced", "merge-older");
@@ -983,9 +1124,9 @@ public static class PortableEngine
 
         if (moved > 0)
         {
-            log($"  в пакете новее: {moved} файл(ов) — старые копии с пути Windows отложены в _Replaced\\merge-older");
+            log($"  {newerWhere}: {moved} файл(ов) — {olderWhat} отложены в _Replaced\\merge-older");
             PackageHistory.Append(profile, HistoryOperations.SourceBackedUp, source, asideBase,
-                $"при слиянии оставлены более новые файлы пакета ({moved})");
+                $"при слиянии {newerWhere}: {moved} — здесь {olderWhat}");
         }
 
         return moved;
@@ -1092,7 +1233,7 @@ public static class PortableEngine
     {
         // Только junction: symlink (/D) и hardlink (/H) вырезаны — на диклесс/iSCSI
         // symlink-политики бывают выключены, а junction работает всегда.
-        RunProcess("cmd.exe", $"/c mklink /J \"{source}\" \"{target}\"");
+        RunProcess(CmdExePath, $"/c mklink /J \"{source}\" \"{target}\"");
     }
 
     // Полный список .reg для применения: записи манифеста + всё, что лежит в служебных
@@ -1343,9 +1484,12 @@ public static class PortableEngine
 
         // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
         // (службы + процессы), чтобы папку можно было перенести/удалить.
-        if (string.Equals(Path.GetFileName(path), "Run.bat", StringComparison.OrdinalIgnoreCase))
+        // Run.cmd — главный файл пакетов прошлых версий: их Stop.cmd закрывал процессы по имени
+        // (taskkill /IM), то есть и чужие, поэтому он становится переходником на новый Stop.bat.
+        if (Path.GetFileName(path).ToLowerInvariant() is "run.bat" or "run.cmd")
         {
             WriteStopBatch(profile, path, log);
+            PackageLayout.RetireScript(Path.GetDirectoryName(path)!, "Stop.cmd", "Stop.bat", log);
         }
     }
 
@@ -1357,6 +1501,11 @@ public static class PortableEngine
             .AppendLine("@echo off")
             .AppendLine("chcp 65001 >nul")
             .AppendLine("setlocal EnableExtensions")
+            // %~f0 и %~dp0 — ДО смены папки: у батника, запущенного по голому имени, после cd
+            // они указывали бы уже в System32.
+            .AppendLine("set \"CPL_SELF=%~f0\"")
+            .AppendLine("set \"CPL_HOME=%~dp0\"")
+            .AppendLine("cd /d \"%SystemRoot%\\System32\"")
             .AppendLine("rem Закрыть программы и службы пакета, чтобы папку можно было перенести или удалить.");
 
         content.AppendLine($"title {SafeCmdName(profile.Name)} - закрытие").AppendLine();
@@ -1380,7 +1529,7 @@ public static class PortableEngine
         // (CPL_STOPEXES ниже).
 
         // Всё, что запущено из папок пакета (дочерние процессы лаунчера/служб).
-        var likePaths = new List<string> { "%~dp0*" };
+        var likePaths = new List<string> { "%CPL_HOME%*" };
         foreach (var link in profile.AllLinks())
         {
             var src = ToKnownFolderBatchPath(Path.GetFullPath(PathTokens.Expand(link.Source, profile)));
@@ -1408,7 +1557,7 @@ public static class PortableEngine
             // дочерние процессы (игра с игрового диска) могут лежать вне пакета. Берём только
             // процессы с таким именем И путём внутри пакета — чужой launcher.exe не трогаем.
             .AppendLine($"set \"CPL_STOPEXES={EscapeBatchPercent(string.Join(";", exeNames))}\"")
-            .AppendLine("if defined CPL_STOPEXES powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); Get-Process | Where-Object{$_.Path -and ($n -contains [System.IO.Path]::GetFileName($_.Path))} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0} | ForEach-Object{ taskkill.exe /F /T /PID $_.Id 2>&1 | Out-Null }\"")
+            .AppendLine("if defined CPL_STOPEXES powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); Get-Process | Where-Object{$_.Path -and ($n -contains [System.IO.Path]::GetFileName($_.Path))} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0} | ForEach-Object{ taskkill.exe /F /T /PID $_.Id 2>&1 | Out-Null }\"")
             // СЛУЖБЫ останавливаем ДО процессов и отдельно от них. Убить процесс службы
             // мало: диспетчер служб поднимет его заново, и файл снова окажется занят.
             // Живой случай этапа 6: «Battle.net Update Helper Svc» из
@@ -1421,7 +1570,7 @@ public static class PortableEngine
             // отдельные программы («'Where-Object{$ip.StartsWith' is not recognized»),
             // а Stop.bat при этом продолжает работать и рапортует «Готово». Кавычки вокруг
             // ImagePath снимаем через [char]34. Тот же запрет на «%», что и ниже.
-            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')}); Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip){ $ip=$ip.Trim([char]34); $svc=$_.PSChildName; if(@($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue } } }\"")
+            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip){ $ip=$ip.Trim([char]34); $svc=$_.PSChildName; if(@($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue } } }\"")
             // StartsWith вместо -like: в -like символы «[» и «]» — метасимволы wildcard, и
             // пакет в папке вида «D:\Games\Fallout [GOTY]» не матчил НИ ОДИН процесс —
             // Stop.bat писал «Готово», не закрыв ничего, а следующий apply падал на
@@ -1434,7 +1583,7 @@ public static class PortableEngine
             // разборе, процессы оставались жить, а Stop.bat всё равно писал «Готово»
             // (живой случай: Ubisoft Connect, 9 процессов). Пишем алиасы полными именами.
             .AppendLine("echo   [2/2] Проверяю, что ничего не осталось...")
-            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')}); $find={Get-Process | Where-Object{$_.Path} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0}}; & $find | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; $left=@(& $find); if($left.Count -gt 0){Write-Host ('         Не закрылись: ' + (($left | ForEach-Object{$_.Name} | Sort-Object -Unique) -join ', ')); exit 1}\"")
+            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $find={Get-Process | Where-Object{$_.Path} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0}}; & $find | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; $left=@(& $find); if($left.Count -gt 0){Write-Host ('         Не закрылись: ' + (($left | ForEach-Object{$_.Name} | Sort-Object -Unique) -join ', ')); exit 1}\"")
             .AppendLine();
 
         // Честный итог вместо безусловного «Готово»: раньше оператор верил Stop.bat,
@@ -1475,7 +1624,6 @@ public static class PortableEngine
             .AppendLine("rem --- Нужны права администратора (junction, реестр) ---")
             .AppendLine("net session >nul 2>nul || (")
             .AppendLine("  echo   Нужны права администратора - сейчас Windows спросит разрешение...")
-            .AppendLine("  set \"CPL_SELF=%~f0\"")
             // Отказ в окне UAC раньше был немым: Start-Process падал, батник молча
             // закрывался, человек не понимал, что произошло. Теперь код 1 и объяснение.
             .AppendLine("  powershell -NoProfile -Command \"try { Start-Process -Verb RunAs -FilePath $env:CPL_SELF -ErrorAction Stop } catch { exit 1 }\" >nul 2>nul")
@@ -1537,10 +1685,11 @@ public static class PortableEngine
     //  не расходится с проверкой и применением.
     // ======================================================================
     // Поколение генератора Run.bat. Растёт, когда в батнике меняется то, что пакетам нужно
-    // получить ВСЕМ: 3 — robocopy /XJ в :absorb, две части (/cpl-machine), фильтр .reg.
+    // получить ВСЕМ: 3 — robocopy /XJ в :absorb, две части (/cpl-machine), фильтр .reg;
+    // 4 — фильтр .reg видит кривые записи ключа, проверка «ссылка живая», команды из System32.
     // Run.bat без метки или со старым числом — собран старым линкером: проверка говорит
     // batch_outdated, --serve пересобирает такие батники сам (данные пакета не трогаются).
-    internal const int RunBatGeneration = 3;
+    internal const int RunBatGeneration = 4;
     internal const string RunBatGenerationPrefix = "rem cpl-gen ";
 
     internal static bool IsRunBatOutdated(string path)
@@ -1629,6 +1778,9 @@ public static class PortableEngine
             .AppendLine("set \"CPL_FAILED=\"")
             .AppendLine("set \"CPL_SELF=%~f0\"")
             .AppendLine($"set \"CPL_UP={UpMarkName(profile, batch)}\"")
+            // cmd ищет программы сперва в ТЕКУЩЕЙ папке. Двойной клик по Run.bat делает ею папку
+            // пакета, и подложенный туда reg.exe выполнился бы под админом вместо настоящего.
+            .AppendLine("cd /d \"%SystemRoot%\\System32\"")
             // Две части (2026-12-20). Машинная — ссылки вне профиля, реестр машины, службы —
             // нужна админу; пользовательская — ссылки в профиле, HKCU и сам запуск — делается
             // от имени того, кто запустил. Раньше Run.bat целиком перезапускал себя с правами:
@@ -1897,6 +2049,9 @@ public static class PortableEngine
             .AppendLine("if defined CPL_U exit /b 0")
             .AppendLine("for %%A in (\"%W%\") do set \"A=-%%~aA\"")
             .AppendLine("if \"%A:l=%\"==\"%A%\" set \"CPL_NEED=1\"")
+            // Ссылка стоит, но ведёт в пустоту (пакет переехал, сменилась буква диска). Именно
+            // «\*»: у мёртвой ссылки «if exist X\» отвечает «есть».
+            .AppendLine("if not exist \"%W%\\*\" set \"CPL_NEED=1\"")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Папка в пакете = Data\\ + путь Windows без папки пользователя и без C:\\")
@@ -1935,6 +2090,7 @@ public static class PortableEngine
             .AppendLine("rem :regimport \"файл.reg\" - импорт, если в файле нет автозапуска и системных веток.")
             .AppendLine(":regimport")
             .AppendLine($"type \"%~1\" 2>nul | findstr /i /l {PackageTrust.FindstrArguments()} >nul 2>nul && (call :fail \"Опасная ветка реестра (автозапуск/системная) - файл НЕ импортирован, покажите администратору\" \"%~1\" & exit /b 0)")
+            .AppendLine($"type \"%~1\" 2>nul | findstr /i /r {PackageTrust.MalformedKeyFindstrArguments()} >nul 2>nul && (call :fail \"Кривая запись ключа реестра - файл НЕ импортирован, покажите администратору\" \"%~1\" & exit /b 0)")
             // Чей файл: есть ветки машины (HKLM, HKCR, HKU) — машинная часть, иначе (только
             // HKCU) — пользовательская: в куст того, кто запустил, а не повысившего админа.
             .AppendLine("if \"%CPL_PHASE%\"==\"all\" goto :regimport_do")
@@ -2432,66 +2588,103 @@ public static class PortableEngine
 
     private static void MigrateNestedReparsePoints(string source, string target, Action<string> log)
     {
-        List<string> links;
-        try
+        var failed = new List<string>();
+        foreach (var (path, isDirectory) in FindReparsePoints(source))
         {
-            var opts = new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = 0
-            };
-            links = Directory.EnumerateDirectories(source, "*", opts)
-                .Where(dir =>
-                {
-                    try { return (new DirectoryInfo(dir).Attributes & FileAttributes.ReparsePoint) != 0; }
-                    catch { return false; }
-                })
-                .ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        foreach (var link in links)
-        {
-            if (!Directory.Exists(link) && (SafeGetAttributes(link) & FileAttributes.ReparsePoint) == 0)
-            {
-                continue;
-            }
-
-            string? linkTarget = null;
-            try { linkTarget = Directory.ResolveLinkTarget(link, returnFinalTarget: false)?.FullName; }
-            catch { /* битая ссылка — просто снимем её ниже */ }
-
-            var relative = Path.GetRelativePath(source, link);
-            var newLink = Path.Combine(target, relative);
+            var relative = Path.GetRelativePath(source, path);
+            var moved = Path.Combine(target, relative);
             try
             {
-                if (!string.IsNullOrWhiteSpace(linkTarget))
+                FileSystemInfo info = isDirectory ? new DirectoryInfo(path) : new FileInfo(path);
+                var linkTarget = info.LinkTarget;
+                if (string.IsNullOrWhiteSpace(linkTarget))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(newLink)!);
-                    if (!Directory.Exists(newLink) && (SafeGetAttributes(newLink) & FileAttributes.ReparsePoint) == 0)
+                    if (!isDirectory)
                     {
-                        RunProcess("cmd.exe", $"/c mklink /J \"{newLink.TrimEnd('\\')}\" \"{linkTarget.TrimEnd('\\')}\"");
-                        log($"  вложенная ссылка перенесена в пакет: {relative} -> {linkTarget}");
+                        // Не ссылка, а особый файл (заглушка OneDrive и т.п.): это данные, и
+                        // молча стереть их вместе с источником нельзя.
+                        failed.Add(relative);
+                        continue;
                     }
+
+                    log($"  вложенная ссылка битая, не переносим: {relative}");
+                    Directory.Delete(path, recursive: false);
+                    continue;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+                if (SafeGetAttributes(moved) == 0)
+                {
+                    if (isDirectory)
+                    {
+                        var absolute = info.ResolveLinkTarget(returnFinalTarget: false)?.FullName ?? linkTarget;
+                        RunProcess(CmdExePath, $"/c mklink /J \"{moved.TrimEnd('\\')}\" \"{absolute.TrimEnd('\\')}\"");
+                    }
+                    else
+                    {
+                        File.CreateSymbolicLink(moved, linkTarget);
+                    }
+
+                    log($"  вложенная ссылка перенесена: {relative} -> {linkTarget}");
+                }
+
+                // Удаляется ТОЛЬКО ссылка, данные по её цели не затрагиваются.
+                if (isDirectory)
+                {
+                    Directory.Delete(path, recursive: false);
                 }
                 else
                 {
-                    log($"  вложенная ссылка битая, не переносим: {relative}");
+                    File.Delete(path);
                 }
-
-                // Directory.Delete(link, false) на junction снимает ТОЛЬКО ссылку,
-                // данные по её цели не затрагиваются.
-                Directory.Delete(link, recursive: false);
             }
             catch (Exception ex)
             {
                 log($"  не удалось перенести вложенную ссылку {relative}: {ex.Message}");
+                failed.Add(relative);
             }
         }
+
+        if (failed.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Данные «{source}» перенесены, но вложенные ссылки остались на месте ({failed.Count}): " +
+                $"{string.Join(", ", failed.Take(3))}. Уберите или перенесите их вручную и повторите.");
+        }
+    }
+
+    // Все reparse-точки дерева, НЕ заходя внутрь них. Рекурсивный обход .NET с
+    // AttributesToSkip = 0 шёл сквозь junction: в чужую библиотеку игр (часы на сотнях ГБ), в
+    // бесконечный круг у ссылки на родителя — и снимал ссылки уже ВНУТРИ чужой папки.
+    internal static List<(string Path, bool IsDirectory)> FindReparsePoints(string root)
+    {
+        var found = new List<(string, bool)>();
+        var pending = new Stack<string>();
+        pending.Push(root);
+        var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 };
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            if (!Directory.Exists(current))
+            {
+                continue;
+            }
+
+            foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos("*", options))
+            {
+                var isDirectory = entry.Attributes.HasFlag(FileAttributes.Directory);
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    found.Add((entry.FullName, isDirectory));
+                }
+                else if (isDirectory)
+                {
+                    pending.Push(entry.FullName);
+                }
+            }
+        }
+
+        return found;
     }
 
     private static FileAttributes SafeGetAttributes(string path)
@@ -2614,7 +2807,7 @@ public static class PortableEngine
     {
         using var process = Process.Start(new ProcessStartInfo
         {
-            FileName = "robocopy.exe",
+            FileName = RobocopyExePath,
             Arguments = arguments,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -2808,7 +3001,20 @@ public static class PortableEngine
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Path.GetPathRoot(Environment.SystemDirectory) + "Users",
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            // Общие для всех программ: ссылка на них увела бы в пакет чужие данные.
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow")
         };
 
         if (dangerousExactPaths

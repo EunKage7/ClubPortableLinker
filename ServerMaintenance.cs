@@ -259,15 +259,9 @@ public static class ServerMaintenance
 
     public static IReadOnlyList<DanglingLink> FindDanglingLinks(Action<string> log)
     {
-        var roots = new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs")
-        };
+        // Те же места, где ищем ссылки-сироты: раньше списки разошлись, и висячая ссылка в
+        // Common Files (BattlEye, EasyAntiCheat) или в корне C: сюда не попадала.
+        var roots = PackageVerifier.OrphanScanRoots();
 
         var found = new List<DanglingLink>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

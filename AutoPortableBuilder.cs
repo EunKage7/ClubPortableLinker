@@ -252,6 +252,15 @@ public static partial class AutoPortableBuilder
                 continue;
             }
 
+            if (PortableEngine.IsDangerousSourceRoot(folder, appName))
+            {
+                // Из «Документов» берём только папку с именем пакета. Одна такая ссылка
+                // блокировала план целиком — пакет выходил без единой ссылки.
+                log($"  ВНИМАНИЕ: {folder} — в личных папках, а имя пакета «{appName}» другое, не беру.");
+                log($"      Там могут быть сейвы. Чтобы забрать их, соберите с --name «{Path.GetFileName(folder.TrimEnd('\\'))}».");
+                continue;
+            }
+
             if (profile.Links.Any(link => SamePath(PathTokens.Expand(link.Source, profile), folder)))
             {
                 continue;
@@ -303,21 +312,39 @@ public static partial class AutoPortableBuilder
         }
 
         ExportRegistry(profile, portableRoot, tokens, confirmed, log);
+        Deduplicate(profile, log);
+        // Сейвы, вынесенные прошлой сборкой, — уже ссылки, поиск их не видит.
+        var others = CarryOverPreviousLinks(profile, portableRoot, log);
 
-        var config = new PortableConfig { SchemaVersion = PortableConfig.CurrentSchemaVersion, Profiles = [profile] };
+        var config = new PortableConfig { SchemaVersion = PortableConfig.CurrentSchemaVersion, Profiles = [profile, .. others] };
         var configPath = ConfigStore.SavePackage(portableRoot, config);
+        // До применения: если игра запущена и оно откажет, пакет не должен выглядеть битым.
+        PackageIntegrity.Write(portableRoot, log);
 
         if (request.ApplyAfterBuild)
         {
-            PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), log);
+            EnsureApplied(PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), log), "Сборка игры");
         }
         else
         {
             log("Пакет собран, применение не запускалось (--no-apply).");
         }
 
-        PackageIntegrity.Write(portableRoot, log);
         return new PackageBuildResult(portableRoot, configPath, profile);
+    }
+
+    // Причина «папки заняты» известна поимённо — доносим её до вызывающего. «Проверьте лог»
+    // отправляло оператора искать ответ в ленте, которая уже уехала вверх (live 2026-08-29).
+    private static void EnsureApplied(ExecutionResult result, string what)
+    {
+        if (result.Success)
+        {
+            return;
+        }
+
+        throw result.Holders.Count > 0
+            ? new PackageBusyException(result.Holders)
+            : new InvalidOperationException(what + " завершилась с ошибками. Проверьте лог.");
     }
 
     // Имя вендора в терминах ForeignVendorFragments по названию платформы из сканера диска.
@@ -439,11 +466,11 @@ public static partial class AutoPortableBuilder
 
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
         Deduplicate(profile, log);
-        CarryOverPreviousLinks(profile, portableRoot, log);
+        var others = CarryOverPreviousLinks(profile, portableRoot, log);
         // После особых правил: те переписывают PortablePreRun.bat целиком.
         WriteServicesPreRun(profile, portableRoot, log);
         WriteRecipeExtras(profile, portableRoot, confirmedSpecial, log);
-        var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
+        var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile, .. others] });
         log($"Служебный manifest записан: {configPath}");
         // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
         // доставку пакета (обрезанный ZIP, прерванное копирование, вырезанный антивирусом .reg).
@@ -461,11 +488,7 @@ public static partial class AutoPortableBuilder
 
         if (request.ApplyAfterBuild)
         {
-            var result = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), log);
-            if (!result.Success)
-            {
-                throw new InvalidOperationException("Конвертация portable-layout завершилась с ошибками. Проверьте лог.");
-            }
+            EnsureApplied(PortableEngine.Execute(profile, new ExecutionOptions(true, request.ApplyMode), log), "Конвертация portable-layout");
         }
 
         return new PackageBuildResult(portableRoot, configPath, profile);
@@ -525,10 +548,22 @@ public static partial class AutoPortableBuilder
         // Режим «я ставлю сам»: имя пакета не обязано совпадать с папками программы, и
         // отбрасывать находки по имени здесь нельзя — иначе способ не работает ровно там,
         // ради чего сделан (инди, портабл-сборки, игра внутри лаунчера).
-        if (changed.Count == 0 && skipped.Count > 0 && request.TakeAllNewFolders)
+        if (skipped.Count > 0 && request.TakeAllNewFolders)
         {
-            changed.AddRange(skipped);
-            log($"Имя пакета не совпало ни с одной новой папкой — беру все появившиеся ({skipped.Count}):");
+            // Берём всегда, а не только когда по имени не совпало ничего: игра в «WatchGame»
+            // с настройками в «NoNameStudio» теряла настройки. Известный чужой софт (Discord,
+            // Chrome обновились за это время) не берём никогда.
+            foreach (var path in skipped.ToList())
+            {
+                if (ForeignSoftware.OwnerOfPath(appName, path) is { } owner)
+                {
+                    skipped.Remove(path);
+                    log($"  пропуск (это {owner}): {path}");
+                }
+            }
+
+            changed = DeduplicatePaths(changed.Concat(skipped));
+            log($"Режим «ставлю сам»: беру и папки с другим именем ({skipped.Count}):");
             foreach (var path in skipped.Take(12))
             {
                 log("    " + path);
@@ -888,11 +923,11 @@ public static partial class AutoPortableBuilder
     /// Переносим только те правила, чьи данные РЕАЛЬНО лежат в пакете: если папки-цели нет,
     /// правило мёртвое и тащить его в новый манифест незачем.
     /// </remarks>
-    private static void CarryOverPreviousLinks(AppProfile profile, string portableRoot, Action<string> log)
+    internal static IReadOnlyList<AppProfile> CarryOverPreviousLinks(AppProfile profile, string portableRoot, Action<string> log)
     {
         if (!ConfigStore.HasHiddenManifest(portableRoot))
         {
-            return;
+            return [];
         }
 
         PortableConfig previous;
@@ -903,14 +938,24 @@ public static partial class AutoPortableBuilder
         catch (Exception ex)
         {
             log($"Прежний манифест не прочитан ({ex.Message}) — ссылки прошлой сборки не переносим.");
-            return;
+            return [];
+        }
+
+        // Остальные профили пакета живут дальше, кроме прежней версии этого же под другим именем.
+        IReadOnlyList<AppProfile> Others()
+        {
+            var mine = profile.Links.Select(l => PathTokens.Expand(l.Source, profile).TrimEnd('\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return previous.Profiles
+                .Where(p => !string.Equals(p.Name, profile.Name, StringComparison.OrdinalIgnoreCase)
+                            && !p.AllLinks().Any(l => mine.Contains(PathTokens.Expand(l.Source, p).TrimEnd('\\'))))
+                .ToList();
         }
 
         var old = previous.Profiles.FirstOrDefault(
             p => string.Equals(p.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
         if (old is null)
         {
-            return;
+            return Others();
         }
 
         var known = new HashSet<string>(
@@ -936,14 +981,33 @@ public static partial class AutoPortableBuilder
                 continue;
             }
 
+            // Старые сборки сами линковали Common Files и Local\Programs целиком. Такое правило
+            // блокирует пакет, а ссылки на содержимое новая сборка уже положила.
+            if (PortableEngine.IsDangerousRoot(source))
+            {
+                log($"Прежнее правило не переношу: {source} — общая папка Windows, теперь линкуется только её содержимое.");
+                continue;
+            }
+
             profile.Links.Add(link);
             carried++;
+        }
+
+        // Модули игр (--sync-games, --reg-capture) сборка заново не находит: без них пропадали
+        // список игр, их галочки и учёт .reg.
+        foreach (var game in old.Games.Where(g => profile.Games.All(n => !string.Equals(n.Name, g.Name, StringComparison.OrdinalIgnoreCase))).ToList())
+        {
+            game.Links.RemoveAll(l => !known.Add(PathTokens.Expand(l.Source, old).TrimEnd('\\')));
+            profile.Games.Add(game);
+            log($"Перенесена игра из прежней сборки: {game.Name}");
         }
 
         if (carried > 0)
         {
             log($"Перенесено правил из прежней сборки: {carried} — иначе их junction остались бы без правил и «Вернуть как было» их не сняло бы.");
         }
+
+        return Others();
     }
 
     /// <summary>
@@ -1185,7 +1249,8 @@ public static partial class AutoPortableBuilder
             }
 
             var full = Path.GetFullPath(entry.Path).TrimEnd('\\');
-            if (IsTemporaryInstallerFolder(full) || MapPortableTarget(full) is null)
+            if (IsTemporaryInstallerFolder(full) || IsSystemComponentFolder(Path.GetFileName(full))
+                || PortableEngine.IsDangerousRoot(full) || MapPortableTarget(full) is null)
             {
                 continue;
             }
@@ -1522,11 +1587,11 @@ public static partial class AutoPortableBuilder
         ExportSpecialRegistry(profile, confirmedSpecial, portableRoot, log);
         ApplyFootprintRegistry(profile, portableRoot, footprint, confirmedSpecial, log);
         Deduplicate(profile, log);
-        CarryOverPreviousLinks(profile, portableRoot, log);
+        var others = CarryOverPreviousLinks(profile, portableRoot, log);
         // После особых правил: те переписывают PortablePreRun.bat целиком.
         WriteServicesPreRun(profile, portableRoot, log);
         WriteRecipeExtras(profile, portableRoot, confirmedSpecial, log);
-        var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile] });
+        var configPath = ConfigStore.SavePackage(portableRoot, new PortableConfig { Profiles = [profile, .. others] });
         log($"Служебный manifest записан: {configPath}");
         // Контрольные суммы манифеста и .reg — чтобы на клиенте поймать повреждение/неполную
         // доставку пакета (обрезанный ZIP, прерванное копирование, вырезанный антивирусом .reg).
@@ -1544,19 +1609,7 @@ public static partial class AutoPortableBuilder
 
         if (applyAfterBuild)
         {
-            var result = PortableEngine.Execute(profile, new ExecutionOptions(true, applyMode), log);
-            if (!result.Success)
-            {
-                // Причина «папки заняты» известна поимённо — доносим её до вызывающего.
-                // «Проверьте лог» отправляло оператора искать ответ в ленте, которая к тому
-                // моменту уже уехала вверх (живой прогон 2026-08-29).
-                if (result.Holders.Count > 0)
-                {
-                    throw new PackageBusyException(result.Holders);
-                }
-
-                throw new InvalidOperationException("Автосборка завершилась с ошибками. Проверьте лог.");
-            }
+            EnsureApplied(PortableEngine.Execute(profile, new ExecutionOptions(true, applyMode), log), "Автосборка");
         }
 
         return new PackageBuildResult(portableRoot, configPath, profile);
@@ -2022,26 +2075,33 @@ public static partial class AutoPortableBuilder
         // Имя профиля из файла — недоверенный ввод: перевод строки в нём дал бы новую
         // команду PortablePreRun.bat (он идёт под админом), «^» в конце склеил бы rem со
         // следующей строкой. Чистим той же функцией, что и echo в Run.bat.
-        var block = new List<string> { "", $"rem --- {PortableEngine.SafeEchoText(profileName)} (профиль из файла) ---" };
-        block.AddRange(lines.Where(l => l is not null).Select(l => l.TrimEnd()));
+        var name = PortableEngine.SafeEchoText(profileName).Trim();
+        var block = lines.Where(l => l is not null).Select(l => l.TrimEnd()).ToList();
 
-        var existing = File.Exists(path)
-            ? File.ReadAllLines(path).ToList()
-            : ["@echo off", "exit /b 0"];
-
-        var exitAt = existing.FindLastIndex(l => l.Trim().Equals("exit /b 0", StringComparison.OrdinalIgnoreCase));
-        if (exitAt >= 0)
+        // Блок без маркеров от старых сборок: он дописывался заново при каждой пересборке.
+        if (File.Exists(path))
         {
-            existing.InsertRange(exitAt, block);
-        }
-        else
-        {
-            existing.AddRange(block);
-            existing.Add("exit /b 0");
+            var existing = File.ReadAllLines(path).ToList();
+            var header = $"rem --- {name} (профиль из файла) ---";
+            for (var at = existing.IndexOf(header); at >= 0; at = existing.IndexOf(header, at))
+            {
+                // Строки профиля с тех пор могли измениться: где кончается старый блок, тогда
+                // не узнать, и половинчатая чистка оставила бы безымянный хвост.
+                if (existing.Skip(at + 1).Take(block.Count).SequenceEqual(block))
+                {
+                    existing.RemoveRange(at, block.Count + 1);
+                }
+                else
+                {
+                    log($"  ВНИМАНИЕ: в PortablePreRun.bat остался блок «{name}» от старой сборки с другими строками — проверьте и уберите лишнее руками.");
+                    at++;
+                }
+            }
+
+            File.WriteAllLines(path, existing, new UTF8Encoding(false));
         }
 
-        File.WriteAllLines(path, existing, new UTF8Encoding(false));
-        log($"  PortablePreRun.bat: добавлено строк {block.Count - 2}.");
+        UpsertPreRunBlock(portableRoot, $"{name} (профиль из файла)", block, log);
     }
 
     // Вставить/заменить именованный блок в PortablePreRun.bat (между маркерами) — повторная
@@ -2931,7 +2991,7 @@ exit /b 0
 
     private static bool IsRsiLauncher(AppProfile profile, IEnumerable<string> paths)
     {
-        return profile.Name.Contains("RSI", StringComparison.OrdinalIgnoreCase)
+        return MatchesAppName(profile.Name, "RSI")   // целое слово: «peRSIa» — не RSI
             || profile.Name.Contains("Roberts Space Industries", StringComparison.OrdinalIgnoreCase)
             || profile.Name.Contains("Star Citizen", StringComparison.OrdinalIgnoreCase)
             || paths.Any(path => path.Contains("RSI Launcher", StringComparison.OrdinalIgnoreCase) ||
@@ -3275,7 +3335,7 @@ exit /b 0
     {
         // «League of Legends», а не голое «League»: пакет «Rocket League» подтверждал
         // Riot и утаскивал установленный Riot Client в чужой пакет.
-        return profile.Name.Contains("Riot", StringComparison.OrdinalIgnoreCase)
+        return MatchesAppName(profile.Name, "Riot")   // целое слово: «patRIOT» — не Riot
             || profile.Name.Contains("Valorant", StringComparison.OrdinalIgnoreCase)
             || profile.Name.Contains("League of Legends", StringComparison.OrdinalIgnoreCase)
             || paths.Any(path => path.Contains("Riot Games", StringComparison.OrdinalIgnoreCase) ||
@@ -3294,7 +3354,7 @@ exit /b 0
 
     private static bool IsGog(AppProfile profile, IEnumerable<string> paths)
     {
-        return profile.Name.Contains("GOG", StringComparison.OrdinalIgnoreCase)
+        return MatchesAppName(profile.Name, "GOG")
             || paths.Any(path => path.Contains("GOG Galaxy", StringComparison.OrdinalIgnoreCase) ||
                                  path.Contains("GOG.com", StringComparison.OrdinalIgnoreCase))
             || profile.Links.Any(link => link.Source.Contains("GOG Galaxy", StringComparison.OrdinalIgnoreCase) ||
@@ -4771,6 +4831,14 @@ exit /b 0
         foreach (var child in Directory.GetDirectories(folder))
         {
             var name = Path.GetFileName(child);
+            // Common Files, Local\Programs и подобные — общие для всех программ: ссылка нужна на
+            // то, что внутри, а не на саму папку, иначе в пакет уехали бы данные всех соседей.
+            if (PortableEngine.IsDangerousRoot(Path.Combine(windowsRoot, name)))
+            {
+                AddLayoutChildren(profile, portableRoot, Path.Combine(folderName, name), Path.Combine(windowsRoot, name), log);
+                continue;
+            }
+
             profile.Links.Add(new LinkRule
             {
                 Name = name,
@@ -4820,8 +4888,11 @@ exit /b 0
         {
             var name = Path.GetFileName(entry.Path);
 
-            // Временные папки установщика — мимо в любом случае.
-            if (IsTemporaryInstallerFolder(entry.Path))
+            // Временные папки установщика и компоненты Windows (.NET в Program Files\dotnet,
+            // который установщик доставил попутно) — мимо в любом случае.
+            // И общие папки (Local\Programs, созданная первым же Electron-установщиком): берём не
+            // их, а содержимое — оно приходит отдельной записью.
+            if (IsTemporaryInstallerFolder(entry.Path) || IsSystemComponentFolder(name) || PortableEngine.IsDangerousRoot(entry.Path))
             {
                 continue;
             }
@@ -5389,7 +5460,9 @@ exit /b 0
         Directory.CreateDirectory(registryRoot);
 
         var exported = 0;
-        var writtenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Засеваем уже записанным: ветки из профиля-файла экспортируются раньше, и чистка
+        // устаревших удаляла их сразу после создания.
+        var writtenFiles = profile.RegistryFiles.Select(f => Path.GetFileName(f)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var keys = RegistryCandidateKeys(tokens)
             .Concat(SearchRegistryKeys(tokens, log))
             .Concat(UninstallRegistryKeys(tokens))

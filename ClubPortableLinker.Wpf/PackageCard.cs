@@ -38,6 +38,8 @@ public sealed class PackageCard : UserControl
     private readonly StackPanel _fix = new() { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock _fixText = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
 
+    private readonly StatusSun _sun = new() { Width = 36, Height = 16.5, Margin = new Thickness(0, 0, 10, 0) };
+
     // вкладки
     private readonly List<(string Key, Button Button)> _tabs = [];
     private readonly Dictionary<string, StackPanel> _pages = [];
@@ -55,6 +57,10 @@ public sealed class PackageCard : UserControl
     private readonly Button _verify = new() { Content = "Проверить пакет", FontSize = 16, Padding = new Thickness(16), HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly StackPanel _issues = new();
     private readonly StackPanel _links = new();
+    private bool _plugIn, _allLinks;
+    private int _visit; // меняется при каждом открытии и закрытии карточки
+    private (AppProfile Profile, object? Report)? _cablesOf;
+    private List<Cable>? _cables;
 
     // Игры и reg
     private readonly StackPanel _games = new();
@@ -114,7 +120,7 @@ public sealed class PackageCard : UserControl
         fixButton.Margin = new Thickness(0, 8, 0, 0);
         _fix.Children.Add(_fixText);
         _fix.Children.Add(fixButton);
-        _state.Child = new StackPanel { Children = { _status, _explain, _checked, _fix } };
+        _state.Child = new StackPanel { Children = { new StackPanel { Orientation = Orientation.Horizontal, Children = { _sun, _status } }, _explain, _checked, _fix } };
         page.Children.Add(_state);
         page.Children.Add(_variants);
 
@@ -210,10 +216,21 @@ public sealed class PackageCard : UserControl
             _gameFolder.Text = "";
             ShowTab("overview");
             _scroll.ScrollToTop();
+            _allLinks = false;
         }
 
+        _visit++;
+        _plugIn = true;
         LoadConfig();
         Refresh();
+    }
+
+    // Карточку закрыли: вопрос снимается ответом «нет», а длинное действие, которое собиралось что-то
+    // спросить, дальше не идёт. Иначе вопрос про один пакет всплыл бы на карточке другого.
+    public void Leave()
+    {
+        _visit++;
+        HandleEscape();
     }
 
     public void ShowTab(string key)
@@ -264,6 +281,7 @@ public sealed class PackageCard : UserControl
         _name.Text = item.Name;
         _sub.Text = $"{item.ModeLabel}, {item.Path}";
         _status.Text = item.StatusLabel;
+        _sun.Status = item.Status;
         _explain.Text = _loadError is not null ? "Манифест пакета не читается: " + _loadError : item.Explain;
         _checked.Text = "Проверка: " + item.CheckedText;
         (_state.Background, _state.BorderBrush, _status.Foreground) = item.Status switch
@@ -382,63 +400,143 @@ public sealed class PackageCard : UserControl
             return;
         }
 
-        foreach (var link in all.Take(40))
+        // Диск пакета может спать или отвалиться: состояние ссылок читаем в фоне и держим до следующей
+        // проверки или перечитанного манифеста, а Refresh зовут на каждую смену статуса.
+        (AppProfile, object?) of = (_profile, item.LastReport);
+        if (_cablesOf != of)
         {
-            string source, target;
-            try
-            {
-                source = PathTokens.Expand(link.Source, _profile);
-                target = PathTokens.Expand(link.Target, _profile);
-            }
-            catch
-            {
-                source = link.Source;
-                target = link.Target;
-            }
-
-            string state; Brush brush;
-            try
-            {
-                var info = new DirectoryInfo(source);
-                if (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint)) { state = "на месте"; brush = Res<Brush>("Text"); }
-                else if (info.Exists) { state = "папка, не ссылка"; brush = Res<Brush>("Amber"); }
-                else if (File.Exists(source)) { state = "файл"; brush = Res<Brush>("Muted"); }
-                else { state = item.Status == TileStatus.Check ? "не применена" : "нет ссылки"; brush = item.Status == TileStatus.Check ? Res<Brush>("Ash") : Res<Brush>("Rose"); }
-            }
-            catch
-            {
-                state = "нет доступа"; brush = Res<Brush>("Ash");
-            }
-
-            var row = new StackPanel();
-            row.Children.Add(new TextBlock { Text = source, Style = Res<Style>("PathText"), Foreground = Res<Brush>("Soft") });
-            row.Children.Add(new System.Windows.Shapes.Rectangle { Height = 2, Margin = new Thickness(0, 7, 0, 7), Fill = brush, RadiusX = 1, RadiusY = 1 });
-            var bottom = new DockPanel();
-            var st = new TextBlock { Text = state, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = brush, Margin = new Thickness(10, 0, 0, 0) };
-            DockPanel.SetDock(st, Dock.Right);
-            bottom.Children.Add(st);
-            bottom.Children.Add(new TextBlock { Text = target, Style = Res<Style>("PathText") });
-            row.Children.Add(bottom);
-            var cell = new Button { Style = Res<Style>("Bare"), ToolTip = "Открыть в Проводнике папку в пакете: " + target };
-            cell.Content = new Border { Background = new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x12)), BorderBrush = Res<Brush>("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8), Child = row };
-            var t = target;
-            cell.Click += (_, _) => OpenInExplorer(Directory.Exists(t) ? t : _item?.Path ?? t);
-            _links.Children.Add(cell);
+            _cablesOf = of;
+            _cables = null;
+            _ = InspectLinksAsync(item, all.Select(l => (Expand(l.Source), Expand(l.Target))).ToList(), of);
         }
 
-        if (all.Count > 40) _links.Children.Add(Hint($"…и ещё {all.Count - 40}. Полный список — «План» на вкладке «Все действия»."));
+        if (_cables is null)
+        {
+            _links.Children.Add(Hint("Смотрю, на месте ли ссылки…"));
+            return;
+        }
+
+        // Ни одной ссылки — пакет просто не применён на этом ПК, это не поломка. Часть есть, а часть
+        // пропала — уже обрыв. Порванные первыми: длинный список прячет хвост, а проблема должна быть на виду.
+        var good = _cables.Count(c => c.State == CableState.Ok);
+        var cables = _cables.Select(c => c.Settle(applied: good > 0 || item.Status == TileStatus.Broken)).OrderByDescending(c => c.State).ToList();
+        const int limit = 12;
+        var shown = _allLinks ? cables : cables.Take(limit).ToList();
+        _links.Children.Add(new CableMap(shown, item.Path, $"на месте {good} из {cables.Count}", _plugIn, path => OpenInExplorer(Directory.Exists(path) ? path : _item?.Path ?? path)));
+        _plugIn = false;
+        if (cables.Count <= shown.Count) return;
+        var more = new Button { Content = $"Показать все ссылки ({cables.Count})", Style = Res<Style>("Ghost"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        more.Click += (_, _) => { _allLinks = true; FillLinks(item); };
+        _links.Children.Add(more);
     }
 
-    private async Task VerifyAsync()
+    private async Task InspectLinksAsync(PackageItem item, List<(string Source, string Target)> links, (AppProfile, object?) of)
     {
-        if (_item is not { } item || _busy) return;
+        var found = await Task.Run(() => links.Select(l => Cable.Inspect(l.Source, l.Target)).ToList());
+        if (_cablesOf != of || !ReferenceEquals(_item, item)) return;
+        _cables = found;
+        FillLinks(item);
+    }
+
+    private string Expand(string path)
+    {
+        try { return PathTokens.Expand(path, _profile!); }
+        catch { return path; }
+    }
+
+    // ───────────── командная строка ─────────────
+
+    // Те же действия, что у кнопок карточки: вопросы перед опасными — внутри них.
+    internal async Task RunCommandAsync(string command)
+    {
+        if (command is "apply" or "restore" or "drill" && !IsAdmin)
+        {
+            Say(NeedAdmin);
+            return;
+        }
+
+        // Остальное закрыто замком операции внутри, а Run.bat и Stop.bat — отдельные процессы: пустить их
+        // поверх переноса данных нельзя, как нельзя и кнопками карточки.
+        if (command is "run" or "stop" && OperationGate.Busy)
+        {
+            Say($"⚠ Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return;
+        }
+
+        ShowTab(command == "games" ? "games" : command is "verify" or "repair" or "history" or "drill" ? "overview" : "actions");
+        switch (command)
+        {
+            case "verify": await VerifyAsync(); break;
+            case "repair": await RepairAsync(); break;
+            case "history": await HistoryAsync(); break;
+            case "drill": await DrillAsync(apply: true); break;
+            case "zip": await ZipAsync(); break;
+            case "shortcut": CreateShortcut(); break;
+            case "run": RunBatch("Run.bat"); break;
+            case "stop": RunBatch("Stop.bat"); break;
+            case "apply": await ExecuteAsync(OperationMode.All); break;
+            case "restore": await RestoreAsync(); break;
+        }
+    }
+
+    private const string NeedAdmin = "Действию нужны права администратора: перезапусти линкер от администратора.";
+
+    // «Починить»: проверить и предложить одну подходящую починку. Что меняет ПК — спрашивает как обычно.
+    private async Task RepairAsync()
+    {
+        if (_item is not { } item) return;
+        if (_config is { Profiles.Count: > 1 })
+        {
+            Say("⚠ В пакете несколько сборок: выбери нужную сверху и почини её на вкладке «Все действия».");
+            return;
+        }
+
+        var visit = _visit;
+        var verified = await VerifyAsync();
+        if (visit != _visit) return;
+        if (!verified || item.LastReport is not { } report)
+        {
+            Say("⚠ Проверить пакет сейчас не вышло: он занят другой проверкой или операцией. Повтори чуть позже.");
+            return;
+        }
+
+        switch (RepairFor(report.Issues, report.State))
+        {
+            case "reseal": await ResealAsync(); break;
+            case "links" when !IsAdmin: Say(NeedAdmin); break;
+            case "links": await ExecuteAsync(OperationMode.Links); break;
+            case "batches": await ExecuteAsync(OperationMode.Batches); break;
+            case "none": Say("✔ Чинить нечего: пакет исправен."); break;
+            default: Say("⚠ Одной кнопкой это не чинится. Причины — в «Результате проверки», остальные починки — на вкладке «Все действия»."); break;
+        }
+    }
+
+    // Какая починка подходит находкам. Одной кнопкой — только то, что она точно лечит: любая другая
+    // ошибка (чужой reg, чужая программа, потерянные данные) — руками. Целостность раньше ссылок и
+    // Run.bat: пересборка перепечатала бы контроль и спрятала чужую правку.
+    internal static string RepairFor(IReadOnlyList<PackageVerificationIssue> issues, PackageState state)
+    {
+        bool Has(string code) => issues.Any(i => i.Code == code);
+        var stubborn = issues.Any(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) && i.Code is not ("integrity_mismatch" or "link_target_mismatch"));
+        // Устаревшую заготовку применять нельзя: рабочий пакет уже лежит в другом месте.
+        if (stubborn || Has("package_superseded")) return "manual";
+        if (Has("integrity_mismatch")) return "reseal";
+        if (Has("link_target_mismatch") || state == PackageState.NotApplied) return "links";
+        return Has("batch_missing") || Has("batch_outdated") ? "batches" : "none";
+    }
+
+    // false — проверки не было или она упала: решать по прошлому отчёту нельзя.
+    private async Task<bool> VerifyAsync()
+    {
+        if (_item is not { } item || _busy) return false;
         _verify.IsEnabled = false;
         _verify.Content = "Проверяю…";
-        await _lib.VerifyAsync(item);
-        if (!ReferenceEquals(_item, item)) return;
+        var done = await _lib.VerifyAsync(item);
+        if (!ReferenceEquals(_item, item)) return false;
         // Пакет могли поправить снаружи (руками, CLI, соседнее окно): ссылки и игры — по свежему манифесту.
         LoadConfig();
         Refresh();
+        return done;
     }
 
     private async Task ReadinessAsync()
@@ -843,8 +941,9 @@ public sealed class PackageCard : UserControl
     private async Task RestoreAsync()
     {
         if (!RequireProfile(out var profile)) return;
+        var visit = _visit;
         var (ok, _) = await RunOp("План возврата на C:", log => PortableEngine.Restore(profile, apply: false, log));
-        if (!ok) return;
+        if (!ok || visit != _visit) return;
         if (!await Ask(
                 $"Вернуть «{profile.Name}» на C:?",
                 "План — в выводе под вкладками.\n\n• junction на путях Windows будут сняты\n• данные из пакета переедут обратно на исходные пути\n• реестр не меняется (прежние значения ключей пакету неизвестны)\n\nЗакрой программу перед возвратом.",
@@ -858,8 +957,9 @@ public sealed class PackageCard : UserControl
     private async Task RefreshProfileAsync()
     {
         if (!RequirePackage(out var root)) return;
+        var visit = _visit;
         var (ok, found) = await RunOp("Сверяю пакет с правилами профиля", log => AutoPortableBuilder.RefreshProfileRules(root, apply: false, log));
-        if (!ok) return;
+        if (!ok || visit != _visit) return;
         if (found <= 0)
         {
             Say("✔ Пакет уже соответствует правилам профиля — обновлять нечего.");
@@ -882,8 +982,9 @@ public sealed class PackageCard : UserControl
     private async Task FixAsync(string title, Func<string, bool, Action<string>, int> fix, string question)
     {
         if (!RequirePackage(out var root)) return;
+        var visit = _visit;
         var (ok, found) = await RunOp(title, log => fix(root, false, log));
-        if (!ok) return;
+        if (!ok || visit != _visit) return;
         if (found <= 0)
         {
             Say("✔ Чинить нечего.");

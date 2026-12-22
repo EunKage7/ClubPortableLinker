@@ -80,9 +80,14 @@ public class BatchNameInjectionTests
             var lines = text.Split(["\r\n", "\n", "\r", "\u2028", "\u2029", "\u0085"], StringSplitOptions.None);
 
             Assert.DoesNotContain(lines, l => l.Trim().StartsWith("calc", StringComparison.OrdinalIgnoreCase));
-            var rem = Assert.Single(lines, l => l.StartsWith("rem --- ", StringComparison.Ordinal));
-            Assert.Equal("rem --- " + PortableEngine.SafeEchoText(name) + " (профиль из файла) ---", rem);
-            Assert.DoesNotContain(rem, c => c is '^' or '%');
+            var marker = PortableEngine.SafeEchoText(name).Trim() + " (профиль из файла)";
+            foreach (var sign in new[] { "rem >>> ", "rem <<< " })
+            {
+                var rem = Assert.Single(lines, l => l.StartsWith(sign, StringComparison.Ordinal));
+                Assert.Equal(sign + marker, rem);
+                Assert.DoesNotContain(rem, c => c is '^' or '%');
+            }
+
             // Строка профиля осталась отдельной командой, а не хвостом rem.
             Assert.Contains("echo ok", lines);
         }
