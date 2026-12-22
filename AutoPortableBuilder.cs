@@ -1058,6 +1058,34 @@ public static partial class AutoPortableBuilder
             ? config.Profiles[0]
             : config.FindProfile(profileName);
 
+        log($"Сверка пакета «{profile.Name}» с текущим состоянием системы");
+        log($"  в манифесте ссылок: {profile.AllLinks().Count()}");
+
+        var found = FindNewFolders(profile);
+        if (found.Count == 0)
+        {
+            log("Расхождений нет: новых папок приложения, которых нет в пакете, не найдено.");
+            return 0;
+        }
+
+        log("");
+        log("=== НОВОЕ, чего НЕТ в пакете (на клиенте пропадёт после перезагрузки) ===");
+        long total = 0;
+        foreach (var path in found)
+        {
+            var size = SafeDirectorySize(path);
+            total += size;
+            log($"  + [{FormatSize(size),9}]  {path}  ->  {MapPortableTarget(path)}");
+        }
+
+        log($"Итого: {found.Count} папок, {FormatSize(total)}.");
+        log("Что делать: пересоберите пакет (Способ B по главной папке) — новые папки войдут в него.");
+        return found.Count;
+    }
+
+    /// <summary>Папки программы на путях Windows, которых нет в пакете. Только чтение.</summary>
+    internal static List<string> FindNewFolders(AppProfile profile)
+    {
         var known = profile.AllLinks()
             .Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\'))
             .ToList();
@@ -1065,9 +1093,6 @@ public static partial class AutoPortableBuilder
         // Токены пополняем именами уже вынесенных папок — иначе «Steam» не найдёт
         // «steamapps»-соседей, названных иначе.
         var enriched = EnrichTokens(tokens, known);
-
-        log($"Сверка пакета «{profile.Name}» с текущим состоянием системы");
-        log($"  в манифесте ссылок: {known.Count}");
 
         var found = new List<string>();
         foreach (var root in WatchRoots().Where(Directory.Exists))
@@ -1105,26 +1130,7 @@ public static partial class AutoPortableBuilder
             }
         }
 
-        found = DeduplicatePaths(found);
-        if (found.Count == 0)
-        {
-            log("Расхождений нет: новых папок приложения, которых нет в пакете, не найдено.");
-            return 0;
-        }
-
-        log("");
-        log("=== НОВОЕ, чего НЕТ в пакете (на клиенте пропадёт после перезагрузки) ===");
-        long total = 0;
-        foreach (var path in found)
-        {
-            var size = SafeDirectorySize(path);
-            total += size;
-            log($"  + [{FormatSize(size),9}]  {path}  ->  {MapPortableTarget(path)}");
-        }
-
-        log($"Итого: {found.Count} папок, {FormatSize(total)}.");
-        log("Что делать: пересоберите пакет (Способ B по главной папке) — новые папки войдут в него.");
-        return found.Count;
+        return DeduplicatePaths(found);
     }
 
     // Превью «что попадёт в портабл» БЕЗ переноса файлов: список папок + размеры.
@@ -5114,7 +5120,7 @@ exit /b 0
         }
     }
 
-    private static string? MapPortableTarget(string source)
+    internal static string? MapPortableTarget(string source)
     {
         var full = Path.GetFullPath(source).TrimEnd('\\');
         // My Games проверяем ПЕРВЫМ: он под Documents, но это данные игр — маппим в пакет
