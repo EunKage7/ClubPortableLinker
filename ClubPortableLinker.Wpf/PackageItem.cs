@@ -29,16 +29,16 @@ public sealed class PackageItem : INotifyPropertyChanged
     public LinearGradientBrush IconBrush { get; }
 
     // Из манифеста (читается в фоне, поэтому со значениями по умолчанию до загрузки).
-    public string ModeLabel { get => _mode; set => Set(ref _mode, value); }
+    public string ModeLabel { get => _mode; set { Set(ref _mode, value); Raise(nameof(SubLine)); } }
     public int LinkCount { get => _links; set { Set(ref _links, value); Raise(nameof(Ticks)); } }
     public int RegCount { get => _reg; set => Set(ref _reg, value); }
-    public int GameCount { get => _games; set { Set(ref _games, value); Raise(nameof(Meta)); } }
+    public int GameCount { get => _games; set { Set(ref _games, value); Raise(nameof(SubLine)); } }
     public AppProfile? Profile { get; set; }
     public string? LoadError { get => _loadError; set => Set(ref _loadError, value); }
 
-    public long SizeBytes { get => _size; set { Set(ref _size, value); Raise(nameof(SizeText)); Raise(nameof(Meta)); } }
+    public long SizeBytes { get => _size; set { Set(ref _size, value); Raise(nameof(SizeText)); } }
     public string SizeText => _size < 0 ? "считаю…" : FormatSize(_size);
-    public string Meta => GameCount > 0 ? $"{SizeText}, игр: {GameCount}" : SizeText;
+    public string SubLine => GameCount > 0 ? $"{ModeLabel}, игр: {GameCount}" : ModeLabel;
 
     public TileStatus Status { get => _status; set { Set(ref _status, value); Raise(nameof(StatusLabel)); Raise(nameof(Ticks)); } }
     public string StatusLabel => Status switch

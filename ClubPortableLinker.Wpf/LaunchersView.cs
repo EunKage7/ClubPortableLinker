@@ -5,13 +5,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-// «Лаунчеры на ПК» в новом окне: какие известные лаунчеры стоят на этом ПК, какой режим им
+// «Лаунчеры на ПК»: какие известные лаунчеры стоят на этом ПК, какой режим им
 // нужен (не нужен / только reg / полный) и почему, плюс вопрос «стоят ли лаунчеры в образе C:»,
 // от которого режим зависит. Портирование найденного лаунчера уходит в мастер: он сам ещё раз
 // решает режим, спрашивает подтверждение на непроверенном «не нужен» и собирает пакет.
 public sealed class LaunchersView : UserControl
 {
-    private readonly LinkerSettings _settings = LinkerSettings.Load();
+    private readonly LinkerSettings _settings = LinkerSettings.Shared;
     private readonly StackPanel _rows = CreateRows();
     private readonly TextBox _filter = new();
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
@@ -63,7 +63,7 @@ public sealed class LaunchersView : UserControl
         var choices = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         foreach (var (value, label) in new[] { (InImageAnswer.Yes, "Да, в образе"), (InImageAnswer.No, "Нет, ставятся отдельно"), (InImageAnswer.Unknown, "Не знаю") })
         {
-            var button = new Button { Content = label, Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
+            var button = new Button { Content = label, Style = Res<Style>("Ghost"), Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
             var v = value;
             button.Click += (_, _) => SetInImage(v);
             choices.Children.Add(button);
@@ -108,6 +108,8 @@ public sealed class LaunchersView : UserControl
     {
         if (!_scanned) await ScanAsync();
     }
+
+    public void FocusSearch() => _filter.Focus();
 
     // Для снимка окна: раскрыть подробности лаунчера без мыши.
     internal void ExpandForShot(string name)
@@ -191,7 +193,7 @@ public sealed class LaunchersView : UserControl
         var current = InImage;
         foreach (var (value, button) in _inImage)
         {
-            button.Style = Res<Style>(value == current ? "Primary" : "Ghost");
+            Ui.PaintSegment(button, value == current);
         }
     }
 
@@ -216,7 +218,7 @@ public sealed class LaunchersView : UserControl
     private static Grid Columns()
     {
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(212) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 90 });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
         // Кнопки у строк разные (у портабельных их три), а колонки должны стоять ровно:
@@ -251,7 +253,7 @@ public sealed class LaunchersView : UserControl
         System.Windows.Automation.AutomationProperties.SetName(toggle, "Подробнее: " + name);
         toggle.Click += (_, _) => { if (!_open.Add(name)) _open.Remove(name); Render(); };
         nameBox.Children.Add(toggle);
-        nameBox.Children.Add(new TextBlock { Text = s.Launcher.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150, ToolTip = s.Launcher.Name });
+        nameBox.Children.Add(new TextBlock { Text = s.Launcher.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 184, ToolTip = s.Launcher.Name });
         var path = new TextBlock
         {
             Text = s.Installed ? s.Folder : "не найден в типовых папках",
@@ -300,7 +302,7 @@ public sealed class LaunchersView : UserControl
 
             actions.Children.Add(Small(portable ? "Проверить" : "Собрать",
                 portable ? "Проверить пакет: мастер найдёт пакет этого лаунчера, проверит его и отрепетирует чистый ПК" : "Найти и собрать: мастер решит режим, соберёт пакет, проверит и отрепетирует чистый ПК",
-                () => PortRequested?.Invoke(folder), primary: !portable));
+                () => PortRequested?.Invoke(folder)));
         }
         else
         {
@@ -387,9 +389,9 @@ public sealed class LaunchersView : UserControl
         return box;
     }
 
-    private static Button Small(string text, string tip, Action click, bool primary = false)
+    private static Button Small(string text, string tip, Action click)
     {
-        var b = new Button { Content = text, Style = Res<Style>(primary ? "Primary" : "Ghost"), Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(6, 0, 0, 0), ToolTip = tip };
+        var b = new Button { Content = text, Style = Res<Style>("Ghost"), Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(6, 0, 0, 0), ToolTip = tip };
         b.Click += (_, _) => click();
         return b;
     }

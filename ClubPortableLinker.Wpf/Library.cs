@@ -5,7 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows.Threading;
 
-// Данные библиотеки для нового окна. Вся работа с диском — в фоне, в UI только присваивания.
+// Данные библиотеки. Вся работа с диском — в фоне, в UI только присваивания.
 // Никакой записи: скан, чтение манифестов, размеры и PackageVerifier — read-only.
 public sealed class Library
 {
@@ -14,7 +14,9 @@ public sealed class Library
 
     public Library(Dispatcher ui) => _ui = ui;
 
-    public LinkerSettings Settings { get; } = LinkerSettings.Load();
+    private string _lastRoots = "";
+
+    public LinkerSettings Settings { get; } = LinkerSettings.Shared;
     public ObservableCollection<PackageItem> Items { get; } = [];
     public bool Truncated { get; private set; }
 
@@ -26,7 +28,11 @@ public sealed class Library
         var roots = PackageCatalog.OperatorRoots(Settings);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var (found, truncated) = await Task.Run(() => PackageCatalog.FindDetailed(roots));
-        Log?.Invoke($"Скан {roots.Count} папок занял {watch.Elapsed.TotalSeconds:0.0} с: {string.Join(", ", roots)}");
+        var where = string.Join(", ", roots);
+        // Скан идёт после каждой операции: в журнал — только когда в нём есть новость.
+        var news = where != _lastRoots || found.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Items.Count || truncated;
+        _lastRoots = where;
+        if (news) Log?.Invoke($"Скан {roots.Count} папок занял {watch.Elapsed.TotalSeconds:0.0} с: {where}");
         Truncated = truncated;
         Items.Clear();
         foreach (var path in found.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => Path.GetFileName(p.TrimEnd('\\')), StringComparer.CurrentCultureIgnoreCase))
@@ -36,13 +42,13 @@ public sealed class Library
             Items.Add(item);
         }
 
-        Log?.Invoke($"Найдено пакетов: {Items.Count}" + (truncated ? " (скан оборван по лимиту папок, показаны не все)" : ""));
+        if (news) Log?.Invoke($"Найдено пакетов: {Items.Count}" + (truncated ? " (скан оборван по лимиту папок, показаны не все)" : ""));
         Changed?.Invoke();
         _ = Task.Run(() => LoadManifests(Items.ToList()));
         StartSizeScan(Items.ToList());
     }
 
-    // Последняя проверка из настроек (её же пишет старое окно) — чтобы статус был сразу.
+    // Последняя проверка из настроек — чтобы статус был сразу.
     private void ApplyMark(PackageItem item)
     {
         var key = Path.GetFullPath(item.Path).TrimEnd('\\');
@@ -108,7 +114,7 @@ public sealed class Library
 
     // Размеры по одному и в фоне. Junction и симлинки НЕ обходим: внутри них данные другого
     // места (часто — соседнего пакета), их счёт дал бы двойной размер, а обход мог бы уйти
-    // в петлю. Тот же принцип, что у MeasureFolder в старом окне.
+    // в петлю.
     private void StartSizeScan(List<PackageItem> items)
     {
         _sizeScan?.Cancel();

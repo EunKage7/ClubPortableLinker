@@ -4,13 +4,11 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -39,6 +37,12 @@ public partial class MainWindow : Window
     private readonly MaintenanceView _maintenance;
     private readonly GamesView _games;
     private readonly PackageCard _card;
+    private readonly Comets _comets;
+    private readonly DispatcherTimer _diskTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private bool _diskMissing, _diskChecking, _keepPlace;
+    private DateTime _operationStarted, _operationEnded;
+    private JournalEntry? _operationError;
+    private string? _operation;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -71,7 +75,7 @@ public partial class MainWindow : Window
         _create = new CreateView(_wizard);
         _create.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
         _create.OpenInApply += OpenInApply;
-        _create.PackageBuilt += async folder => { await RescanAsync(); OpenInApply(folder); };
+        _create.PackageBuilt += async folder => { _lib.Settings.RememberPackage(folder); await RescanAsync(); OpenInApply(folder); };
         CreateHost.Content = _create;
         _apply = new ApplyView();
         _apply.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
@@ -95,7 +99,7 @@ public partial class MainWindow : Window
         GamesHost.Content = _games;
         _card = new PackageCard(_lib);
         _card.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
-        _card.CloseRequested += CloseDrawer;
+        _card.CloseRequested += () => CloseDrawer();
         DrawerContent.Content = _card;
         Closing += OnClosingWindow;
 
@@ -104,20 +108,129 @@ public partial class MainWindow : Window
         ShowAdminState();
         PortButton.BorderBrush = BeamBrush(3.2);
         ZakatBeam.Background = BeamBrush(7);
-        SourceInitialized += (_, _) => UseDarkTitleBar();
+        DarkFrame.Attach(this);
+        // Кометы — в верхней половине неба, за содержимым (Stars лежит под всеми панелями).
+        _comets = new Comets(Stars, () => new Size(Math.Max(ActualWidth, 800), Math.Max(ActualHeight * 0.5, 300)));
+        About.EffectsToggled += (_, on) => SetEffects(on);
         Loaded += async (_, _) =>
         {
             Starfield.Fill(Stars, 70, Math.Max(ActualWidth, 1440), Math.Max(ActualHeight, 920), seed: 4);
+            _comets.Start();
             NavSun.Rise(0, 1, 1400, 300);
             await RescanAsync();
             _firstScan.TrySetResult();
+            await CheckDiskAsync();
+            _diskTimer.Start();
         };
         KeyDown += OnKeyDown;
+        _log.Added += OnJournalAdded;
+        OperationGate.Changed += OnOperationChanged;
+        _diskTimer.Tick += async (_, _) => await CheckDiskAsync();
         ZakatButton.MouseEnter += (_, _) => { NavSun.Rise(NavSun.Lift, 1.18, 500); ZakatHint.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD3, 0xA1)); };
         ZakatButton.MouseLeave += (_, _) => { NavSun.Rise(NavSun.Lift, 1, 500); ZakatHint.Foreground = (Brush)FindResource("Mist"); };
     }
 
+    private async Task ShowBannerForShotAsync()
+    {
+        await Task.Delay(1500);
+        DiskBanner.Visibility = Visibility.Visible;
+    }
+
     // ───────────── оболочка ─────────────
+
+    // Место окна между запусками. Снимок окна (--wpf-shot) сюда не заходит и ничего не пишет.
+    internal void UseSavedPlace()
+    {
+        _keepPlace = true;
+        WindowPlace.Restore(this, _lib.Settings);
+    }
+
+    // Ошибка из любого раздела видна сразу, а не только в «Журнале»: с первым шагом, что делать.
+    // Во время операции ошибки копятся и дают одно уведомление в конце: провал сборки пишет в
+    // журнал несколько строк подряд, и три карточки об одном и том же только мешали.
+    private void OnJournalAdded(JournalEntry entry)
+    {
+        if (entry.Kind != JournalKind.Error || entry.Depth > 0) return;
+        if (OperationGate.Busy) _operationError ??= entry;
+        else if (_section != "journal" && DateTime.UtcNow - _operationEnded > TimeSpan.FromSeconds(3)) ShowErrorToast(entry);
+    }
+
+    private void ShowErrorToast(JournalEntry entry)
+    {
+        var guide = entry.HintSection;
+        if (guide is not null) Toast.Show(entry.Text, entry.Hint, "Rose", "Что делать", () => { if (CloseDrawer()) OpenGuide(guide); }, 14);
+        else Toast.Show(entry.Text, null, "Rose", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); }, 14);
+    }
+
+    // Операция закончилась: ошибка — сразу, успех — только у долгих (их бросают и уходят в другой раздел).
+    private void OnOperationChanged()
+    {
+        if (OperationGate.Busy)
+        {
+            (_operation, _operationStarted, _operationError) = (OperationGate.What, DateTime.UtcNow, null);
+            return;
+        }
+
+        if (_operation is null) return;
+        var (what, error) = (_operation, _operationError);
+        var isLong = DateTime.UtcNow - _operationStarted > TimeSpan.FromSeconds(10);
+        (_operation, _operationError, _operationEnded) = (null, null, DateTime.UtcNow);
+        if (_section == "journal") return;
+        if (error is not null) ShowErrorToast(error);
+        else if (isLong) Toast.Show("Закончил: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); });
+    }
+
+    private async Task CheckDiskAsync()
+    {
+        if (_diskChecking) return;
+        _diskChecking = true;
+        try
+        {
+            var missing = await Task.Run(() =>
+            {
+                try { return new WizardBackend().FindGamesDisk() is null; }
+                catch { return false; } // не смогли узнать — не пугаем
+            });
+            DiskBanner.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
+            var back = _diskMissing && !missing;
+            _diskMissing = missing;
+            if (back && !OperationGate.Busy) await RescanAsync();
+        }
+        finally
+        {
+            _diskChecking = false;
+        }
+    }
+
+    private async void DiskRetry_Click(object sender, RoutedEventArgs e)
+    {
+        DiskRetry.IsEnabled = false;
+        await CheckDiskAsync();
+        DiskRetry.IsEnabled = true;
+    }
+
+    // Перетащить можно на любое место окна: готовый пакет открывается в «Применить», папка
+    // программы или установщик — в «Создать пакет».
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
+        e.Handled = true;
+        if (!CloseDrawer()) return;
+        if (Directory.Exists(files[0]) && ConfigStore.HasHiddenManifest(files[0]))
+        {
+            OpenInApply(files[0]);
+            return;
+        }
+
+        ShowSection("create");
+        _create.Accept(files[0]);
+    }
 
     private void BuildNav()
     {
@@ -133,6 +246,7 @@ public partial class MainWindow : Window
             dock.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { path, text } });
             var button = new Button { Style = (Style)FindResource("Bare"), Height = 43, Margin = new Thickness(0, 0, 0, 4), Content = dock, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             AutomationPropertiesHelper.SetName(button, label);
+            button.ToolTip = $"Ctrl+{_nav.Count + 1}";
             var k = key;
             button.Click += (_, _) => ShowSection(k);
             NavList.Children.Add(button);
@@ -201,6 +315,7 @@ public partial class MainWindow : Window
         if (admin) return;
         AdminDot.Fill = (Brush)FindResource("Rose");
         AdminText.Text = "Без прав администратора";
+        AdminText.Foreground = (Brush)FindResource("Rose");
         AdminChip.ToolTip = "Проверять пакеты можно и так. Применять, собирать и переносить — только из окна, запущенного от имени администратора.";
     }
 
@@ -225,25 +340,6 @@ public partial class MainWindow : Window
         return brush;
     }
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-
-    // Тёмная системная рамка окна (Windows 10 2004+ / 11). Своя рамка не рисуется: снап,
-    // доступность и масштаб остаются системными.
-    private void UseDarkTitleBar()
-    {
-        try
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            var on = 1;
-            if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int));
-        }
-        catch
-        {
-            // старая Windows — останется светлая рамка, не страшно
-        }
-    }
-
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -253,12 +349,52 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.F1)
         {
-            Help_Click(this, new RoutedEventArgs());
+            if (CloseDrawer()) Help_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F5 && _section == "library" && !_scanning)
+        {
+            _ = RescanAsync();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (Shortcut(e.Key) is not { } target) return;
+            if (target == "search") FocusSearch();
+            else Go(target);
             e.Handled = true;
         }
     }
 
-    // Справка — раздел нового окна (GUIDE.md + «Если что-то пошло не так»), а не окно старого.
+    // Ctrl+клавиша → раздел или «search». Key — физическая клавиша, раскладка (рус/англ) не важна.
+    internal static string? Shortcut(Key key)
+    {
+        var number = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : key is >= Key.NumPad1 and <= Key.NumPad9 ? key - Key.NumPad1 : -1;
+        if (number >= 0 && number < NavDefs.Length) return NavDefs[number].Key;
+        return key switch { Key.J => "journal", Key.F => "search", _ => null };
+    }
+
+    private void Go(string section)
+    {
+        AboutHost.Visibility = Visibility.Collapsed;
+        if (CloseDrawer()) ShowSection(section);
+    }
+
+    // Ctrl+F: поиск того раздела, где стоишь; в разделах без поиска — по пакетам.
+    private void FocusSearch()
+    {
+        if (_section == "journal") _journal.FocusSearch();
+        else if (_section == "launchers") _launchers.FocusSearch();
+        else if (_section == "guide" && GuideHost.Content is GuideView guide) guide.FocusSearch();
+        else
+        {
+            Go("library");
+            Search.Focus();
+            Search.SelectAll();
+        }
+    }
+
+    // Справка — раздел окна: GUIDE.md + «Если что-то пошло не так».
     private void Help_Click(object sender, RoutedEventArgs e) => OpenGuide();
 
     internal void OpenGuide(string? section = null)
@@ -280,7 +416,7 @@ public partial class MainWindow : Window
     // Пакет из сборки, перетаскивания или карточки — в «Применить / Проверить».
     internal void OpenInApply(string folder)
     {
-        CloseDrawer();
+        if (!CloseDrawer()) return;
         ShowSection("apply");
         _apply.Open(folder);
     }
@@ -293,28 +429,57 @@ public partial class MainWindow : Window
         {
             _log.Add($"[{DateTime.Now:HH:mm:ss}] Мастер: {report.Summary}");
             // Новый пакет должен сразу появиться плиткой в библиотеке.
-            if (report.PackageFolder is not null) await RescanAsync();
+            if (report.PackageFolder is not null) _lib.Settings.RememberPackage(report.PackageFolder);
+            if (_closeAfterWizard)
+            {
+                Close();
+                return;
+            }
+
+            if (report.PackageFolder is null) return;
+            await RescanAsync();
         };
         return wizard;
     }
 
-    // Закрытие окна посреди мастера: спросить, остановить между этапами.
+    // Ждём конца этапа мастера, чтобы закрыться (см. OnClosingWindow).
+    private bool _closeAfterWizard;
+
+    // Порядок важен: сначала всё, на что можно ответить «Вернуться», и только потом остановка
+    // мастера — её уже не отменить.
     private void OnClosingWindow(object? sender, CancelEventArgs e)
     {
-        if (!_wizard.ConfirmStop())
-        {
-            e.Cancel = true;
-            return;
-        }
-
         // Сборка, применение, откат или ZIP идут в фоне: закрытие оборвало бы перенос на
-        // середине (данные между старым путём и пакетом, ссылки ещё нет). Мастер уже спрошен выше.
+        // середине (данные между старым путём и пакетом, ссылки ещё нет).
         if (OperationGate.Busy && !_wizard.IsBusy)
         {
             e.Cancel = true;
             Ui.Tell(this, "Идёт работа — закрывать нельзя",
                 $"Сейчас выполняется: {OperationGate.What}\n\nЗакрытие окна прервёт операцию на середине — данные могут остаться между старым путём и пакетом. Дождись строки «Готово» в журнале.");
+            return;
         }
+
+        if (!_closeAfterWizard && (_games.HasUnsavedChecks || _card.HasUnsavedGames) && !Ui.Confirm(this, "Галочки игр не сохранены",
+                "Ты поменял, какие игры включены в пакет, но не нажал «Сохранить галочки». Закрыть без сохранения?", "Закрыть", "Вернуться"))
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (_wizard.IsBusy)
+        {
+            e.Cancel = true;
+            // Мастер мог закончить, пока висел вопрос: тогда Finished уже прошёл, закрываемся сами.
+            if (_wizard.ConfirmStop())
+            {
+                _closeAfterWizard = true;
+                if (!_wizard.IsBusy) _ = Dispatcher.BeginInvoke(Close);
+            }
+
+            return;
+        }
+
+        if (_keepPlace) WindowPlace.Save(this, _lib.Settings);
     }
 
     // Для снимка окна: открыть карточку первого пакета или визитку без мыши.
@@ -332,7 +497,9 @@ public partial class MainWindow : Window
         else if (what.StartsWith("launchers-open:", StringComparison.Ordinal)) { ShowSection("launchers"); _launchers.ExpandForShot(what["launchers-open:".Length..]); }
         else if (what == "guide") OpenGuide();
         else if (what is "folder" or "installer") { ShowSection("create"); _create.Prepare(null, what); }
-        else if (what == "apply-first" && _lib.Items.FirstOrDefault() is { } pkg) OpenInApply(pkg.Path);    }
+        else if (what == "apply-first" && _lib.Items.FirstOrDefault() is { } pkg) OpenInApply(pkg.Path);
+        else if (what == "toast") { ShowSection("library"); _log.Add("✖ ОШИБКА: Access is denied (проверка уведомления)"); _ = ShowBannerForShotAsync(); }
+    }
 
     private void Zakat_Click(object sender, RoutedEventArgs e)
     {
@@ -342,11 +509,64 @@ public partial class MainWindow : Window
 
     private void About_CloseRequested(object? sender, EventArgs e) => AboutHost.Visibility = Visibility.Collapsed;
 
+    // «Эффекты» из визитки: запомнить выбор и сразу перерисовать декор. Анимации, которые уже
+    // доиграли (появление плиток и т.п.), не трогаем — следующие просто идут без движения.
+    private void SetEffects(bool on)
+    {
+        Motion.On = on;
+        _lib.Settings.Effects = on;
+        _lib.Settings.Save();
+        if (_lib.Settings.LastSaveError is not null)
+        {
+            _log.Add($"[{DateTime.Now:HH:mm:ss}] ✖ Выбор «Эффекты» не сохранён: {_lib.Settings.LastSaveError}");
+        }
+        else
+        {
+            _log.Add($"[{DateTime.Now:HH:mm:ss}] Эффекты окна {(on ? "включены" : "выключены")}.");
+        }
+
+        Stars.Children.Clear();
+        Starfield.Fill(Stars, 70, Math.Max(ActualWidth, 1440), Math.Max(ActualHeight, 920), seed: 4);
+        _comets.Start();
+        PortButton.BorderBrush = BeamBrush(3.2);
+        ZakatBeam.Background = BeamBrush(7);
+        NavSun.Rise(NavSun.Lift, 1, 1);
+        About.RefreshEffects();
+    }
+
     private void AboutBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => AboutHost.Visibility = Visibility.Collapsed;
 
     // ───────────── библиотека ─────────────
 
+    private bool _scanning, _scanAgain;
+
+    // Скан просят и сборка, и мастер, и обслуживание: два разом перемешали бы список. Просьба
+    // во время скана — ещё один проход после него.
     private async Task RescanAsync()
+    {
+        if (_scanning)
+        {
+            _scanAgain = true;
+            return;
+        }
+
+        _scanning = true;
+        try
+        {
+            do
+            {
+                _scanAgain = false;
+                await ScanOnceAsync();
+            }
+            while (_scanAgain);
+        }
+        finally
+        {
+            _scanning = false;
+        }
+    }
+
+    private async Task ScanOnceAsync()
     {
         EmptyText.Visibility = Visibility.Collapsed;
         LibTitle.Text = "Пакеты";
@@ -425,8 +645,7 @@ public partial class MainWindow : Window
         foreach (var (key, button, _) in _chips)
         {
             var on = key == _filter;
-            button.Background = on ? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) : Brushes.Transparent;
-            button.BorderBrush = on ? new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x60)) : (Brush)FindResource("Line");
+            Ui.PaintSegment(button, on);
         }
     }
 
@@ -501,13 +720,14 @@ public partial class MainWindow : Window
         var drive = _lib.Items.Select(i => Path.GetPathRoot(i.Path)).Where(r => !string.IsNullOrEmpty(r))
             .GroupBy(r => r!, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
         var pending = _lib.Items.Count(i => i.SizeBytes < 0);
-        var sub = $"занимают {Plural(_lib.Items.Count, "пакет", "пакета", "пакетов")}";
+        var roots = _lib.Items.Select(i => Path.GetPathRoot(i.Path)?.TrimEnd('\\')).Where(r => !string.IsNullOrEmpty(r)).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
+        var sub = $"в {Plural(_lib.Items.Count, "пакете", "пакетах", "пакетах")}" + (roots.Count > 1 ? $" на дисках {string.Join(", ", roots)}" : roots.Count == 1 ? $" на диске {roots[0]}" : "");
         try
         {
             if (drive is not null)
             {
                 var info = new DriveInfo(drive);
-                if (info.IsReady) sub += $" на диске {drive.TrimEnd('\\')}, свободно {PackageItem.FormatSize(info.AvailableFreeSpace)} из {PackageItem.FormatSize(info.TotalSize)}";
+                if (info.IsReady) sub += $", свободно на {drive.TrimEnd('\\')} {PackageItem.FormatSize(info.AvailableFreeSpace)} из {PackageItem.FormatSize(info.TotalSize)}";
             }
         }
         catch
@@ -702,14 +922,32 @@ public partial class MainWindow : Window
         Drawer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
     }
 
-    private void CloseDrawer()
+    // false — карточка осталась открытой: сохраняет галочки или оператор передумал.
+    private bool CloseDrawer()
     {
+        if (DrawerHost.Visibility != Visibility.Visible) return true;
+        if (_card.HasUnsavedGames && OperationGate.Busy)
+        {
+            // Сохранить поверх идущей операции нельзя, а молча выбросить галочки — тем более.
+            if (!Ui.Confirm(this, "Галочки не сохранены",
+                    "Ты поменял, какие игры включены в пакет, а сейчас идёт другая операция — сохранить можно после неё. Закрыть карточку без сохранения?", "Закрыть", "Вернуться")) return false;
+        }
+        else if (_card.HasUnsavedGames && Ui.Confirm(this, "Галочки не сохранены",
+                "Ты поменял, какие игры включены в пакет. Сохранить?", "Сохранить", "Не сохранять", defaultYes: true))
+        {
+            // Карточка остаётся открытой: видно, чем кончилось сохранение.
+            _ = _card.SaveGamesAsync();
+            return false;
+        }
+
+        _card.DropUnsavedGames();
         // Операция в карточке идёт в фоне и закончится сама; карточку можно закрыть,
         // вывод останется в «Журнале».
         _card.HandleEscape();
         DrawerHost.Visibility = Visibility.Collapsed;
         if (_selected is not null) _selected.PropertyChanged -= SelectedChanged;
         _selected = null;
+        return true;
     }
 
     // Манифест и размер дочитываются в фоне: карточка обновляется, пока открыта.

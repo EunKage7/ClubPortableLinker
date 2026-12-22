@@ -150,7 +150,7 @@ public static partial class Cli
                 return prompt.DefaultAction;
             }
 
-            return Form1.ShowWizardPrompt(null, prompt);
+            return Wpf.CliPrompt.Ask(prompt);
         }
     }
 }

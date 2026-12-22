@@ -65,6 +65,10 @@ public sealed record WizardPrompt(
     int? TimeoutSeconds = null)
 {
     public string DefaultAction => Actions.FirstOrDefault(a => a.IsDefault)?.Id ?? Actions[0].Id;
+
+    // Окно закрыли крестиком или показать его некому. Есть «Отмена» — это отмена: крестик на
+    // «Закрыть программы и перенести?» не согласие. Нет — действие по умолчанию.
+    public string DismissAction => Actions.Any(a => a.Id == "cancel") ? "cancel" : DefaultAction;
 }
 
 // Поломка этапа: что случилось, как чинить и, если можно, готовая команда починки.

@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-// «Создать пакет» в новом окне: всё, что было на вкладке ① старого окна, без перехода в него.
+// «Создать пакет»: мастер, сборка уже установленной программы и сборка через установщик.
 //  • Мастер — «нажал и забыл» (WizardView).
 //  • Уже установлено — программа стоит на C:, линкер сам находит её папки и реестр (--auto-folder).
 //  • Через установщик — снимок до, установка, снимок после, сборка из разницы. Без установщика —
@@ -88,6 +88,9 @@ public sealed class CreateView : UserControl
         DockPanel.SetDock(segs, Dock.Top);
         root.Children.Add(segs);
 
+        DockPanel.SetDock(_wizard.SourceCard, Dock.Top);
+        root.Children.Add(_wizard.SourceCard);
+
         // ── что и куда ──
         var target = new Grid();
         target.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
@@ -102,7 +105,7 @@ public sealed class CreateView : UserControl
         Grid.SetColumn(destRow, 2);
         target.Children.Add(nameRow);
         target.Children.Add(destRow);
-        var targetCard = Ui.Card(new StackPanel { Children = { Ui.Caption("Что и куда собираем"), target } });
+        var targetCard = Ui.Card(new StackPanel { Children = { Ui.Caption("Название и папка"), target } });
         DockPanel.SetDock(targetCard, Dock.Top);
         root.Children.Add(targetCard);
         _name.TextChanged += (_, _) => OnNameChanged();
@@ -119,7 +122,7 @@ public sealed class CreateView : UserControl
 
         AllowDrop = true;
         DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files) Accept(files[0]); };
+        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files) { e.Handled = true; Accept(files[0]); } };
 
         OperationGate.Changed += UpdateGates;
         Loaded += (_, _) =>
@@ -224,12 +227,10 @@ public sealed class CreateView : UserControl
         _mode = mode;
         foreach (var (key, button) in _modes)
         {
-            var on = key == mode;
-            button.Background = on ? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) : Brushes.Transparent;
-            button.BorderBrush = on ? new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x60)) : Ui.Brush("Line");
-            button.Foreground = on ? Brushes.White : Ui.Brush("Soft");
+            Ui.PaintSegment(button, key == mode);
         }
 
+        _wizard.SourceCard.Visibility = mode == "wizard" ? Visibility.Visible : Visibility.Collapsed;
         _wizard.Visibility = mode == "wizard" ? Visibility.Visible : Visibility.Collapsed;
         _manual.Visibility = mode == "wizard" ? Visibility.Collapsed : Visibility.Visible;
         foreach (var card in _manual.Children.OfType<Border>().Where(b => b.Tag is string))
@@ -260,7 +261,7 @@ public sealed class CreateView : UserControl
             : "авто: " + auto + (PackageOps.IsOnSystemDisk(auto) ? "  (игрового диска нет!)" : "");
     }
 
-    // Как в старом окне: если «Куда собрать» оканчивается прежним именем — переименовать
+    // Если «Куда собрать» оканчивается прежним именем — переименовать
     // подпапку вслед за названием. Своё назначение оператора не трогаем.
     private void OnNameChanged()
     {
@@ -298,7 +299,7 @@ public sealed class CreateView : UserControl
     }
 
     // Перетащили файл/папку или выбрали в диалоге: папка → «Уже установлено», exe/msi → установщик.
-    private void Accept(string path)
+    internal void Accept(string path)
     {
         if (Directory.Exists(path))
         {

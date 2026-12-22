@@ -4,11 +4,11 @@
         xmlns:local="clr-namespace:ClubPortableLinker.Wpf"
         Title="Club Portable Linker" Width="1440" Height="920" MinWidth="1080" MinHeight="680"
         Background="Black" FontFamily="{StaticResource Body}" Foreground="{StaticResource Text}"
-        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" SnapsToDevicePixels="True">
+        WindowStartupLocation="CenterScreen" AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" UseLayoutRounding="True" SnapsToDevicePixels="True">
   <Window.Resources>
     <!-- Плитка пакета. Состояние = цвет + форма метки (точка / кольцо / ромб). -->
     <DataTemplate x:Key="TileTemplate" DataType="{x:Type local:PackageItem}">
-      <Button Style="{StaticResource Bare}" Width="252" Margin="0,0,14,14" Click="Tile_Click" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}">
+      <Button Style="{StaticResource Bare}" Click="Tile_Click" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}">
         <Grid x:Name="Card" Loaded="Card_Loaded" MouseMove="Card_MouseMove" MouseLeave="Card_MouseLeave" RenderTransformOrigin="0.5,0.5">
           <Grid.RenderTransform><TranslateTransform /></Grid.RenderTransform>
           <Border x:Name="Frame" CornerRadius="16" Background="{StaticResource TileBg}" BorderBrush="{StaticResource Line}" BorderThickness="1" />
@@ -28,7 +28,7 @@
               </Border>
               <StackPanel Margin="12,0,30,0" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{Binding ModeLabel}" Foreground="{StaticResource Muted}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding SubLine}" ToolTip="{Binding SubLine}" Foreground="{StaticResource Muted}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
               </StackPanel>
             </DockPanel>
             <ItemsControl ItemsSource="{Binding Ticks}" Margin="-2,16,-2,14" Focusable="False">
@@ -54,7 +54,7 @@
                   <TextBlock x:Name="PillText" Text="{Binding StatusLabel}" FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0" />
                 </StackPanel>
               </Border>
-              <TextBlock Text="{Binding Meta}" Foreground="{StaticResource Muted}" FontSize="12.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Meta}" />
+              <TextBlock Text="{Binding SizeText}" Foreground="{StaticResource Muted}" FontSize="12.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" />
             </DockPanel>
           </StackPanel>
           <!-- Папка пакета в Проводнике прямо с плитки, без открытия карточки. -->
@@ -141,7 +141,7 @@
               </Canvas>
             </Viewbox>
             <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-              <TextBlock Text="Club Portable Linker" FontFamily="{StaticResource Display}" FontSize="17" />
+              <TextBlock Text="Club Portable Linker" FontWeight="SemiBold" FontSize="16" />
               <TextBlock Text="Сборщик портабл-пакетов" Foreground="{StaticResource Muted}" FontSize="12.5" />
             </StackPanel>
           </StackPanel>
@@ -161,6 +161,17 @@
                 <TextBlock Text="Портировать программу" Foreground="#111112" FontWeight="Bold" FontSize="15" />
               </StackPanel>
             </Button>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <!-- Игрового диска не видно: пакеты живут на нём, без него половина действий не имеет смысла. -->
+      <Border x:Name="DiskBanner" DockPanel.Dock="Top" Visibility="Collapsed" Background="#1AFFB86B" BorderBrush="#66FFB86B" BorderThickness="0,0,0,1" Padding="24,10">
+        <DockPanel>
+          <Button x:Name="DiskRetry" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="Искать снова" Click="DiskRetry_Click" />
+          <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+            <TextBlock Text="Игрового диска не видно" FontWeight="SemiBold" />
+            <TextBlock Style="{StaticResource MutedText}" Text="Пакеты и игры живут на нём (D:, E: и так далее). Подключи диск, линкер проверяет сам каждые 15 секунд." />
           </StackPanel>
         </DockPanel>
       </Border>
@@ -186,7 +197,7 @@
                   </Border.Background>
                   <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="夜 月 静 夢 影" FontFamily="{StaticResource Kana}" FontSize="10" Foreground="{StaticResource Mist}" HorizontalAlignment="Center" />
-                    <local:StripedSun x:Name="NavSun" Width="96" Height="40" Margin="0,8,0,0" />
+                    <local:StripedSun x:Name="NavSun" Width="96" Height="40" Margin="0,8,0,0" Drift="True" />
                     <Rectangle Height="1" Width="120" Fill="#99E8E8EC" />
                     <TextBlock Text="Z  A  K  A  T" FontFamily="{StaticResource Display}" FontSize="17" Foreground="{StaticResource Silver}" HorizontalAlignment="Center" Margin="0,8,0,0" />
                     <TextBlock Text="銀の影 · ꜱɪʟᴠᴇʀ ꜱʜᴀᴅᴏᴡ" FontFamily="{StaticResource Kana}" FontSize="9.5" Foreground="{StaticResource Mist}" HorizontalAlignment="Center" Margin="0,4,0,0" />
@@ -220,7 +231,7 @@
                 <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource LineSoft}" BorderThickness="1" CornerRadius="4" Padding="26,22">
                   <StackPanel>
                     <WrapPanel>
-                      <TextBlock x:Name="DiskBig" Text="0 ГБ" FontFamily="{StaticResource Display}" FontSize="40" Margin="0,0,18,0" />
+                      <TextBlock x:Name="DiskBig" Text="0 ГБ" FontWeight="SemiBold" FontSize="36" TextOptions.TextFormattingMode="Ideal" Margin="0,0,18,0" />
                       <TextBlock x:Name="DiskSub" Text="считаю размеры пакетов…" Foreground="{StaticResource Soft}" VerticalAlignment="Bottom" Margin="0,0,18,6" />
                       <TextBlock x:Name="SegLabel" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Bottom" Margin="0,0,0,6" />
                     </WrapPanel>
@@ -263,7 +274,7 @@
 
               <TextBlock x:Name="EmptyText" Style="{StaticResource MutedText}" Visibility="Collapsed" Margin="0,8" />
               <ItemsControl x:Name="Tiles" ItemTemplate="{StaticResource TileTemplate}" Focusable="False">
-                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><local:TilePanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               </ItemsControl>
             </StackPanel>
           </ScrollViewer>
@@ -296,6 +307,8 @@
         <ContentControl x:Name="DrawerContent" Focusable="False" />
       </Border>
     </Grid>
+
+    <local:Toasts x:Name="Toast" />
 
     <!-- Визитка -->
     <Grid x:Name="AboutHost" Visibility="Collapsed">

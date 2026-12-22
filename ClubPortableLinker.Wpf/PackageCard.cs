@@ -10,13 +10,13 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
-// Карточка пакета в новом окне: всё, что старое окно умело делать с одним пакетом, без
-// перехода туда. Три вкладки, как в концепте:
+// Карточка пакета: всё, что можно сделать с одним пакетом, без ухода из библиотеки.
+// Три вкладки:
 //   Обзор        — проверка, хватит ли пакету чистого ПК, ссылки на C:, репетиция, история;
 //   Игры и reg   — игры платформы с галочками, поиск и захват reg игр, ручное добавление игры;
-//   Все действия — безопасные (план, папки, ZIP, ярлык, Run/Stop) и необратимые (применить,
+//   Все действия — безопасные (план, папки, ZIP, ярлык, Run/Stop) и меняющие этот ПК (применить,
 //                  ссылки, реестр, Run.bat, правила профиля, вернуть на C:, починка).
-// Логика — те же вызовы движка, что у старого окна и CLI; здесь только кнопки, подтверждения
+// Логика — те же вызовы движка, что у CLI; здесь только кнопки, подтверждения
 // и вывод. Одна операция за раз: вторая кнопка во время работы ничего не запускает.
 public sealed class PackageCard : UserControl
 {
@@ -70,6 +70,10 @@ public sealed class PackageCard : UserControl
     private AppProfile? _profile;
     private string? _loadError;
     private bool _busy;
+    // Галочки игр, которые поставили, но ещё не сохранили: (сборка, игра) → включена. Отдельно от
+    // манифеста: перечитывание их не теряет, а захват reg не записывает раньше «Сохранить».
+    private readonly Dictionary<(string Profile, string Game), bool> _checks = [];
+    private Button? _save;
     private TaskCompletionSource<bool>? _answer;
 
     public PackageCard(Library lib)
@@ -167,6 +171,27 @@ public sealed class PackageCard : UserControl
 
     public bool IsBusy => _busy;
 
+    // Галочки игр сняты или поставлены, но «Сохранить галочки» ещё не нажато.
+    public bool HasUnsavedGames => _config?.Profiles.Any(HasUnsaved) == true;
+
+    private bool HasUnsaved(AppProfile p) => p.Games.Any(g => IsOn(p, g) != g.Enabled);
+
+    private bool IsOn(AppProfile p, GameModule g) => _checks.GetValueOrDefault((p.Name, g.Name), g.Enabled);
+
+    // Закрыли карточку с «Не сохранять»: возвращаем то, что записано в пакете.
+    public void DropUnsavedGames()
+    {
+        _checks.Clear();
+        PaintSave();
+    }
+
+    private void PaintSave()
+    {
+        if (_save is null) return;
+        ((TextBlock)_save.Content).Text = HasUnsavedGames ? "Сохранить галочки •" : "Сохранить галочки";
+        _save.BorderBrush = HasUnsavedGames ? Res<Brush>("Amber") : new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x37));
+    }
+
     // ───────────── открыть / обновить ─────────────
 
     public void Show(PackageItem item)
@@ -179,6 +204,7 @@ public sealed class PackageCard : UserControl
             _out.Clear();
             _outBox.Visibility = Visibility.Collapsed;
             _verdicts.Clear();
+            _checks.Clear();
             _snapshot = null;
             _gameName.Text = "";
             _gameFolder.Text = "";
@@ -226,6 +252,8 @@ public sealed class PackageCard : UserControl
         {
             _loadError = ex.Message;
         }
+
+        PaintSave();
     }
 
     public void Refresh()
@@ -278,8 +306,7 @@ public sealed class PackageCard : UserControl
         {
             var on = ReferenceEquals(p, _profile);
             var chip = new Button { Content = p.Name, Style = Res<Style>("Ghost"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 6, 6) };
-            chip.Background = on ? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) : Brushes.Transparent;
-            chip.BorderBrush = on ? new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x60)) : Res<Brush>("Line");
+            Ui.PaintSegment(chip, on);
             var pick = p;
             chip.Click += (_, _) => { _profile = pick; _verdicts.Clear(); Refresh(); };
             _variants.Children.Add(chip);
@@ -451,6 +478,8 @@ public sealed class PackageCard : UserControl
         HistoryOperations.SourceMerged => "данные слиты с пакетом",
         HistoryOperations.SourceBackedUp => "старые данные отложены в резерв",
         HistoryOperations.RegistryImported => "реестр импортирован",
+        HistoryOperations.DrillStarted => "начата репетиция",
+        HistoryOperations.DrillFinished => "репетиция закончена",
         HistoryOperations.RestoreStarted => "начат возврат на C:",
         _ => op.Replace('_', ' ')
     };
@@ -492,7 +521,7 @@ public sealed class PackageCard : UserControl
         p.Children.Add(Caption("Игры в пакете"));
         p.Children.Add(_games);
         p.Children.Add(Grid2(
-            Act("Сохранить галочки", "Записать, какие игры включены в сборку, и пересобрать Run.bat: выключенная игра не импортирует свой reg.", SaveGamesAsync),
+            _save = Act("Сохранить галочки", "Записать, какие игры включены в сборку, и пересобрать Run.bat: выключенная игра не импортирует свой reg.", SaveGamesAsync),
             Act("Папка reg игр", "Открыть папку с reg-файлами игр пакета. Туда можно положить свой .reg (только из своих пакетов).", OpenGameRegFolder)));
 
         p.Children.Add(Caption("Добавить игру вручную"));
@@ -533,11 +562,11 @@ public sealed class PackageCard : UserControl
             var folder = game.Links.FirstOrDefault()?.Source ?? "";
             var reg = game.RegistryFiles.FirstOrDefault();
             var has = _verdicts.TryGetValue(game.Name, out var verdict);
-            var box = new CheckBox { IsChecked = game.Enabled, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 10, 0), ToolTip = "Включить игру в сборку (после — «Сохранить галочки»)" };
+            var box = new CheckBox { IsChecked = IsOn(_profile!, game), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 10, 0), ToolTip = "Включить игру в сборку (после — «Сохранить галочки»)" };
             System.Windows.Automation.AutomationProperties.SetName(box, "Включить " + game.Name);
-            var g = game;
-            box.Checked += (_, _) => g.Enabled = true;
-            box.Unchecked += (_, _) => g.Enabled = false;
+            var key = (_profile!.Name, game.Name);
+            box.Checked += (_, _) => { _checks[key] = true; PaintSave(); };
+            box.Unchecked += (_, _) => { _checks[key] = false; PaintSave(); };
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = game.Name, FontWeight = FontWeights.SemiBold, Foreground = string.IsNullOrWhiteSpace(reg) ? Res<Brush>("Rose") : Res<Brush>("Text") });
             if (folder.Length > 0) text.Children.Add(new TextBlock { Text = folder, Style = Res<Style>("PathText") });
@@ -576,7 +605,7 @@ public sealed class PackageCard : UserControl
             Say($"{(!c.VisibleOnClient ? "✖" : c.InstallDirKnown ? "✔" : "?")} {c.Game.Name} — {c.Verdict}");
             if (!profile.Games.Any(x => x.Name.Equals(c.Game.Name, StringComparison.OrdinalIgnoreCase)))
             {
-                // Как в старом окне: найденная, но не захваченная игра появляется выключенной,
+                // Найденная, но не захваченная игра появляется выключенной,
                 // чтобы её было видно. В манифест она попадёт только после захвата/сохранения.
                 profile.Games.Add(new GameModule { Name = c.Game.Name, Enabled = false });
             }
@@ -613,7 +642,7 @@ public sealed class PackageCard : UserControl
         if (added > 0) await ScanGamesAsync();
     }
 
-    private async Task SaveGamesAsync()
+    internal async Task SaveGamesAsync()
     {
         if (!RequireProfile(out var profile) || _config is not { } config) return;
         if (profile.Games.Count == 0)
@@ -622,16 +651,34 @@ public sealed class PackageCard : UserControl
             return;
         }
 
+        // Галочки могли поменять в нескольких сборках пакета — сохраняем все разом.
+        var changed = config.Profiles.Where(HasUnsaved).DefaultIfEmpty(profile).ToList();
+        var states = config.Profiles.SelectMany(p => p.Games.Select(g => (Game: g, On: IsOn(p, g)))).ToList();
         var (ok, done) = await RunOp("Сохраняю игры и пересобираю Run.bat", log =>
         {
+            foreach (var (g, on) in states) g.Enabled = on;
             ConfigStore.SavePackage(profile.ConfigDirectory, config);
-            var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+            var success = true;
+            foreach (var p in changed)
+            {
+                // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
+                GameRegistryToggle.Apply(p, log);
+                success &= PortableEngine.Execute(p, new ExecutionOptions(true, OperationMode.Batches), log).Success;
+            }
+
             // Манифест и Run.bat поменяли мы сами — перепечатываем контроль, иначе проверка
-            // справедливо скажет «целостность нарушена» (старое окно здесь пакет ломало).
-            if (res.Success) PackageIntegrity.Write(PathTokens.Expand(profile.PortableRoot, profile), log);
-            return (Enabled: profile.Games.Count(g => g.Enabled), res.Success);
+            // справедливо скажет «целостность нарушена».
+            if (success) PackageIntegrity.Write(PathTokens.Expand(profile.PortableRoot, profile), log);
+            return (Enabled: profile.Games.Count(g => g.Enabled), Success: success);
         });
-        if (!ok) return;
+        if (!ok)
+        {
+            // Не записалось — в памяти снова то, что на диске, галочки остаются «несохранёнными».
+            LoadConfig();
+            Refresh();
+            return;
+        }
+
         Say(done.Success
             ? $"✔ Игры сохранены. Включено: {done.Enabled} из {profile.Games.Count}."
             : $"⚠ Галочки записаны (включено {done.Enabled} из {profile.Games.Count}), но Run.bat пересобрать не удалось — смотри «ОШИБКА» выше. Пакет раздавать нельзя.");
@@ -679,6 +726,8 @@ public sealed class PackageCard : UserControl
         {
             var n = RegistryGameCollector.CaptureGameRegistry(item.Path, profile.Name, name, folder, snap, log);
             var fresh = ConfigStore.Load(item.Path).FindProfile(profile.Name);
+            // Захват в выключенную галочкой игру не должен тайком включить её reg.
+            GameRegistryToggle.Apply(fresh, log);
             var res = PortableEngine.Execute(fresh, new ExecutionOptions(true, OperationMode.Batches), log);
             if (!res.Success) throw new InvalidOperationException($"Reg игры захвачен (файлов: {n}), но Run.bat пересобрать не удалось — пакет раздавать нельзя.");
             PackageIntegrity.Write(item.Path, log);
@@ -732,9 +781,9 @@ public sealed class PackageCard : UserControl
             Act("Запустить (Run.bat)", "Запустить программу так же, как с ярлыка: Run.bat восстановит ссылки и реестр и откроет её.", () => RunBatch("Run.bat")),
             Act("Закрыть программу (Stop.bat)", "Корректно закрыть программу пакета. Перед переносом и применением пакета — обязательно.", () => RunBatch("Stop.bat"))));
 
-        p.Children.Add(Caption("Необратимые", "меняют диск и реестр, спросят подтверждение", danger: true));
+        p.Children.Add(Caption("Меняют этот ПК", "диск, ссылки и реестр"));
         var all = Act("Применить всё: ссылки + реестр + Run.bat", "Перенести данные в пакет, поставить junction на старые пути, импортировать reg, пересобрать Run.bat.", () => ExecuteAsync(OperationMode.All), danger: true, admin: true);
-        all.Margin = new Thickness(0, 0, 0, 8);
+        all.Margin = new Thickness(0, 8, 0, 0);
         p.Children.Add(all);
         p.Children.Add(Grid2(
             Act("Только ссылки", "Перенос данных и junction-ссылки на старые пути. Этой же кнопкой чинят пропавшие или битые ссылки.", () => ExecuteAsync(OperationMode.Links), danger: true, admin: true),
@@ -743,7 +792,7 @@ public sealed class PackageCard : UserControl
             Act("Пересобрать Run.bat", "Перегенерировать Run.bat и Stop.bat пакета. Программу не запускает.", () => ExecuteAsync(OperationMode.Batches), danger: true),
             Act("Обновить по правилам профиля", "Переприменить к пакету текущие правила лаунчера (рецепт): новые папки, ветки, службы. Сначала покажет, что изменится.", RefreshProfileAsync, danger: true, admin: true)));
         var restore = Act("Вернуть программу на C:", "Откат: снять junction и увезти данные обратно на исходные пути. Сначала покажет план.", RestoreAsync, danger: true, admin: true);
-        restore.Margin = new Thickness(0, 0, 0, 8);
+        restore.Margin = new Thickness(0, 8, 0, 0);
         p.Children.Add(restore);
 
         p.Children.Add(Caption("Починка пакета", "сначала показывают находки, меняют только после «Да»"));
@@ -986,6 +1035,14 @@ public sealed class PackageCard : UserControl
         }
 
         var name = _item?.Name ?? "";
+        // Замок общий на окно: применение из карточки не должно идти поверх мастера или
+        // обслуживания, а закрытие окна — обрывать перенос на середине.
+        if (!OperationGate.TryEnter($"{title} ({name})"))
+        {
+            Say($"⚠ Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return (false, default!);
+        }
+
         _busy = true;
         _out.Clear();
         ShowOut();
@@ -1011,6 +1068,7 @@ public sealed class PackageCard : UserControl
         finally
         {
             _busy = false;
+            OperationGate.Leave();
             _busyBox.Visibility = Visibility.Collapsed;
             PaintActions();
             if (_item is not null) _verify.IsEnabled = _item.Status != TileStatus.Busy;
@@ -1181,8 +1239,8 @@ public sealed class PackageCard : UserControl
         if (primary) b.Style = Res<Style>("Primary");
         if (danger)
         {
-            b.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, 0xFF, 0x6B, 0x81));
-            b.Foreground = Res<Brush>("Rose");
+            // Предупреждает рамка; сплошь красный текст на восьми кнопках уже ничего не выделял.
+            b.BorderBrush = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0x6B, 0x81));
         }
 
         _actions.Add((b, admin));
@@ -1191,8 +1249,8 @@ public sealed class PackageCard : UserControl
 
     private static UniformGrid Grid2(UIElement a, UIElement b)
     {
-        if (a is FrameworkElement fa) fa.Margin = new Thickness(0, 0, 4, 8);
-        if (b is FrameworkElement fb) fb.Margin = new Thickness(4, 0, 0, 8);
+        if (a is FrameworkElement fa) fa.Margin = new Thickness(0, 0, 4, 0);
+        if (b is FrameworkElement fb) fb.Margin = new Thickness(4, 0, 0, 0);
         return new UniformGrid { Columns = 2, Children = { a, b }, Margin = new Thickness(0, 8, 0, 0) };
     }
 

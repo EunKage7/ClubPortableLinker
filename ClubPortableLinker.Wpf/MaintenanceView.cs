@@ -9,8 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Shapes = System.Windows.Shapes;
 
-// «Обслуживание» в новом окне — то же, что вкладка старого окна (Form1.Maintenance*.cs) и
-// команда --serve, без перехода в старое окно:
+// «Обслуживание» — то же, что команда --serve:
 //   • «Проверить сервер»: висячие ссылки на путях Windows, конфликты путей между пакетами,
 //     проход по всем пакетам (реестр новых игр, Run.bat), находки проверки пакета;
 //   • вердикт одной фразой + три счётчика (ссылки / чужие записи / пути запускателей) с
@@ -130,7 +129,7 @@ public sealed class MaintenanceView : UserControl
         for (var i = 0; i < 5; i++) counters.ColumnDefinitions.Add(new ColumnDefinition { Width = i % 2 == 1 ? new GridLength(14) : new GridLength(1, GridUnitType.Star) });
         (string Title, string Note, string Tip, Action Show)[] defs =
         [
-            ("Ссылки на путях Windows", "висячих ссылок", "Junction на путях Windows, ведущие в никуда. Нажми — покажу список и причину.", ShowDangling),
+            ("Ссылки Windows", "висячих ссылок", "Junction на путях Windows, ведущие в никуда. Нажми — покажу список и причину.", ShowDangling),
             ("Чужие программы", "записей в пакетах", "Чужие папки и ветки реестра внутри пакетов. Нажми — покажу и предложу убрать.", ShowForeign),
             ("Пути запускателей", "сломаются после обновления", "Запускатели в версионных папках (patch\\13225). Нажми — покажу и переведу на стабильный путь.", ShowVersioned)
         ];
@@ -193,7 +192,7 @@ public sealed class MaintenanceView : UserControl
 
     private static bool IsGame(Finding f) => f.Issue.Code is "game_files_missing" or "game_path_wrong_drive";
 
-    // Коды, которые считает вкладка (как в Form1.RunMaintenance): info не в счёт — версионный
+    // Коды, которые считает вкладка (как --serve): info не в счёт — версионный
     // путь с резолвером в Run.bat проверка помечает info, он уже переживает обновление.
     private static readonly HashSet<string> CountedCodes =
     [
@@ -327,7 +326,7 @@ public sealed class MaintenanceView : UserControl
 
     private static bool IsSuperseded(PackageServiceResult item) => item.Problems.Any(p => p.StartsWith("package_superseded", StringComparison.Ordinal));
 
-    // Порядок как в старом окне: сначала то, что повторное применение НЕ лечит (чужая ветка
+    // Порядок важен: сначала то, что повторное применение НЕ лечит (чужая ветка
     // после «применить заново» снова импортируется Run.bat'ом, протухший путь тоже останется).
     private Fix FixFor(PackageServiceResult item)
     {
@@ -506,10 +505,10 @@ public sealed class MaintenanceView : UserControl
     // ───────────── починки ─────────────
 
     private bool Ask(string text, string title, bool warning = false) =>
-        MessageBox.Show(Window.GetWindow(this)!, text, title, MessageBoxButton.YesNo, warning ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        Ui.Confirm(this, (warning ? "⚠ " : "") + title, text, "Да", "Нет");
 
     private void Tell(string text, string title = "Обслуживание", bool warning = true) =>
-        MessageBox.Show(Window.GetWindow(this)!, text, title, MessageBoxButton.OK, warning ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        Ui.Tell(this, (warning ? "⚠ " : "") + title, text);
 
     private static bool IsAdmin()
     {
@@ -868,11 +867,11 @@ public sealed class MaintenanceView : UserControl
         bool turnOff;
         if (installed)
         {
-            var answer = MessageBox.Show(Window.GetWindow(this)!,
-                "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты.\n\n«Да» — выключить автоподключение.\n«Нет» — оставить и обновить список пакетов в задаче.",
-                "Автоподключение при загрузке", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
-            if (answer == MessageBoxResult.Cancel) { await RefreshClientUpAsync(); return; }
-            turnOff = answer == MessageBoxResult.Yes;
+            var answer = PromptWindow.Ask(Window.GetWindow(this), new WizardPrompt("client-up", PromptKind.ConfirmVerdict, "Автоподключение при загрузке",
+                "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты. Можно обновить в ней список пакетов или выключить её совсем.",
+                [new PromptAction("refresh", "Обновить список", true), new PromptAction("off", "Выключить", false), new PromptAction("cancel", "Отмена", false)]), cancel: "cancel");
+            if (answer == "cancel") { await RefreshClientUpAsync(); return; }
+            turnOff = answer == "off";
         }
         else
         {
@@ -903,7 +902,8 @@ public sealed class MaintenanceView : UserControl
             return;
         }
 
-        var settings = LinkerSettings.Load();
+        var settings = LinkerSettings.Shared;
+        settings.ReloadHandEdited();
         if (!ShiftReport.TelegramConfigured(settings))
         {
             Log("Telegram для отчёта не настроен — открываю файл. Бот: ReportTelegramToken и ReportTelegramChatId в linker.settings.json.");
@@ -1012,6 +1012,12 @@ public sealed class MaintenanceView : UserControl
             return failed;
         }
 
+        if (!OperationGate.TryEnter(what.TrimEnd('…')))
+        {
+            Tell($"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.", warning: false);
+            return failed;
+        }
+
         SetBusy(what);
         try
         {
@@ -1026,6 +1032,7 @@ public sealed class MaintenanceView : UserControl
         }
         finally
         {
+            OperationGate.Leave();
             SetBusy(null);
         }
     }

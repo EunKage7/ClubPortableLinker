@@ -9,9 +9,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-// «Игры и reg» в новом окне — всё, что умела одноимённая вкладка старого окна, но без
-// «сначала откройте пакет на вкладке ②»: пакет выбирается прямо здесь (или приходит из
-// карточки пакета). Файлы игр не трогаем никогда — только их регистрацию (.reg) и манифест.
+// «Игры и reg»: какие игры видит лаунчер, какие из них увидит чистый ПК и захват их reg в пакет.
+// Пакет выбирается прямо здесь. Файлы игр не трогаем никогда — только их регистрацию (.reg) и манифест.
 //
 // Что тут есть:
 //  • игры платформы: «Найти игры» (спросить лаунчер, увидит ли их чистый ПК), «Захватить reg
@@ -47,6 +46,7 @@ public sealed class GamesView : UserControl
     private string? _autoName;
     private bool _busy;
     private UIElement? _gameHead;
+    private Button? _save;
     private int _lastAdded;
     private readonly ScrollViewer _scroll;
 
@@ -107,14 +107,28 @@ public sealed class GamesView : UserControl
         {
             var on = _path is not null && string.Equals(item.Path, _path, StringComparison.OrdinalIgnoreCase);
             // Число игр приходит из манифеста в фоне — подпись живая, а не снимок на момент показа.
-            var text = new TextBlock { Text = ChipText(item) };
-            var it = item;
-            item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PackageItem.GameCount)) text.Text = ChipText(it); };
-            var chip = new Button { Content = text, Style = Res<Style>(on ? "Primary" : "Ghost"), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 7, 14, 7), ToolTip = item.Path };
+            var text = new ChipLabel(item);
+            // Подписка слабая: чипы пересоздаются на каждый показ раздела, и обычные обработчики копились.
+            System.ComponentModel.PropertyChangedEventManager.AddHandler(item, text.OnGameCount, nameof(PackageItem.GameCount));
+            var chip = new Button { Content = text, Style = Res<Style>("Ghost"), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 7, 14, 7), ToolTip = item.Path };
+            Ui.PaintSegment(chip, on);
             var path = item.Path;
             chip.Click += async (_, _) => await SelectAsync(path);
             _packages.Children.Add(chip);
         }
+    }
+
+    private sealed class ChipLabel : TextBlock
+    {
+        private readonly PackageItem _item;
+
+        public ChipLabel(PackageItem item)
+        {
+            _item = item;
+            Text = ChipText(item);
+        }
+
+        public void OnGameCount(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Text = ChipText(_item);
     }
 
     private static string ChipText(PackageItem item) => item.GameCount > 0 ? $"{item.Name} · игр: {item.GameCount}" : item.Name;
@@ -126,6 +140,14 @@ public sealed class GamesView : UserControl
         {
             Say("Подожди — операция ещё идёт.");
             return;
+        }
+
+        if (HasUnsavedChecks && !string.Equals(_path, path, StringComparison.OrdinalIgnoreCase)
+            && Ui.Confirm(this, "Галочки не сохранены", $"В пакете «{_profile!.Name}» ты поменял галочки игр, но не сохранил. Сохранить перед открытием другого пакета?", "Сохранить", "Не сохранять", defaultYes: true))
+        {
+            // Не записалось (занято, нет прав) — остаёмся здесь, галочки не теряем.
+            await SaveChecksAsync();
+            if (HasUnsavedChecks) return;
         }
 
         if (_path is not null && !string.Equals(_path, path, StringComparison.OrdinalIgnoreCase))
@@ -142,10 +164,15 @@ public sealed class GamesView : UserControl
         await LoadAsync();
     }
 
+    private string? _loadedPath;
+
     private async Task LoadAsync()
     {
         if (_path is null) return;
         var path = _path;
+        // Тот же пакет перечитываем после захвата reg или повторного клика: несохранённые галочки оставляем.
+        var pending = _profile is null || !string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase) ? []
+            : _profile.Games.Where(g => _checks.GetValueOrDefault(g.Name, g.Enabled) != g.Enabled).ToDictionary(g => g.Name, g => _checks[g.Name]);
         _packageLine.Text = path + "  ·  читаю манифест…";
         try
         {
@@ -160,7 +187,8 @@ public sealed class GamesView : UserControl
             // и говорим об этом, чтобы оператор не гадал, чьи игры видит.
             _profile = config.Profiles[0];
             _checks.Clear();
-            foreach (var g in _profile.Games) _checks[g.Name] = g.Enabled;
+            foreach (var g in _profile.Games) _checks[g.Name] = pending.GetValueOrDefault(g.Name, g.Enabled);
+            _loadedPath = path;
             var more = config.Profiles.Count > 1 ? $"  ·  сборок в пакете {config.Profiles.Count}, показана «{_profile.Name}»" : "";
             _packageLine.Text = $"{path}  ·  сборка «{_profile.Name}», игр в манифесте: {_profile.Games.Count}{more}";
         }
@@ -173,6 +201,7 @@ public sealed class GamesView : UserControl
         }
 
         RenderGames();
+        PaintSave();
         UpdateGates();
     }
 
@@ -186,7 +215,7 @@ public sealed class GamesView : UserControl
         scan.Click += async (_, _) => await ScanAsync();
         var sync = Primary("Захватить reg игр", "Забрать в пакет ветки реестра игр, которых там ещё нет, и пересобрать Run.bat. Файлы игр остаются на игровом диске.");
         sync.Click += async (_, _) => await SyncAsync();
-        var save = Ghost("Сохранить галочки", "Записать, какие игры включены в пакет, и пересобрать Run.bat.");
+        var save = _save = Ghost("Сохранить галочки", "Записать, какие игры включены в пакет, и пересобрать Run.bat.");
         save.Click += async (_, _) => await SaveChecksAsync();
         var body = new StackPanel();
         body.Children.Add(Buttons(scan, sync, save));
@@ -264,7 +293,7 @@ public sealed class GamesView : UserControl
         if (inPackage)
         {
             var on = _checks.GetValueOrDefault(name, true);
-            var box = Toggle(on, value => _checks[name] = value, $"Игра «{name}» включена в пакет");
+            var box = Toggle(on, value => { _checks[name] = value; PaintSave(); }, $"Игра «{name}» включена в пакет");
             grid.Children.Add(box);
         }
         else
@@ -379,10 +408,12 @@ public sealed class GamesView : UserControl
 
         var profile = _profile;
         var config = _config;
-        foreach (var g in profile.Games) g.Enabled = _checks.GetValueOrDefault(g.Name, g.Enabled);
         var root = Root;
-        await RunAsync("Сохраняю, какие игры включены, и пересобираю Run.bat…", log =>
+        var before = profile.Games.ToDictionary(g => g, g => g.Enabled);
+        var after = profile.Games.ToDictionary(g => g, g => _checks.GetValueOrDefault(g.Name, g.Enabled));
+        var saved = await RunAsync("Сохраняю, какие игры включены, и пересобираю Run.bat…", log =>
         {
+            foreach (var (g, on) in after) g.Enabled = on;
             ConfigStore.SavePackage(ConfigDir(profile), config);
             // Run.bat берёт все *.reg пакета глобом: у выключенной игры её reg уходят в *.reg.off.
             GameRegistryToggle.Apply(profile, log);
@@ -392,6 +423,17 @@ public sealed class GamesView : UserControl
         }, r => Say(r.ok
             ? $"✔ Сохранено. Включено игр: {r.enabled} из {profile.Games.Count}."
             : $"⚠ Галочки записаны в манифест (включено {r.enabled} из {profile.Games.Count}), но пересобрать Run.bat не удалось — смотри «ОШИБКА» выше. Пакет раздавать нельзя."));
+        // Не записалось — галочки остаются «несохранёнными», а не выглядят принятыми.
+        if (!saved) foreach (var (g, on) in before) g.Enabled = on;
+        RenderGames();
+        PaintSave();
+    }
+
+    private void PaintSave()
+    {
+        if (_save is null) return;
+        _save.Content = HasUnsavedChecks ? "Сохранить галочки •" : "Сохранить галочки";
+        _save.BorderBrush = Res<Brush>(HasUnsavedChecks ? "Amber" : "Line");
     }
 
     // ───────────── игра по снимку реестра ─────────────
@@ -428,7 +470,7 @@ public sealed class GamesView : UserControl
 
         var step1 = Ghost("Шаг 1 — снимок reg", "Снимок реестра ДО установки игры. Сделай его перед тем, как ставить игру в лаунчере.");
         step1.Click += async (_, _) => await SnapshotAsync();
-        _finish.Style = Res<Style>("Primary");
+        _finish.Style = Res<Style>("BtnBase");
         _finish.Padding = new Thickness(16, 9, 16, 9);
         _finish.Margin = new Thickness(0, 0, 8, 0);
         _finish.ToolTip = "После установки игры: найти НОВЫЕ ветки реестра, сохранить их как reg этой игры и пересобрать Run.bat.";
@@ -515,6 +557,7 @@ public sealed class GamesView : UserControl
             // Захват в выключенную галочкой игру не должен тайком включить её reg.
             GameRegistryToggle.Apply(profile, log);
             var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+            if (res.Success) PackageIntegrity.Write(path, log);
             return (count, ok: res.Success);
         }, r => Say(r.ok
             ? $"✔ Reg игры «{name}» сохранён (файлов: {r.count}), Run.bat пересобран."
@@ -559,6 +602,7 @@ public sealed class GamesView : UserControl
         {
             var count = RegistryGameCollector.RefreshExistingRegistryFiles(profile, log);
             ConfigStore.SavePackage(ConfigDir(profile), config);
+            PackageIntegrity.Write(PathTokens.Expand(profile.PortableRoot, profile), log);
             return count;
         }, count => Say($"✔ Reg платформы обновлён. Файлов: {count}."));
     }
@@ -629,6 +673,12 @@ public sealed class GamesView : UserControl
             return false;
         }
 
+        if (!OperationGate.TryEnter(title.TrimEnd('…')))
+        {
+            Say($"⚠ Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return false;
+        }
+
         _busy = true;
         _busyText.Text = "⏳ " + title;
         UpdateGates();
@@ -647,10 +697,14 @@ public sealed class GamesView : UserControl
         finally
         {
             _busy = false;
+            OperationGate.Leave();
             _busyText.Text = "";
             UpdateGates();
         }
     }
+
+    // Галочки на экране отличаются от записанных в пакет.
+    public bool HasUnsavedChecks => _profile is not null && _profile.Games.Any(g => _checks.GetValueOrDefault(g.Name, g.Enabled) != g.Enabled);
 
     private static string ErrorText(Exception ex) => ex switch
     {
@@ -665,6 +719,7 @@ public sealed class GamesView : UserControl
         foreach (var b in _needPackage) b.IsEnabled = open;
         _finish.IsEnabled = open && _gameName.Text.Trim().Length > 0;
         foreach (UIElement chip in _packages.Children) chip.IsEnabled = !_busy;
+        PaintSave();
     }
 
     private void Open(string path)
@@ -693,13 +748,8 @@ public sealed class GamesView : UserControl
         return b;
     }
 
-    // Недоступная кнопка гаснет: у светлой Primary в теме нет вида «disabled», и выключенная
-    // «Захватить reg» выглядела нажимаемой.
-    private static void Dim(Button b)
-    {
-        ToolTipService.SetShowOnDisabled(b, true);
-        b.IsEnabledChanged += (_, _) => b.Opacity = b.IsEnabled ? 1 : 0.4;
-    }
+    // Подсказка и на недоступной кнопке: оператор видит, чего не хватает.
+    private static void Dim(Button b) => ToolTipService.SetShowOnDisabled(b, true);
 
     private static WrapPanel Buttons(params Button[] buttons)
     {
@@ -748,24 +798,13 @@ public sealed class GamesView : UserControl
         };
     }
 
-    // Своя галочка: системный CheckBox на чёрном фоне — белый квадрат из Windows 7.
-    private static UIElement Toggle(bool initial, Action<bool> changed, string name)
+    private static CheckBox Toggle(bool initial, Action<bool> changed, string name)
     {
-        var on = initial;
-        var mark = new TextBlock { Text = "✓", FontWeight = FontWeights.Bold, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var box = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1.5), Child = mark };
-        void Paint()
-        {
-            box.Background = on ? Res<Brush>("Silver") : Brushes.Transparent;
-            box.BorderBrush = Res<Brush>(on ? "Silver" : "Mist");
-            mark.Foreground = on ? Brushes.Black : Brushes.Transparent;
-        }
-
-        Paint();
-        var button = new Button { Style = Res<Style>("Bare"), Content = box, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, ToolTip = "Включить / выключить игру в пакете" };
-        System.Windows.Automation.AutomationProperties.SetName(button, name);
-        button.Click += (_, _) => { on = !on; Paint(); changed(on); };
-        return button;
+        var box = new CheckBox { IsChecked = initial, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Включить / выключить игру в пакете" };
+        System.Windows.Automation.AutomationProperties.SetName(box, name);
+        box.Checked += (_, _) => changed(true);
+        box.Unchecked += (_, _) => changed(false);
+        return box;
     }
 
     private static T Res<T>(string key) where T : class => (T)Application.Current.FindResource(key);

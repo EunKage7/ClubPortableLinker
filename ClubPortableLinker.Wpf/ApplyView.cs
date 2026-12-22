@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-// «Применить / Проверить» в новом окне — вкладка ② старого окна целиком:
+// «Применить / Проверить»:
 // открыть пакет и выбрать сборку; безопасные действия (проверка, план, папка, reg, ZIP, ярлык);
 // действия, которые меняют диск и реестр (всё, ссылки, реестр, пересобрать Run.bat, вернуть
 // как было) — каждое с подтверждением; карточка вердикта проверки.
@@ -18,7 +18,7 @@ public sealed class ApplyView : UserControl
     private readonly List<Button> _changing = [];
     private readonly LogPane _log = new();
     private readonly BusyBar _busy = new();
-    private readonly TextBlock _vTitle = new() { FontSize = 20, FontFamily = Ui.Res<FontFamily>("Display"), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _vTitle = new() { FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _vSub = new() { FontSize = 13, Margin = new Thickness(0, 4, 0, 12), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _vLinks = Metric();
     private readonly TextBlock _vReg = Metric();
@@ -56,7 +56,7 @@ public sealed class ApplyView : UserControl
 
         // ── пакет ──
         var pick = Ui.Btn("Выбрать…", tip: "Папка пакета (там, где Run.bat).");
-        var open = Ui.Btn("Открыть пакет", "Primary");
+        var open = Ui.Btn("Открыть пакет");
         pick.Click += (_, _) =>
         {
             if (Ui.PickFolder(this, "Папка пакета (где Run.bat)", _folder.Text) is { } folder) Open(folder);
@@ -104,7 +104,7 @@ public sealed class ApplyView : UserControl
             _log.Append("  Перенесёшь пакет в другое место — пересоздай ярлык: он хранит полный путь.");
         });
 
-        var all = Change(Ui.Btn("Сделать всё · ссылки + реестр + Run.bat", "Primary", "Перенести данные в пакет, поставить ссылки, импортировать reg и пересобрать Run.bat."));
+        var all = Change(Ui.Btn("Сделать всё · ссылки + реестр + Run.bat", "BtnBase", "Перенести данные в пакет, поставить ссылки, импортировать reg и пересобрать Run.bat."));
         var links = Change(Ui.Btn("Только ссылки", tip: "Перенести данные и поставить ссылки, без реестра."));
         var regs = Change(Ui.Btn("Только реестр", tip: "Импортировать .reg пакета в реестр этого ПК."));
         var rebuild = Change(Ui.Btn("Пересобрать Run.bat", tip: "Заново создать Run.bat и Stop.bat по описанию пакета."));
@@ -160,7 +160,7 @@ public sealed class ApplyView : UserControl
 
         AllowDrop = true;
         DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files) Open(files[0]); };
+        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files) { e.Handled = true; Open(files[0]); } };
 
         OperationGate.Changed += UpdateGates;
         ResetVerdict("Пакет не открыт", "Укажи папку пакета и нажми «Открыть пакет» — или выбери пакет в библиотеке.");
@@ -197,13 +197,13 @@ public sealed class ApplyView : UserControl
             _folder.Text = root;
             if (!ConfigStore.HasHiddenManifest(root))
             {
-                // Старый пакет с profiles.json: переносим в скрытое описание, как старое окно.
+                // Старый пакет с profiles.json: переносим в скрытое описание.
                 var manifest = ConfigStore.SavePackage(root, config);
                 _log.Append("Старый profiles.json перенесён в описание пакета: " + manifest);
             }
 
             _config = config;
-            RememberRoot(root);
+            LinkerSettings.Shared.RememberPackage(root);
             foreach (var profile in config.Profiles)
             {
                 var name = profile.Name;
@@ -241,26 +241,7 @@ public sealed class ApplyView : UserControl
         foreach (var chip in _builds.Children.OfType<Button>())
         {
             var on = (string)chip.Content == name;
-            chip.Background = on ? new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2E)) : Brushes.Transparent;
-            chip.Foreground = on ? Brushes.White : Ui.Brush("Soft");
-        }
-    }
-
-    // Папка, где лежит пакет, попадает в поиск библиотеки — как в старом окне.
-    private void RememberRoot(string packageRoot)
-    {
-        try
-        {
-            var parent = Path.GetDirectoryName(packageRoot.TrimEnd('\\'));
-            if (string.IsNullOrWhiteSpace(parent)) return;
-            var settings = LinkerSettings.Load();
-            if (settings.CatalogRoots.Contains(parent, StringComparer.OrdinalIgnoreCase)) return;
-            settings.CatalogRoots.Add(parent);
-            settings.Save();
-        }
-        catch
-        {
-            // поиск библиотеки — удобство, открытию пакета не мешает
+            Ui.PaintSegment(chip, on);
         }
     }
 
@@ -337,7 +318,7 @@ public sealed class ApplyView : UserControl
         ShowVerdict(summary);
         try
         {
-            var settings = LinkerSettings.Load();
+            var settings = LinkerSettings.Shared;
             settings.CatalogMarks[Path.GetFullPath(input).TrimEnd('\\')] = new CatalogMark
             {
                 CheckedUtc = DateTime.UtcNow.ToString("O"),
