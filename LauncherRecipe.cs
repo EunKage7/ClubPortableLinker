@@ -254,6 +254,9 @@ public sealed class RecipeGamesOnDisk
 {
     // Файл или папка в корне игры (uplay_install.state, .build.info, .egstore).
     public string? Marker { get; set; }
+    // Текст, который обязан быть в файле-маркере. Нужен, когда маркер общий у двух лаунчеров:
+    // game_info.xml есть и у Wargaming, и у Lesta, отличается только издатель внутри.
+    public string? MarkerContains { get; set; }
     public string? IdHook { get; set; }
     // Код из файлов игры → имя, под которым её помнит лаунчер (Blizzard: «sc2» → «StarCraft II»).
     public Dictionary<string, string> IdNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);

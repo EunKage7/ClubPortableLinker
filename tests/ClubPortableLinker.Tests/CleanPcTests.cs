@@ -124,6 +124,7 @@ public class CleanPcTests
             }
 
             Assert.Equal(@"call :exe ""%ProgramData%\Wargaming.net\GameCenter\wgc.exe"" || goto :end", Exe("wgc.exe"));
+            Assert.Equal(@"call :exe ""%ProgramData%\Wargaming.net\GameCenter\lgc.exe"" || goto :end", Exe("lgc.exe"));
             Assert.Equal(@"call :exe ""%PORTABLE_ROOT%Data\ProgramData\Wargaming.net\GameCenter\other.exe"" || goto :end", Exe("other.exe"));
         }
         finally

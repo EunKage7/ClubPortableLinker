@@ -1,0 +1,218 @@
+{
+  "SchemaVersion": 2,
+  "Id": "lesta",
+  "Name": "Lesta Game Center",
+  "Hint": "Мир танков/кораблей (lgc.exe)",
+  "Aliases": [
+    "Lesta",
+    "LGC",
+    "Леста"
+  ],
+  "Mode": "reg",
+  "ModeReason": "LGC сам игры на диске НЕ ищет: помнит их в своём preferences.xml (ProgramData\\Lesta\\GameCenter), а при старте предлагает импорт только того, что записано в apps\\ и в HKCU Uninstall\\LGC-<номер>. Всё это на C: и откатывается. Чтобы игра снова была видна, хватает вписать её папку в preferences.xml (games/game/working_dir). Режим называется reg, хотя меняется файл.",
+  "AllowedModes": [
+    "reg",
+    "full"
+  ],
+  "Verified": {
+    "Mode": "reg",
+    "Facts": [
+      {
+        "Date": "2026-12-24",
+        "What": "режим reg подтверждён: после отката LGC игру сам не находит, хватает одного working_dir в preferences.xml",
+        "How": "живая Tanks Blitz (D:\\Games\\Tanks_Blitz_RU), LGC 26.02.00.1307, без входа в аккаунт: тесты ниже, лог LGC [Import] и окно лаунчера"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "ставится в ProgramData\\Lesta\\GameCenter; веток Software\\Lesta не создаёт, пишет HKCU: Classes\\lgc, Uninstall\\Lesta Game Center, автозапуск Run",
+        "How": "живая установка"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "игра записана в preferences.xml (games/game/working_dir, active_game, selectedGames), apps\\<id>\\<хеш> и HKCU Uninstall\\LGC-<номер>; путь библиотеки — games_manager/default_install_path",
+        "How": "живая установка Tanks Blitz"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "без preferences.xml, apps\\ и Uninstall: «No games to import are available», игра показана как неустановленная",
+        "How": "тест A"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "вернули только Uninstall или только apps\\: игру находит, но лишь предлагает импорт, сам не добавляет",
+        "How": "тесты B и D"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "preferences.xml из одного games/game/working_dir: игра «Установлено», остальное LGC дописывает сам",
+        "How": "тесты C и E (E — файл с нуля)"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "lgc.exe, запущенный по пути D:, показывает ошибку 8015; тот же exe через ссылку C:\\ProgramData\\Lesta открывается",
+        "How": "junction на копию на D:, с ветками Classes\\lgc и Uninstall и без них"
+      }
+    ],
+    "ToVerify": "Полный пакет: сборка и --rollback-drill --clean-pc. Вписывание working_dir самим линкером: Games.Write с File пока не исполняется."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Lesta"
+        ]
+      },
+      {
+        "On": "name",
+        "Kind": "contains",
+        "Any": [
+          "Мир танков",
+          "Мир кораблей"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Lesta",
+          "Lesta Games"
+        ]
+      },
+      {
+        "On": "link",
+        "Kind": "segment",
+        "Any": [
+          "Lesta",
+          "Lesta Games"
+        ]
+      },
+      {
+        "On": "link-target",
+        "Kind": "segment",
+        "Any": [
+          "Lesta",
+          "Lesta Games"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramData%\\Lesta\\GameCenter",
+        "Marker": "lgc.exe"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Lesta\\GameCenter",
+        "Marker": "lgc.exe"
+      },
+      {
+        "Dir": "%ProgramFiles%\\Lesta\\GameCenter",
+        "Marker": "lgc.exe"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Lesta Games\\GameCenter",
+        "Marker": "lgc.exe"
+      },
+      {
+        "Dir": "%ProgramFiles%\\Lesta Games\\GameCenter",
+        "Marker": "lgc.exe"
+      }
+    ]
+  },
+  "Launcher": {
+    "Exe": [
+      "lgc.exe"
+    ],
+    "Root": {
+      "ExeDir": true
+    },
+    "Batch": {
+      "Name": "Lesta Game Center",
+      "Args": "%*",
+      "WorkDir": "root",
+      "FromWindowsPath": true
+    }
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "сам лаунчер (только для full)"
+    },
+    {
+      "Path": "%ProgramData%\\Lesta",
+      "Why": "данные LGC (только для full)"
+    },
+    {
+      "Path": "%ProgramData%\\Lesta Games",
+      "Why": "данные LGC (только для full)"
+    },
+    {
+      "Path": "%APPDATA%\\Lesta",
+      "Why": "профиль LGC (только для full)"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Classes\\lgc",
+      "HKEY_CURRENT_USER\\SOFTWARE\\Lesta",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Lesta",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Lesta",
+      "HKEY_CURRENT_USER\\SOFTWARE\\Lesta.ru",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Lesta.ru"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Classes\\lgc",
+        "SOFTWARE\\Lesta",
+        "SOFTWARE\\Lesta.ru"
+      ],
+      "Markers": [
+        "Lesta"
+      ],
+      "Folders": [
+        "%ProgramData%\\Lesta\\GameCenter"
+      ]
+    }
+  },
+  "Library": {
+    "Files": [
+      "%ProgramData%\\Lesta\\GameCenter\\preferences.xml"
+    ],
+    "Format": "xml",
+    "Key": "/protocol/application/games_manager/default_install_path",
+    "PathStyle": {
+      "Slash": "\\",
+      "Trailing": false
+    },
+    "IfMissing": "insert-under-parent",
+    "Folders": [
+      "Lesta",
+      "Tanks_Blitz"
+    ]
+  },
+  "Games": {
+    "Discovery": "files",
+    "Files": {
+      "Dir": "%ProgramData%\\Lesta\\GameCenter",
+      "Pattern": "preferences.xml",
+      "Format": "xml",
+      "InstallDirKey": "/protocol/application/games_manager/games/game/working_dir"
+    },
+    "OnDisk": {
+      "Marker": "game_info.xml",
+      "MarkerContains": "wgc_publisher_id=\"lesta\""
+    },
+    "Write": [
+      {
+        "File": "%ProgramData%\\Lesta\\GameCenter\\preferences.xml",
+        "Format": "xml",
+        "AppendUnder": "/protocol/application/games_manager/games",
+        "Element": "<game><working_dir>{dir}</working_dir></game>",
+        "UniqueBy": "working_dir"
+      }
+    ]
+  },
+  "Notes": "Ставится в ProgramData\\Lesta\\GameCenter. Обновляется сам. Папка без lgc.exe = установка не завершена. Не путать с Wargaming Game Center (wgc.exe) — отдельный рецепт."
+}

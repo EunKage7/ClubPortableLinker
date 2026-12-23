@@ -1677,7 +1677,7 @@ public static partial class AutoPortableBuilder
         if (IsGog(profile, paths) && AddGogRules(profile, paths, log)) { confirmed.Add("GOG"); }
         if (IsRockstar(profile, paths) && AddRockstarRules(profile, paths, log)) { confirmed.Add("Rockstar"); }
         if (IsWargaming(profile, paths) && AddWargamingRules(profile, paths, log)) { confirmed.Add("Wargaming"); }
-        if (IsLesta(profile, paths) && AddLestaRules(profile, paths, log)) { confirmed.Add("Lesta"); }
+        ApplyRecipe("lesta", profile, paths, confirmed, log);
         if (IsBattleState(profile, paths) && AddBattleStateRules(profile, paths, log)) { confirmed.Add("BattleState"); }
         if (IsVkPlay(profile, paths) && AddVkPlayRules(profile, paths, log)) { confirmed.Add("VKPlay"); }
         if (IsFourGame(profile, paths) && AddFourGameRules(profile, paths, log)) { confirmed.Add("4game"); }
@@ -1836,41 +1836,6 @@ public static partial class AutoPortableBuilder
         });
 
         log("Wargaming Game Center: ссылки (лаунчер + ProgramData/AppData Wargaming.net) и запуск через Run.bat.");
-        return true;
-    }
-
-    // Lesta Game Center (Мир танков/кораблей/Blitz) — RU-форк Wargaming GC. Запуск lgc.exe.
-    private static bool AddLestaRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
-    {
-        var lgcExe = FindNamedExe(profile, paths, "lgc.exe",
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Lesta", "GameCenter"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Lesta", "GameCenter"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Lesta Games", "GameCenter"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Lesta Games", "GameCenter")
-        ]);
-
-        if (string.IsNullOrWhiteSpace(lgcExe))
-        {
-            return false;
-        }
-
-        var lgcRoot = Path.GetDirectoryName(lgcExe) ?? "";
-        AddKnownDirectoryLink(profile, lgcRoot, log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lesta"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lesta Games"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Lesta"), log);
-
-        profile.Batches.Add(new BatchRule
-        {
-            Name = "Lesta Game Center",
-            Path = @"{portableRoot}\Run.bat",
-            TargetExe = lgcExe,
-            Arguments = "%*",
-            WorkingDirectory = lgcRoot
-        });
-
-        log("Lesta Game Center: ссылки (лаунчер + ProgramData/AppData Lesta) и запуск через Run.bat.");
         return true;
     }
 
@@ -3410,16 +3375,6 @@ exit /b 0
                                          link.Target.Contains("Wargaming.net", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsLesta(AppProfile profile, IEnumerable<string> paths)
-    {
-        return profile.Name.Contains("Lesta", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Мир танков", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Мир кораблей", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("Lesta", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("Lesta", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Target.Contains("Lesta", StringComparison.OrdinalIgnoreCase));
-    }
-
     private static bool IsBattleState(AppProfile profile, IEnumerable<string> paths)
     {
         return profile.Name.Contains("Battlestate", StringComparison.OrdinalIgnoreCase)
@@ -3967,20 +3922,7 @@ exit /b 0
             }
         }
 
-        if (confirmed.Contains("Lesta"))
-        {
-            foreach (var key in new[]
-            {
-                @"HKEY_CURRENT_USER\SOFTWARE\Lesta",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Lesta",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Lesta",
-                @"HKEY_CURRENT_USER\SOFTWARE\Lesta.ru",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Lesta.ru"
-            })
-            {
-                ExportRegistryKey(profile, portableRoot, key, log);
-            }
-        }
+        ExportRecipeRegistry("lesta", profile, confirmed, portableRoot, log);
 
         if (confirmed.Contains("BattleState"))
         {

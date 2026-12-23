@@ -209,6 +209,11 @@ public static class RecipeGameScanner
                 continue;
             }
 
+            if (onDisk.MarkerContains is { Length: > 0 } text && !FileContains(markerPath, text))
+            {
+                continue;
+            }
+
             RecipeHooks.Identity? identity = null;
             if (onDisk.IdHook is { Length: > 0 } hook && RecipeHooks.Names.Contains(hook))
             {
@@ -314,6 +319,20 @@ public static class RecipeGameScanner
             .Replace("{id}", id ?? "", StringComparison.OrdinalIgnoreCase)
             .Replace("{name}", name, StringComparison.OrdinalIgnoreCase)
             .Replace("{dir}", dir, StringComparison.OrdinalIgnoreCase);
+
+    // Папка, нечитаемый или неожиданно большой файл — не маркер.
+    private static bool FileContains(string path, string text)
+    {
+        try
+        {
+            return new FileInfo(path) is { Exists: true, Length: < 4 * 1024 * 1024 }
+                && File.ReadAllText(path).Contains(text, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     // Путь из реестра — в обычный вид Windows: Ubisoft хранит его с прямыми слешами.
     private static string? NormalizeDir(string? dir) =>

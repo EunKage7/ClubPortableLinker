@@ -73,7 +73,7 @@ public static class LauncherCatalog
         new("Wargaming Game Center", "World of Tanks/Warships (wgc.exe)", [PD("Wargaming.net", "GameCenter"), PFx86("Wargaming.net", "GameCenter"), PF("Wargaming.net", "GameCenter")],
             "Новые версии ставятся в ProgramData\\Wargaming.net\\GameCenter, старые — в Program Files. Обновляется сам. Папка без wgc.exe = установка не завершена.",
             MarkerFile: "wgc.exe", Slug: "wargaming"),
-        new("Lesta Game Center", "Мир танков/кораблей (lgc.exe)", [PF("Lesta", "GameCenter"), PFx86("Lesta", "GameCenter"), PF("Lesta Games", "GameCenter")], Slug: "lesta"),
+        FromRecipe("lesta"),
         new("BattleState (Tarkov)", "Escape from Tarkov (BsgLauncher)", [@"C:\Battlestate Games\BsgLauncher", PF("Battlestate Games", "BsgLauncher")]),
         new("VK Play", "VK Play (Warface, STALCRAFT…)", [LAD("VKPlay"), LAD("GameCenter"), PF("VK", "VK Play")]),
         new("4game", "4game / Innova (L2, Aion, BDO)", [PFx86("4game"), PF("4game"), LAD("4game")]),
