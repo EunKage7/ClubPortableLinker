@@ -357,7 +357,12 @@ public static class PackageVerifier
             }
             else if (sourceExists)
             {
-                issues.Add(Pending("link_not_moved",
+                var left = profile.LauncherStamps is { Count: > 0 } && !IsReparsePoint(source) &&
+                           AutoPortableBuilder.IsSelfUpdating(source, target);
+                issues.Add(left ? Pending(LauncherLeft,
+                    $"«{link.Name}» обновился и встал на C: мимо пакета, в пакете его файлов больше нет. " +
+                    "Закройте программу и запустите Run.bat (или --apply-package): он заберёт новую версию. Без этого она пропадёт при откате C:.", source)
+                    : Pending("link_not_moved",
                     $"Не применено на этом ПК: {link.Name}. Данные ещё на исходном пути, в пакет не перенесены.", source));
             }
             else
@@ -522,7 +527,7 @@ public static class PackageVerifier
                 issues.Add(Warning(
                     "package_acl_weak",
                     first.What == PackageAcl.WipedText ? $"Права: {first.What}. Починить: --harden-package --apply или «Исправить» в «Обслуживании»." :
-                    $"Юзеры клуба могут менять пакет: {first.What} открыта на запись ({first.Who})" +
+                    $"Обычные юзеры могут менять пакет: {first.What} открыта на запись ({first.Who})" +
                     (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
                     ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",
                     first.Path));
@@ -1274,6 +1279,8 @@ public static class PackageVerifier
     {
         return new PackageVerificationIssue("info", code, message, path);
     }
+
+    internal const string LauncherLeft = "launcher_left_package";
 
     private static PackageVerificationIssue Pending(string code, string message, string? path = null)
     {

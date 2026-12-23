@@ -127,6 +127,20 @@ internal sealed class PackageFixes(
 
     private void Launcher()
     {
+        // Лаунчер обновился и поставил себя на C:, пакет пуст. До отката его надо забрать.
+        if (report.Issues.FirstOrDefault(i => i.Code == PackageVerifier.LauncherLeft) is { Path: { } folder })
+        {
+            var backend = new WizardBackend();
+            if (backend.BusyProcesses([folder]).Count > 0)
+            {
+                NeedsYou(PackageVerifier.LauncherLeft, "Лаунчер обновился и встал на C: мимо пакета.", "Закрой его, и я заберу новую версию в пакет.");
+            }
+            else if (backend.ReapplyPackage(package, line => log("  " + line)))
+            {
+                Fixed(PackageVerifier.LauncherLeft, "Лаунчер обновился и встал на C: мимо пакета. Забрал новую версию обратно в пакет.");
+            }
+        }
+
         // Старый пакет без отметки версии — ставим.
         if (profile.LauncherStamps is not { Count: > 0 } && LauncherStamps.EnsureStamped(profile) > 0)
         {
@@ -138,6 +152,7 @@ internal sealed class PackageFixes(
         // Новые папки ищем на путях Windows — это имеет смысл, только если пакет здесь применён.
         if (report.State == PackageState.Ok)
         {
+            SpareCopy.Refresh(profile, line => log(line));
             Changed |= PackageWatch.FollowLauncher(_root, config, profile, claimedByOthers, notes, line => log("  " + line));
         }
     }
@@ -175,7 +190,7 @@ internal sealed class PackageFixes(
             return;
         }
 
-        const string what = "Юзеры клуба могут менять файлы, которые Run.bat запускает под администратором.";
+        const string what = "Обычные юзеры могут менять файлы, которые Run.bat запускает под администратором.";
         if (options.Harden is null)
         {
             NeedsYou("package_acl_weak", what, "Реши один раз: переключатель «Закрывать пакеты от записи» в «Обслуживании».");

@@ -7,9 +7,8 @@ public static class RecipeDetector
 }
 
 // Сборка по рецепту лаунчера (recipes/<id>.json) — то, что раньше делали Is<Лаунчер> и
-// Add<Лаунчер>Rules. Поведение повторяет старый код один в один: тот же поиск exe, тот же
-// корень, те же папки через AddKnownDirectoryLink, тот же Run.bat. Проверяется golden-тестами
-// (RecipeParityTests) против прежних правил.
+// Add<Лаунчер>Rules: поиск exe, корень, папки через AddKnownDirectoryLink, Run.bat.
+// Ожидаемый результат по каждому лаунчеру — в RecipeLauncherTests.
 public static partial class AutoPortableBuilder
 {
     // Узнаёт ли рецепт то, что сейчас собирают. Exclude побеждает Match.

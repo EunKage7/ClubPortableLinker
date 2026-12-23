@@ -1,17 +1,10 @@
-using System.Text;
 using ClubPortableLinker;
-using ClubPortableLinker.Tests.Legacy;
 
 namespace ClubPortableLinker.Tests;
 
-// Игры Ubisoft, EA, Battle.net и Epic теперь ищутся по секции Games рецепта, а не отдельным
-// методом на платформу. Переезд обязан быть незаметным: на одном и том же реестре и одних и
-// тех же папках рецепт даёт те же игры, пути, ветки для пакета и записи для регистрации, что
-// прежний код (GameScannersLegacy — его дословная копия).
-//
-// Единственное намеренное отличие: игра Epic, найденная на диске, раньше звалась «Epic Games»,
-// а в списке платформы — «Epic». Теперь везде имя рецепта («Epic») и привязка по RecipeId.
-public class GameRecipeParityTests
+// Игры Ubisoft, EA, Battle.net и Epic по секции Games рецепта: в реестре и в папке на диске.
+// Ожидания сняты 24.12.2026, когда рецепты давали ровно то же, что прежние сканеры в коде.
+public class GameRecipeTests
 {
     private const string Hklm = @"HKEY_LOCAL_MACHINE\SOFTWARE";
 
@@ -45,31 +38,32 @@ public class GameRecipeParityTests
     private static string Describe(InstalledGame game) =>
         $"{game.Platform} | {game.Name} | {game.InstallDir} | {string.Join(" + ", game.RegistryKeys)} | {game.Source}";
 
+    private const string Wow = Hklm + @"\WOW6432Node";
+    private const string Uninstall = Wow + @"\Microsoft\Windows\CurrentVersion\Uninstall";
+
     [Theory]
-    [InlineData("ubisoft")]
-    [InlineData("ea")]
-    [InlineData("battlenet")]
-    public void Registry_scan_matches_old_code(string id)
+    [InlineData("ubisoft",
+        @"Ubisoft Connect | Assassin's Creed Syndicate | D:\Games\Assassin's Creed Syndicate | " + Wow + @"\Ubisoft\Launcher\Installs\1875 | реестр Ubisoft Launcher\Installs",
+        @"Ubisoft Connect | Rayman Origins | D:\Games\Rayman Origins | " + Wow + @"\Ubisoft\Launcher\Installs\635 | реестр Ubisoft Launcher\Installs")]
+    [InlineData("ea",
+        @"EA App | Apex | D:\Games\Apex | " + Wow + @"\EA Games\Apex | реестр EA Games",
+        @"EA App | Battlefield 1 | D:\Games\Battlefield 1 | " + Hklm + @"\EA Games\Battlefield 1 | реестр EA Games",
+        @"EA App | Broken |  | " + Wow + @"\EA Games\Broken | реестр EA Games")]
+    [InlineData("battlenet",
+        @"Battle.net | Hearthstone | D:\Games\Hearthstone | " + Wow + @"\Blizzard Entertainment\Hearthstone + " + Uninstall + @"\Hearthstone | реестр Blizzard Entertainment + запись Uninstall",
+        @"Battle.net | StarCraft II | D:\Games\StarCraft II | " + Wow + @"\Blizzard Entertainment\StarCraft II + " + Uninstall + @"\StarCraft II | реестр Blizzard Entertainment + запись Uninstall")]
+    public void Registry_scan_finds_games(string id, params string[] expected)
     {
-        var registry = LiveLikeRegistry();
-        var legacy = id switch
-        {
-            "ubisoft" => GameScannersLegacy.ScanUbisoft(registry),
-            "ea" => GameScannersLegacy.ScanEa(registry),
-            _ => GameScannersLegacy.ScanBattleNet(registry)
-        };
-
         var log = new List<string>();
-        var recipe = RecipeGameScanner.ScanInstalled(Recipe(id), registry, log.Add);
+        var games = RecipeGameScanner.ScanInstalled(Recipe(id), LiveLikeRegistry(), log.Add);
 
-        Assert.NotEmpty(legacy);
-        Assert.Equal(legacy.Select(Describe).OrderBy(x => x), recipe.Select(Describe).OrderBy(x => x));
-        Assert.All(recipe, game => Assert.Equal(id, game.RecipeId));
+        Assert.Equal(expected, games.Select(Describe).OrderBy(x => x, StringComparer.Ordinal));
+        Assert.All(games, game => Assert.Equal(id, game.RecipeId));
         Assert.Empty(log);
     }
 
     [Fact]
-    public void Epic_manifest_scan_matches_old_code()
+    public void Epic_manifest_scan_skips_broken_and_nameless()
     {
         var manifests = TempDir();
         File.WriteAllText(Path.Combine(manifests, "A.item"), """{ "DisplayName": "Rocket League", "InstallLocation": "C:\\Program Files\\Epic Games\\rocketleague\\" }""");
@@ -80,11 +74,8 @@ public class GameRecipeParityTests
         var epic = RecipeStore.Parse("epic.json", RecipeStore.BuiltInText("epic.json")!, builtIn: true, null)!;
         epic.Games!.Files!.Dir = manifests;
 
-        var legacy = GameScannersLegacy.ScanEpic(manifests);
-        var recipe = RecipeGameScanner.ScanInstalled(epic, new FakeRegistryView());
-
-        Assert.Single(legacy);
-        Assert.Equal(legacy.Select(Describe), recipe.Select(Describe));
+        Assert.Equal([@"Epic | Rocket League | C:\Program Files\Epic Games\rocketleague |  | манифест A.item"],
+            RecipeGameScanner.ScanInstalled(epic, new FakeRegistryView()).Select(Describe));
     }
 
     [Fact]
@@ -126,12 +117,11 @@ public class GameRecipeParityTests
 
     [Theory]
     [MemberData(nameof(Folders))]
-    public void Disk_identification_matches_old_code(string scenario)
+    public void Folder_on_disk_is_identified(string scenario)
     {
         var root = TempDir();
         var registry = new FakeRegistryView();
         string folder;
-        Func<string, DiscoveredGame?> legacy;
 
         switch (scenario)
         {
@@ -139,17 +129,14 @@ public class GameRecipeParityTests
                 folder = Dir(root, "Assassin's Creed Syndicate");
                 File.WriteAllBytes(Path.Combine(folder, "uplay_install.state"), [0x0a, 0x01, 0x41]);
                 registry.Set(Hklm + @"\WOW6432Node\Ubisoft\Launcher\Installs\1875", "InstallDir", folder.Replace('\\', '/') + "/");
-                legacy = f => GameScannersLegacy.IdentifyUbisoft(f, registry);
                 break;
             case "ubisoft-state":
                 folder = Dir(root, "Assassin's Creed Syndicate");
                 File.WriteAllBytes(Path.Combine(folder, "uplay_install.state"), SyndicateState);
-                legacy = f => GameScannersLegacy.IdentifyUbisoft(f, registry);
                 break;
             case "ubisoft-no-id":
                 folder = Dir(root, "Some Ubisoft Game");
                 File.WriteAllBytes(Path.Combine(folder, "uplay_install.state"), [0x08, 0x01]);
-                legacy = f => GameScannersLegacy.IdentifyUbisoft(f, registry);
                 break;
             case "battlenet-known":
             case "battlenet-unknown":
@@ -161,7 +148,6 @@ public class GameRecipeParityTests
                     "Branch!STRING:0|Active!DEC:1|CDN Path!STRING:0",
                     $"eu|1|{code}"
                 ]);
-                legacy = GameScannersLegacy.IdentifyBattleNet;
                 break;
             case "ea-apex":
             case "ea-no-key":
@@ -173,7 +159,6 @@ public class GameRecipeParityTests
                     : "";
                 File.WriteAllText(Path.Combine(folder, "__Installer", "installerdata.xml"),
                     $"""<DiPManifest><contentIDs><contentID>Origin.SFT.50.0000001</contentID></contentIDs><gameTitles><gameTitle locale="en_US">Apex Legends</gameTitle></gameTitles>{key}</DiPManifest>""");
-                legacy = GameScannersLegacy.IdentifyEa;
                 break;
             default:
                 folder = Dir(root, "rocketleague");
@@ -183,41 +168,46 @@ public class GameRecipeParityTests
                     File.WriteAllText(Path.Combine(folder, ".egstore", "x.mancpn"), """{ "AppName": "Sugar", "CatalogItemId": "abc" }""");
                 }
 
-                legacy = GameScannersLegacy.IdentifyEpic;
                 break;
         }
 
         var log = new List<string>();
-        var expected = legacy(folder)!;
         var actual = RecipeGameScanner.Identify(folder, RecipeStore.BuiltIn, registry, log.Add)!;
-
-        if (scenario == "ubisoft-registry" && !OperatingSystem.IsWindows())
-        {
-            // Старый код сравнивал путь из реестра, переведя в нём «/» в «\», с папкой как есть —
-            // на Windows это одно и то же, вне Windows путь «/tmp/…» ломается. Проверяем суть.
-            Assert.Equal("1875", actual.GameId);
-            return;
-        }
-
-        Assert.NotNull(expected);
         Assert.NotNull(actual);
-        Assert.Equal(expected.Platform == "Epic Games" ? "Epic" : expected.Platform, actual.Platform);
-        Assert.Equal(expected.Name, actual.Name);
-        Assert.Equal(expected.InstallDir, actual.InstallDir);
-        Assert.Equal(expected.GameId, actual.GameId);
-        Assert.Equal(expected.Evidence, actual.Evidence);
-        Assert.Equal(
-            expected.RegistryPlan.Select(v => $"{v.Key} | {v.Name} = {v.Value}"),
-            actual.RegistryPlan.Select(v => $"{v.Key} | {v.Name} = {v.Value}"));
+
+        const string blizzard = Wow + @"\Blizzard Entertainment\", apex = Hklm + @"\Respawn\Apex";
+        var ubisoft = Wow + @"\Ubisoft\Launcher\Installs\1875 | InstallDir = " + folder.Replace('\\', '/') + "/";
+        (string Game, string[] Registry) expected = scenario switch
+        {
+            "ubisoft-registry" or "ubisoft-state" => ("Ubisoft Connect | Assassin's Creed Syndicate | 1875 | uplay_install.state, ID 1875", [ubisoft]),
+            "ubisoft-no-id" => ("Ubisoft Connect | Some Ubisoft Game |  | uplay_install.state (ID не определён)", []),
+            "battlenet-known" => ("Battle.net | StarCraft II | sc2 | .build.info, продукт sc2", [blizzard + "StarCraft II | InstallPath = " + folder]),
+            "battlenet-unknown" => ("Battle.net | SC2 Folder | zzz | .build.info, продукт zzz", [blizzard + "SC2 Folder | InstallPath = " + folder]),
+            "battlenet-no-cdn" => ("Battle.net | SC2 Folder |  | .build.info", [blizzard + "SC2 Folder | InstallPath = " + folder]),
+            "ea-apex" => ("EA App | Apex Legends | Origin.SFT.50.0000001 | installerdata.xml, contentID Origin.SFT.50.0000001",
+                [$"{apex} | Install Dir = {folder}\\", $"{apex} | DisplayName = Apex Legends", $"{apex} | Product GUID = {{0D5C7F2B-1111-2222-3333-444455556666}}"]),
+            "ea-no-key" => ("EA App | Apex Legends | Origin.SFT.50.0000001 | installerdata.xml, contentID Origin.SFT.50.0000001", []),
+            "epic" => ("Epic | rocketleague | Sugar | .egstore, AppName Sugar", []),
+            _ => ("Epic | rocketleague |  | .egstore", [])
+        };
+
+        Assert.Equal(expected.Game, $"{actual.Platform} | {actual.Name} | {actual.GameId} | {actual.Evidence}");
+        Assert.Equal(folder, actual.InstallDir);
+        Assert.Equal(expected.Registry, actual.RegistryPlan.Select(v => $"{v.Key} | {v.Name} = {v.Value}"));
         Assert.NotNull(actual.RecipeId);
         Assert.Empty(log);
     }
 
-    [Fact]
-    public void Blizzard_product_names_moved_to_recipe_without_loss()
+    [Theory]
+    [InlineData("sc2", "StarCraft II")]
+    [InlineData("w3", "Warcraft III")]
+    [InlineData("fenris", "Diablo IV")]
+    [InlineData("viper", "Call of Duty Black Ops 4")]
+    public void Blizzard_product_codes_have_names(string code, string name)
     {
         var names = Recipe("battlenet").Games!.OnDisk!.IdNames;
-        Assert.Equal(GameScannersLegacy.BlizzardProductNames.OrderBy(p => p.Key), names.OrderBy(p => p.Key));
+        Assert.Equal(16, names.Count);
+        Assert.Equal(name, names[code]);
     }
 
     private static string TempDir()

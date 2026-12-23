@@ -146,6 +146,9 @@ public sealed class RecipeBatch
     public string Args { get; set; } = "%*";
     // exe — рабочая папка = папка exe; root — корень лаунчера.
     public string WorkDir { get; set; } = "exe";
+    // Запускать по пути на C: (через ссылку), а не по папке пакета. Для лаунчеров, которые сверяют
+    // свой путь с местом установки: WGC с диска D: отвечал «уже установлен» (8015) и закрывался.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FromWindowsPath { get; set; }
 }
 
 public sealed class RecipeFolder

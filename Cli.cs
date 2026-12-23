@@ -633,7 +633,7 @@ public static partial class Cli
                 var allNeeds = results.SelectMany(r => r.ImageNeeds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if (allNeeds.Count > 0)
                 {
-                    output.WriteLine($"Нужно в образе клуба: {string.Join(", ", allNeeds)}");
+                    output.WriteLine($"Нужно в образе C: {string.Join(", ", allNeeds)}");
                 }
 
                 foreach (var line in WatchSummary.From(results, DateTime.UtcNow).Describe())
@@ -772,7 +772,7 @@ public static partial class Cli
 
                 if (blind > 0)
                 {
-                    output.WriteLine($"НЕ будут видны на клубном ПК: {blind}. Захватить их — команда --sync-games.");
+                    output.WriteLine($"НЕ будут видны на других ПК: {blind}. Захватить их — команда --sync-games.");
                     return 2;
                 }
 
@@ -1640,7 +1640,7 @@ public static partial class Cli
         output.WriteLine("Нужен ли линкер лаунчеру и какой режим — ДО сборки (ничего не меняет):");
         output.WriteLine("  ClubPortableLinker.exe --decide Ubisoft                (не нужен / только reg / полный + почему и что делать)");
         output.WriteLine("  ClubPortableLinker.exe --decide --all                  (таблица по всем известным лаунчерам)");
-        output.WriteLine("  ClubPortableLinker.exe --decide Wargaming --in-image yes   (лаунчеры стоят в образе C: клуба; no — не стоят)");
+        output.WriteLine("  ClubPortableLinker.exe --decide Wargaming --in-image yes   (лаунчеры стоят в образе C:; no — не стоят)");
         output.WriteLine("  ClubPortableLinker.exe --check-launcher Ubisoft        (живой откат: что лаунчер забыл, и режим по опыту; всё вернёт назад)");
         output.WriteLine("  ClubPortableLinker.exe --check-launcher \"C:\\папка лаунчера\" --plan   (показать, что будет отложено; --undo — вернуть после обрыва)");
         output.WriteLine("  Без ответа про образ вердикт берёт полный: он работает в обоих случаях. Знания — recipes\\<id>.json");
@@ -1694,7 +1694,7 @@ public static partial class Cli
         output.WriteLine("  ClubPortableLinker.exe --register-games --package \"D:\\Programs\\Ubisoft\" --apply         (прописать)");
         output.WriteLine("  ClubPortableLinker.exe --register-games --package \"D:\\Programs\\Ubisoft\" --roots \"D:\\Games\" --apply");
         output.WriteLine("  Линкер опознаёт игру по ЕЁ ФАЙЛАМ (uplay_install.state, .build.info, installerdata.xml,");
-        output.WriteLine("  goggame-*.info) и восстанавливает ветки реестра — на этой машине и в пакете для клуба.");
+        output.WriteLine("  goggame-*.info) и восстанавливает ветки реестра — на этой машине и в пакете.");
         output.WriteLine("  --game-id <номер>: задать номер установки вручную, если определить не вышло.");
         output.WriteLine();
         output.WriteLine("Портабл ЛЮБОЙ игры, в том числе не из лаунчера (репак, сборка, просто папка):");
@@ -1703,11 +1703,11 @@ public static partial class Cli
         output.WriteLine("  Сама игра остаётся на игровом диске; в пакет уезжает то, что живёт на C: и гибнет");
         output.WriteLine("  при откате образа — сейвы, конфиги (Documents, My Games, Saved Games, AppData) и реестр.");
         output.WriteLine();
-        output.WriteLine("Переживёт ли пакет откат образа C: (репетиция без клубной машины):");
+        output.WriteLine("Переживёт ли пакет откат образа C: (репетиция на этом ПК):");
         output.WriteLine("  ClubPortableLinker.exe --rollback-drill --package \"D:\\Programs\\Ubisoft\"          (только план)");
         output.WriteLine("  ClubPortableLinker.exe --rollback-drill --package \"D:\\Programs\\Ubisoft\" --apply  (репетиция)");
         output.WriteLine("  Ссылки и ветки пакета сносятся (с бэкапом), затем Run.bat обязан вернуть всё сам.");
-        output.WriteLine("  Провал = на клубной машине пакет не поднимется после перезагрузки. Код 2 = провал.");
+        output.WriteLine("  Провал = пакет не поднимется после перезагрузки. Код 2 = провал.");
         output.WriteLine("  --no-stop: не закрывать лаунчер после репетиции (посмотреть глазами).");
         output.WriteLine("  --clean-pc: «чистый ПК» — ещё удаляет службы пакета из системы и ждёт окно программы");
         output.WriteLine("    (снимок окна в .portable\\Drill\\launch.png). --snapshot <reg.json из --reg-snapshot ДО установки>:");

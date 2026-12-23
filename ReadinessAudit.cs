@@ -552,7 +552,7 @@ public static class ReadinessAudit
         // «что накатить в клубный образ один раз», а не дефект пакета.
         if (report.ImageNeeds.Count > 0)
         {
-            log($"▸ Нужно в образе клуба ({report.ImageNeeds.Count}) — накатывается один раз на все пакеты:");
+            log($"▸ Нужно в образе C: ({report.ImageNeeds.Count}) — накатывается один раз на все пакеты:");
             foreach (var need in report.ImageNeeds.OrderBy(n => n.Kind).ThenBy(n => n.Name))
             {
                 var by = string.Join(", ", need.Sources.Take(3));
@@ -599,7 +599,7 @@ public static class ReadinessAudit
                 log($"    {item.File}");
             }
 
-            log("  На клубном ПК логин другой — эти пути уведут в пустоту. Проверьте эти файлы перед раздачей.");
+            log("  На другом ПК логин другой — эти пути уведут в пустоту. Проверьте эти файлы перед раздачей.");
         }
 
         return 2;

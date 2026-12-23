@@ -305,4 +305,18 @@ public class ClientUpEligibleTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries></Settings>", true)]
+    [InlineData("<Settings></Settings>", true)]
+    [InlineData("<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries></Settings>", false)]
+    public void Task_must_start_on_battery(string xml, bool needsFix) => Assert.Equal(needsFix, ClientUp.NeedsBatteryFix(xml));
+
+    [Fact]
+    public void Lost_disk_is_noticed_before_the_list_is_rewritten()
+    {
+        var script = ClientUp.BuildScript([@"D:\Programs\Epic", @"E:\Programs\EA"]);
+        Assert.Equal(@"E:\", ClientUp.MissingDisk(script, d => d == @"D:\"));
+        Assert.Null(ClientUp.MissingDisk(script, _ => true));
+    }
 }

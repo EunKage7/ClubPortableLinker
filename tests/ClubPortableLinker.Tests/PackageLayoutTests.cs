@@ -472,4 +472,81 @@ public class PackageLayoutTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    // Electron-лаунчер (Majestic) при обновлении удаляет свою папку через ссылку: пакет пустеет, новая
+    // версия встаёт на C:. Run.bat забирает её; если C: уже откатился, возвращает запасную копию.
+    [Fact]
+    public void Self_updating_launcher_survives_update_and_rollback()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-spare-").FullName;
+        var source = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cpl-spare-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var profile = new AppProfile
+            {
+                Name = "Spare",
+                PortableRoot = root,
+                Links = [new LinkRule { Name = "app", Source = source, Target = PackageLayout.TargetToken(source) }],
+                Batches = [new BatchRule { Name = "Spare", Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(source, "app.exe") }],
+                LauncherStamps = []
+            };
+            var target = PathTokens.Expand(profile.Links[0].Target, profile);
+            void Install(string folder, string version)
+            {
+                Directory.CreateDirectory(Path.Combine(folder, "resources"));
+                File.WriteAllText(Path.Combine(folder, "resources", "app-update.yml"), "provider: generic");
+                File.WriteAllText(Path.Combine(folder, "version.txt"), version);
+                File.Copy(Path.Combine(Environment.SystemDirectory, "hostname.exe"), Path.Combine(folder, "app.exe"));
+            }
+
+            void Run()
+            {
+                var psi = new ProcessStartInfo("cmd.exe", $"/c \"\"{Path.Combine(root, "Run.bat")}\"\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                psi.Environment["CPL_NOPAUSE"] = "1";
+                using var process = Process.Start(psi)!;
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit(60_000);
+                Assert.True(process.ExitCode == 0, output);
+            }
+
+            // Так удаляет обновлятор: файлы через ссылку, потом саму ссылку.
+            void Wipe()
+            {
+                foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories)) File.Delete(file);
+                foreach (var folder in Directory.GetDirectories(source)) Directory.Delete(folder, true);
+                Directory.Delete(source);
+                Assert.Empty(Directory.GetFileSystemEntries(target));
+            }
+
+            Install(target, "1");
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            Assert.Contains(" absorb", File.ReadAllText(Path.Combine(root, "Run.bat")));
+            Run();
+            Assert.Equal(target, new DirectoryInfo(source).LinkTarget);
+
+            Wipe();
+            Install(source, "2");
+            Run();
+            Assert.Equal("2", File.ReadAllText(Path.Combine(target, "version.txt")));
+            Assert.Equal(target, new DirectoryInfo(source).LinkTarget);
+
+            Wipe();
+            Run();
+            Assert.Equal("1", File.ReadAllText(Path.Combine(source, "version.txt")));
+            Assert.Equal(target, new DirectoryInfo(source).LinkTarget);
+
+            // Копия идёт за версией в пакете, а пустой пакет её не затирает.
+            File.WriteAllText(Path.Combine(target, "new.txt"), "x");
+            SpareCopy.Refresh(profile, _ => { });
+            Assert.True(File.Exists(Path.Combine(SpareCopy.PathFor(root, source), "new.txt")));
+            Wipe();
+            SpareCopy.Refresh(profile, _ => { });
+            Assert.True(File.Exists(Path.Combine(SpareCopy.PathFor(root, source), "app.exe")));
+        }
+        finally
+        {
+            if (Directory.Exists(source)) Directory.Delete(source, recursive: new DirectoryInfo(source).LinkTarget is null);
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

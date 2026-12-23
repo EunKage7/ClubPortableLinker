@@ -180,7 +180,7 @@ public sealed partial class LauncherCheck(ICheckRunner runner, Func<WizardPrompt
 
         var games = string.Join(", ", state.Games.Select(g => g.Name));
         if (Ask("start", $"Проверить «{name}»?",
-                "Линкер закроет лаунчер, на время уберёт его данные с C:, как после перезагрузки клубного ПК, и посмотрит, увидит ли он игру. " +
+                "Линкер закроет лаунчер, на время уберёт его данные с C:, как после перезагрузки с откатом, и посмотрит, увидит ли он игру. " +
                 "В конце всё вернётся на место, ничего не удаляется.\n\n" +
                 $"Проверяю на: {games}.\nУберу на время: {string.Join(", ", state.DataPaths)}. Если тут есть чужая папка, жми «Отмена».\n\nЛаунчер запустится несколько раз, один раз надо будет войти в аккаунт. Игры в это время не ставь и не удаляй.",
                 ("go", "Начать"), ("cancel", "Отмена")) != "go")
@@ -289,7 +289,7 @@ public sealed partial class LauncherCheck(ICheckRunner runner, Func<WizardPrompt
             return (CheckOutcome.Cancelled, "Проверка прервана, данные лаунчера на месте.");
         }
 
-        record.Facts.Add(login == "lost" ? "Вход в аккаунт после отката забыт: клиент клуба входит сам." : "Вход в аккаунт откат пережил.");
+        record.Facts.Add(login == "lost" ? "Вход в аккаунт после отката забыт: каждый входит сам." : "Вход в аккаунт откат пережил.");
 
         switch (Sees(request, state, rollback, games, [], "после отката"))
         {

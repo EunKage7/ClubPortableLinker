@@ -101,4 +101,41 @@ public class CleanPcTests
     {
         Assert.Equal(expected, RollbackDrill.NormalizeImagePath(raw));
     }
+
+    // WGC, запущенный с диска D:, отвечает «уже установлен на C:» (8015): ему нужен путь Windows.
+    [Fact]
+    public void Launcher_that_checks_its_own_path_starts_from_the_windows_path()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-winpath-").FullName;
+        try
+        {
+            var target = Path.Combine(root, "Data", "ProgramData", "Wargaming.net");
+            string Exe(string name)
+            {
+                var profile = new AppProfile
+                {
+                    Name = "P",
+                    PortableRoot = root,
+                    Links = [new LinkRule { Name = "l", Source = @"C:\ProgramData\Wargaming.net", Target = target }],
+                    Batches = [new BatchRule { Name = "P", Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(target, "GameCenter", name) }]
+                };
+                PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+                return File.ReadLines(Path.Combine(root, "Run.bat")).First(l => l.StartsWith("call :exe "));
+            }
+
+            Assert.Equal(@"call :exe ""%ProgramData%\Wargaming.net\GameCenter\wgc.exe"" || goto :end", Exe("wgc.exe"));
+            Assert.Equal(@"call :exe ""%PORTABLE_ROOT%Data\ProgramData\Wargaming.net\GameCenter\other.exe"" || goto :end", Exe("other.exe"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("#32770", 592, 185, true)]
+    [InlineData("#32770", 1000, 700, false)]
+    [InlineData("Chrome_WidgetWin_1", 460, 125, false)]
+    public void Message_box_instead_of_program_is_not_a_launch(string windowClass, int width, int height, bool message) =>
+        Assert.Equal(message, RollbackDrill.LooksLikeMessage(windowClass, width, height));
 }

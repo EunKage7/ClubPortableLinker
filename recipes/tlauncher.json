@@ -62,5 +62,5 @@
   "Games": {
     "Discovery": "none"
   },
-  "Notes": "Если в клубе запуск через install.bat — укажите его запускателем: Run.bat умеет стартовать .bat. Нужна Java (в образ клуба). Официальный Minecraft Launcher делит ту же .minecraft — двум пакетам её не делить."
+  "Notes": "Если запуск через install.bat — укажите его запускателем: Run.bat умеет стартовать .bat. Нужна Java (в образ C:). Официальный Minecraft Launcher делит ту же .minecraft — двум пакетам её не делить."
 }

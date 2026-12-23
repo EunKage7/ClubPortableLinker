@@ -16,6 +16,7 @@
   "Verified": {
     "Mode": "reg",
     "Facts": [
+      { "Date": "2026-12-24", "What": "запускать wgc.exe только по C:\\ProgramData\\…: по пути пакета на D: вместо лаунчера окно «already installed» (8015)", "How": "живой запуск обоими путями" },
       { "Date": "2026-12-20", "What": "режим reg подтверждён: после отката WGC игру сам не находит, хватает working_dir в preferences.xml", "How": "эксперимент на живой WoT EU (D:\\Games\\World_of_Tanks_EU), WGC 26.07.01.4285: тесты A/B/C, лог WGC [Import]" },
       {
         "Date": "2026-12-13",
@@ -128,7 +129,8 @@
     "Batch": {
       "Name": "Wargaming Game Center",
       "Args": "%*",
-      "WorkDir": "root"
+      "WorkDir": "root",
+      "FromWindowsPath": true
     }
   },
   "Folders": [

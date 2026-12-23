@@ -401,7 +401,7 @@ public static partial class RollbackDrill
 
         log(success
             ? "Пакет переживает откат образа C:. Самолечение Run.bat работает."
-            : "Пакет НЕ переживает откат образа. Смотрите провалы выше — на клубной машине это будет утром в смену.");
+            : "Пакет НЕ переживает откат образа. Смотрите провалы выше — на рабочем ПК это случится после перезагрузки.");
 
         return new DrillResult(success, checks, removedLinks, removedKeys) { InstallerKeys = installerKeys };
     }

@@ -458,6 +458,13 @@ public static partial class RollbackDrill
             }
         }
 
+        // Кроме окошка с сообщением ничего не открылось — это отказ, а не запуск (WGC, 8015).
+        if (aliveWindow.Handle != IntPtr.Zero && IsMessageBox(aliveWindow.Handle))
+        {
+            return new LaunchProbe(true, false, title, processPath, shot,
+                $"вместо программы окно с сообщением «{title}» ({Path.GetFileName(processPath)})" + (shot.Length > 0 ? $", снимок: {shot}" : ""));
+        }
+
         var alive = aliveWindow.Handle != IntPtr.Zero;
         var detail = alive
             ? $"окно «{title}» ({Path.GetFileName(processPath)}) живо через {settleSeconds} с"
@@ -495,6 +502,21 @@ public static partial class RollbackDrill
 
         return false;
     }
+
+    // #32770 — стандартное диалоговое окно Windows. Программа целиком на таком окне тоже бывает
+    // (старые утилиты), поэтому отказом считаем только маленькое: сообщение, а не интерфейс.
+    private static bool IsMessageBox(IntPtr handle)
+    {
+        var name = new StringBuilder(64);
+        return GetClassName(handle, name, name.Capacity) > 0 && GetWindowRect(handle, out var rect)
+               && LooksLikeMessage(name.ToString(), rect.Right - rect.Left, rect.Bottom - rect.Top);
+    }
+
+    internal static bool LooksLikeMessage(string windowClass, int width, int height) =>
+        windowClass == "#32770" && width <= 700 && height <= 260;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
 
     private static long WindowArea(IntPtr handle)
     {

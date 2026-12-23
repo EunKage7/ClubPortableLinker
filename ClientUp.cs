@@ -231,6 +231,7 @@ public static class ClientUp
             return false;
         }
 
+        RunOnBattery(log);
         log($"Автоподключение включено: {packages.Count} пакетов, задача «{TaskName}» при запуске системы.");
         foreach (var package in packages)
         {
@@ -288,6 +289,7 @@ public static class ClientUp
             return false;
         }
 
+        RunOnBattery(log);
         var skipped = new List<string>();
         var packages = Eligible(found, SystemRoot, skipped);
 
@@ -307,11 +309,47 @@ public static class ClientUp
             return false;
         }
 
+        // Диск с пакетами отвалился (24.12.2026: внешний D: после сна) — это не «пакеты удалены».
+        if (MissingDisk(current, Directory.Exists) is { } disk)
+        {
+            log($"Автоподключение: диска {disk} сейчас нет, список пакетов не трогаю.");
+            return false;
+        }
+
         WriteScript(packages);
         skipped.ForEach(line => log($"  при загрузке не подключаю: {line}"));
         log($"Автоподключение: список пакетов обновлён ({packages.Count}). Сохраните образ C:, чтобы клиенты его получили.");
         return true;
     }
+
+    // Диск из уже записанного списка, которого сейчас нет в системе.
+    internal static string? MissingDisk(string script, Func<string, bool> exists) =>
+        System.Text.RegularExpressions.Regex.Matches(script, @"^call :one ""([A-Za-z]:\\)", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value).Distinct(StringComparer.OrdinalIgnoreCase).FirstOrDefault(d => !exists(d));
+
+    // schtasks /Create ставит «не запускать от батареи» и своего ключа против этого не имеет: на
+    // ноутбуке без зарядки (или ПК на ИБП) пакеты при загрузке не подключились бы, и молча.
+    private static void RunOnBattery(Action<string> log)
+    {
+        if (!Run("schtasks.exe", $"/Query /TN \"{TaskName}\" /XML", out var xml) || !NeedsBatteryFix(xml))
+        {
+            return;
+        }
+
+        var name = TaskName.Split('\\');
+        var script = $"$t = Get-ScheduledTask -TaskPath '\\{name[0]}\\' -TaskName '{name[1]}' -ErrorAction Stop; " +
+                     "$t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; " +
+                     "$t | Set-ScheduledTask -ErrorAction Stop | Out-Null";
+        if (!Run(@"WindowsPowerShell\v1.0\powershell.exe", $"-NoProfile -NonInteractive -Command \"{script}\"", out var output))
+        {
+            log($"Внимание: на ноутбуке без зарядки автоподключение не сработает ({output.Trim()}).");
+        }
+    }
+
+    // Нет строки — действует умолчание Windows, а оно «не запускать».
+    internal static bool NeedsBatteryFix(string taskXml) =>
+        !taskXml.Contains("<DisallowStartIfOnBatteries>false<", StringComparison.OrdinalIgnoreCase) ||
+        !taskXml.Contains("<StopIfGoingOnBatteries>false<", StringComparison.OrdinalIgnoreCase);
 
     // Через новый файл: старый мог лежать с чужими правами, а новый берёт права папки.
     private static void WriteScript(IReadOnlyList<string> packages)

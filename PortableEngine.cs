@@ -507,7 +507,7 @@ public static class PortableEngine
                 issues.Add(new PlanIssue(
                     "warning",
                     "target_on_image_drive",
-                    $"Данные ссылки «{link.Name}» лежат на C:. Для бездисковых клубов лучше держать portable на game-disk.",
+                    $"Данные ссылки «{link.Name}» лежат на C:. Для бездисковых ПК лучше держать portable на game-disk.",
                     target));
             }
 
@@ -1444,6 +1444,7 @@ public static class PortableEngine
         BackupExistingBatchIfChanged(profile, path, text, log);
         File.WriteAllText(path, text, BatchEncoding());
         log($"  {Path.GetFileName(path)} обновлён");
+        SpareCopy.Refresh(profile, log);
 
         // Рядом с главным Run.bat кладём Stop.bat — корректно закрыть пакет
         // (службы + процессы), чтобы папку можно было перенести/удалить.
@@ -1478,8 +1479,12 @@ public static class PortableEngine
         // (папку ВНУТРИ пакета). Тогда запуск идёт из РЕАЛЬНОГО расположения пакета
         // (%~dp0 = D:/E:), а не через junction на C:. Так на образном ПК сразу видно,
         // где физически лежит платформа/игра, и запуск не зависит от junction.
-        var exe = MapThroughLinks(exeRaw, profile);
-        var workDir = MapThroughLinks(workDirRaw, profile);
+        // Исключение — лаунчеры, которым свой путь важен (рецепт, FromWindowsPath).
+        var exeName = Path.GetFileName(exeRaw);
+        var fromWindows = RecipeStore.All.Any(r => r.Launcher?.Batch?.FromWindowsPath == true
+                                                   && r.Launcher.Exe.Contains(exeName, StringComparer.OrdinalIgnoreCase));
+        var exe = fromWindows ? MapBackToWindows(exeRaw, profile) : MapThroughLinks(exeRaw, profile);
+        var workDir = fromWindows ? MapBackToWindows(workDirRaw, profile) : MapThroughLinks(workDirRaw, profile);
         var batchExe = ToBatchPath(exe, profile);
         var batchWorkDir = ToBatchPath(workDir, profile);
 
@@ -1955,7 +1960,7 @@ public static class PortableEngine
             // Самообновляемые программы (electron-builder в %LOCALAPPDATA%\Programs) при
             // обновлении сносят свою папку вместе с содержимым пакета — :absorb втягивает
             // установленную мимо пакета новую версию обратно.
-            var absorb = AutoPortableBuilder.IsSelfUpdatingElectronBinaries(source) ? " absorb" : "";
+            var absorb = AutoPortableBuilder.IsSelfUpdating(source, target) ? " absorb" : "";
             lines.Add(PackageLayout.FollowsRule(profile, link)
                 ? $"call :link \"{sourceBatch}\"{absorb}"
                 : $"call :link \"{sourceBatch}\" \"{ToBatchPath(target, profile)}\"{absorb}");
@@ -2083,14 +2088,21 @@ public static class PortableEngine
             .AppendLine()
             .AppendLine("rem Программа обновилась сама и поставилась мимо пакета - забираем её обратно.")
             .AppendLine(":absorb")
-            .AppendLine("if not exist \"%W%\\\" exit /b 0")
-            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
             .AppendLine("dir /b /a \"%T%\" 2>nul | findstr /r /c:\".\" >nul && exit /b 0")
+            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && goto :absorb_spare")
+            .AppendLine("if not exist \"%W%\\\" goto :absorb_spare")
             .AppendLine("echo   Программа обновилась сама - забираю её обратно в пакет...")
             // /XJ обязателен: без него robocopy заходит ВНУТРЬ вложенных junction (соседний пакет,
             // библиотека игр на D:) и /MOVE утаскивает и стирает ЧУЖИЕ данные. Ссылки, которые
             // остались, уедут вместе с папкой в .bak ниже — цель их не тронута.
             .AppendLine("robocopy \"%W%\" \"%T%\" /MOVE /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
+            .AppendLine("exit /b 0")
+            // Обновилась, а ПК успел откатиться: нет ни в пакете, ни на C:. Берём запасную (SpareCopy).
+            .AppendLine(":absorb_spare")
+            .AppendLine($"for %%I in (\"%W%\") do set \"S=%PORTABLE_ROOT%{PackageLayout.DataFolder}\\{SpareCopy.FolderName}\\%%~nxI\"")
+            .AppendLine("if not exist \"%S%\\\" exit /b 0")
+            .AppendLine("echo   Обновление удалило программу из пакета - возвращаю запасную копию...")
+            .AppendLine("robocopy \"%S%\" \"%T%\" /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 >nul 2>nul")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")
@@ -2339,6 +2351,23 @@ public static class PortableEngine
             if (full.StartsWith(source + "\\", StringComparison.OrdinalIgnoreCase))
             {
                 return Path.Combine(target, full[(source.Length + 1)..]);
+            }
+        }
+
+        return path;
+    }
+
+    // Обратное к MapThroughLinks: путь внутри пакета → путь, по которому его видит Windows.
+    private static string MapBackToWindows(string path, AppProfile profile)
+    {
+        var full = Path.GetFullPath(path).TrimEnd('\\');
+        foreach (var link in profile.AllLinks().OrderByDescending(l => PathTokens.Expand(l.Target, profile).Length))
+        {
+            var target = Path.GetFullPath(PathTokens.Expand(link.Target, profile)).TrimEnd('\\');
+            if (full.Equals(target, StringComparison.OrdinalIgnoreCase) ||
+                full.StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\') + full[target.Length..];
             }
         }
 

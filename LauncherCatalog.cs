@@ -101,7 +101,7 @@ public static class LauncherCatalog
         new("Arena Breakout Infinite", "Arena Breakout: Infinite (лаунчер)", [PF("Arena Breakout Infinite"), @"C:\Arena Breakout Infinite", PFx86("Arena Breakout Infinite")],
             "Античит ACE, как у Delta Force: драйвер ставится игрой под админом. " + ChosenPath),
         new("TLauncher", "Minecraft через TLauncher (install.bat / TLauncher.exe)", [APD(".minecraft"), APD(".tlauncher")],
-            "Мир, настройки и аккаунты — %APPDATA%\\.minecraft и .tlauncher. Если в клубе запуск через install.bat — укажите его запускателем: Run.bat умеет стартовать .bat. Нужна Java (в образ клуба)."),
+            "Мир, настройки и аккаунты — %APPDATA%\\.minecraft и .tlauncher. Если запуск через install.bat — укажите его запускателем: Run.bat умеет стартовать .bat. Нужна Java (в образ C:)."),
         new("NetEase (Once Human)", "Once Human Launcher (NetEase)", [PF("Once Human Launcher"), PF("Once Human"), @"C:\Once Human"],
             "Путь не изучен живьём. Античит NetEase ставит драйвер на запуске игры. " + ChosenPath),
         new("Kuro (Wuthering Waves)", "Wuthering Waves (launcher.exe)", [PF("Wuthering Waves"), @"C:\Wuthering Waves", PFx86("Wuthering Waves")],

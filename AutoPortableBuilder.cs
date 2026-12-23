@@ -1450,22 +1450,34 @@ public static partial class AutoPortableBuilder
         }
     }
 
+    // Папка пакета целиком: на этом ПК программы может ещё не быть (смотрим в пакет) или уже не
+    // быть нигде, кроме запасной копии.
+    internal static bool IsSelfUpdating(string source, string target)
+    {
+        var data = target.LastIndexOf("\\" + PackageLayout.DataFolder + "\\", StringComparison.OrdinalIgnoreCase);
+        return IsSelfUpdatingElectronBinaries(source) || IsSelfUpdatingElectronBinaries(target)
+               || data > 0 && Directory.Exists(SpareCopy.PathFor(target[..data], source));
+    }
+
     internal static bool IsSelfUpdatingElectronBinaries(string path)
     {
         string full;
         try { full = Path.GetFullPath(path).TrimEnd('\\'); }
         catch { return false; }
 
+        // Конфиг electron-updater внутри — признак сам по себе, где бы папка ни лежала: Majestic
+        // стоит прямо в %LOCALAPPDATA%, RSI — в Program Files (24.12.2026: обновление Majestic
+        // опустошило пакет, потому что смотрели только в %LOCALAPPDATA%\Programs).
+        if (File.Exists(Path.Combine(full, "resources", "app-update.yml")))
+        {
+            return true;
+        }
+
         var lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var localPrograms = Path.Combine(lad, "Programs");
         if (!full.StartsWith(localPrograms + "\\", StringComparison.OrdinalIgnoreCase))
         {
             return false;
-        }
-
-        if (File.Exists(Path.Combine(full, "resources", "app-update.yml")))
-        {
-            return true;
         }
 
         var name = Path.GetFileName(full);
