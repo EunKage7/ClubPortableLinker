@@ -114,6 +114,23 @@ public static class PackageVerifier
 
         VerifyTrust(profile, fullPackagePath, issues);
 
+        // Протокол лаунчера не попал в пакет: на чистом ПК ссылка из Steam, Epic или браузера ничего
+        // не откроет. Видно только там, где программа стоит, — на клиенте сравнивать не с чем.
+        try
+        {
+            var missing = AutoPortableBuilder.MissingProtocols(profile, WindowsRegistryView.Instance);
+            if (missing.Count > 0)
+            {
+                issues.Add(Warning("protocol_missing",
+                    $"В пакете нет ссылок программы: {string.Join(", ", missing.Select(k => Path.GetFileName(k) + "://"))}. "
+                    + "На чистом ПК запуск из браузера или другого лаунчера не сработает. «Починить» добавит их.", missing[0]));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+        {
+            // не прочитали реестр — это не повод браковать пакет
+        }
+
         // Ссылки-сироты: junction в системной папке ведёт внутрь этого пакета, но в манифесте его
         // нет — остался от прежней сборки. Живой случай 18.12: C:\Program Files\EA Games смотрел
         // в D:\Programs\EA\ProgramFiles\EA Games (старая раскладка, папки уже нет), и EA app

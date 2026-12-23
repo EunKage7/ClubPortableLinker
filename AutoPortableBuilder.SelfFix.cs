@@ -238,6 +238,18 @@ public static partial class AutoPortableBuilder
         return true;
     }
 
+    // Протоколы программы (link2ea://…), которые есть на этом ПК, но которых нет в пакете.
+    internal static List<string> MissingProtocols(AppProfile profile, IRegistryView registry)
+    {
+        var folders = profile.AllLinks().Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\')).ToList();
+        var covered = GameSync.ReadCoveredRegistryKeys(profile);
+        return ProgramFootprint.ProtocolKeys(registry, folders)
+            .Where(key => !covered.Any(c => GameSync.KeyCoveredBy(key, c))
+                          && !PackageVerifier.LooksLikeForeignRegistryKey(profile.Name, key)
+                          && PackageTrust.FindForbiddenInText($"[{key}]").Count == 0)
+            .ToList();
+    }
+
     internal static LinkRule? NewLink(string source) => MapPortableTarget(source) is { } target
         ? new LinkRule { Name = Path.GetFileName(source.TrimEnd('\\')), Source = source, Target = target }
         : null;

@@ -171,6 +171,19 @@ public sealed class SelfFixTests : IDisposable
         Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(@"HKEY_LOCAL_MACHINE\SOFTWARE\Notepad++", [Main], registry));
     }
 
+    [Fact]
+    public void Protocol_is_found_by_its_command_not_by_its_name()
+    {
+        const string classes = @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\";
+        var registry = new FakeRegistryView()
+            .Set(classes + "link2zbx", "URL Protocol", "").Set(classes + @"link2zbx\shell\open\command", "", "\"" + Main + "\\z.exe\" \"%1\"")
+            .Set(classes + "other", "URL Protocol", "").Set(classes + @"other\shell\open\command", "", @"C:\Other\o.exe %1")
+            .Set(classes + @"notproto\shell\open\command", "", Main + @"\z.exe %1");
+
+        Assert.Equal([classes + "link2zbx"], ProgramFootprint.ProtocolKeys(registry, [Main]));
+        Assert.Empty(ProgramFootprint.ProtocolKeys(registry, []));
+    }
+
     // ---------- какие ветки брать ----------
 
     [Theory]

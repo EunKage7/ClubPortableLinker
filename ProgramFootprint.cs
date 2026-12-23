@@ -591,27 +591,39 @@ public static class ProgramFootprint
 
     private static void FindProtocols(FootprintReport report, IReadOnlyList<string> needles, IFootprintHost host)
     {
+        foreach (var key in ProtocolKeys(host.Registry, needles))
+        {
+            report.Protocols.Add(new FootprintFinding("protocol", key, $"ссылки {Path.GetFileName(key)}:// открывают программу"));
+        }
+    }
+
+    // Протоколы, команда которых запускает exe из папок программы. По имени их искать нельзя:
+    // у EA это link2ea, origin2, epic2ea — и пакет EA уходил без них, игры EA из Steam и Epic не открывались бы.
+    internal static IEnumerable<string> ProtocolKeys(IRegistryView registry, IReadOnlyList<string> needles)
+    {
+        if (needles.Count == 0)
+        {
+            yield break;
+        }
+
         foreach (var classes in new[] { @"HKEY_CURRENT_USER\SOFTWARE\Classes", @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes" })
         {
-            foreach (var scheme in host.Registry.SubKeyNames(classes))
+            foreach (var scheme in registry.SubKeyNames(classes))
             {
                 // Расширения (.txt), CLSID, интерфейсы — не протоколы; отсекаем дёшево, до чтения значений.
-                if (scheme.StartsWith('.') || scheme.StartsWith('{') || scheme.Contains('.') ||
-                    scheme.Equals("CLSID", StringComparison.OrdinalIgnoreCase) || scheme.Length > 40)
+                // discord-<число> — статус в Discord: игра регистрирует его сама при каждом запуске.
+                if (scheme.StartsWith('.') || scheme.StartsWith('{') || scheme.Equals("CLSID", StringComparison.OrdinalIgnoreCase) || scheme.Length > 40
+                    || scheme.StartsWith("discord-", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
                 var key = classes + "\\" + scheme;
-                if (host.Registry.Value(key, "URL Protocol") is null)
+                if (registry.Value(key, "URL Protocol") is not null
+                    && registry.Value(key + @"\shell\open\command", "") is string command
+                    && ExtractPath(command) is { } exe && needles.Any(n => IsUnder(exe, n)))
                 {
-                    continue;
-                }
-
-                if (host.Registry.Value(key + @"\shell\open\command", "") is string command &&
-                    ExtractPath(command) is { } exe && needles.Any(n => IsUnder(exe, n)))
-                {
-                    report.Protocols.Add(new FootprintFinding("protocol", key, $"ссылки {scheme}:// открывают программу"));
+                    yield return key;
                 }
             }
         }

@@ -27,7 +27,7 @@ public static class PackageSelfFix
 
     // Находки, которые FixVerify лечит сам. По этому же списку кнопка «Починить» решает, звать ли его.
     public static bool CanFix(string code) => code is "link_orphan" or "link_foreign_program" or "registry_foreign_key"
-        or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated";
+        or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated" or "protocol_missing";
 
     // detachForeign: чужая папка уезжает из пакета обратно на C:, а там её может стереть откат. Поэтому
     // только после явного «да» оператора (кнопка «Починить»), мастер сам этого не делает.
@@ -64,6 +64,13 @@ public static class PackageSelfFix
         {
             Try(context, "launcher", fixes, log, "нашёл, где теперь лежит программа, и поправил запуск",
                 () => PackageCleaner.RefreshLaunchers(context.PackageFolder, true, log) > 0);
+        }
+
+        if (Has("protocol_missing"))
+        {
+            Try(context, "protocols", fixes, log, "добавил в пакет ссылки программы (протоколы)", () => Edit(context, log, (root, profile) =>
+                AutoPortableBuilder.MissingProtocols(profile, WindowsRegistryView.Instance)
+                    .Count(key => AutoPortableBuilder.AddOwnRegistryKey(profile, root, key, log)) > 0));
         }
 
         if (Has("batch_missing", "batch_outdated"))

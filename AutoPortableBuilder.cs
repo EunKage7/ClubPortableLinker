@@ -1197,6 +1197,7 @@ public static partial class AutoPortableBuilder
         var enriched = EnrichTokens(tokens, paths);
         var previewKeys = RegistryCandidateKeys(enriched)
             .Concat(SearchRegistryKeys(enriched, log).Where(key => IsOwnedInSystemBranch(key, paths.ToList(), WindowsRegistryView.Instance)))
+            .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, paths.ToList()))
             .Concat(UninstallRegistryKeys(enriched))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -5502,6 +5503,7 @@ exit /b 0
         var folders = profile.AllLinks().Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\')).ToList();
         var keys = RegistryCandidateKeys(tokens)
             .Concat(SearchRegistryKeys(tokens, log).Where(key => IsOwnedInSystemBranch(key, folders, WindowsRegistryView.Instance)))
+            .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, folders))
             .Concat(UninstallRegistryKeys(tokens))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
