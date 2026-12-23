@@ -30,6 +30,7 @@ public static partial class AutoPortableBuilder
     {
         roots ??= DataRoots();
         var tokens = BuildTokens(packageName, mainFolder);
+        var mainName = Path.GetFileName(mainFolder.TrimEnd('\\'));
         var take = new List<string>();
         var ask = new List<string>();
         foreach (var path in written.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p.Length))
@@ -55,11 +56,11 @@ public static partial class AutoPortableBuilder
 
             // Внутри уже есть наша ссылка (Вендор\Продукт): верх целиком брать нельзя — ссылка в ссылке.
             var wholeAllowed = !covered.Any(c => ProgramFootprint.IsUnder(c, top));
-            if (wholeAllowed && (MatchesTokens(parts[0], tokens) || existedBefore(top) == false))
+            if (wholeAllowed && (IsNamedAs(parts[0], packageName, mainName) || existedBefore(top) == false))
             {
                 take.Add(top);
             }
-            else if (second is not null && !isLink(second) && MatchesTokens(parts[1], tokens) && IsOwnDataFolder(packageName, tokens, second))
+            else if (second is not null && !isLink(second) && IsNamedAs(parts[1], packageName, mainName) && IsOwnDataFolder(packageName, tokens, second))
             {
                 take.Add(second);
             }
@@ -82,6 +83,7 @@ public static partial class AutoPortableBuilder
         return !SharedDataFolders.Contains(name)
                && !IsSystemComponentFolder(name)
                && !CommonFilesShared.Contains(name, StringComparer.OrdinalIgnoreCase)
+               && !IsRelinkBackup(folder)
                && !IsSelfHealingFolder(folder)
                && !IsTemporaryInstallerFolder(folder)
                && !PortableEngine.IsDangerousSourceRoot(folder, packageName)
@@ -98,6 +100,47 @@ public static partial class AutoPortableBuilder
         new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
             .Select(Environment.GetFolderPath)
             .Any(root => root.Length > 0 && Directory.Exists(Path.Combine(root, name)));
+
+    // Имя целиком или все его значимые слова сразу. Одного слова мало: «War Thunder» по слову «War»
+    // забрал бы «Call Of Duty Black Ops Cold War», «Assassin's Creed Syndicate» — остальные части серии.
+    internal static bool IsNamedAs(string value, params string?[] names)
+    {
+        foreach (var name in names)
+        {
+            var whole = ProgramFootprint.Compact(name ?? "");
+            if (whole.Length < 3 || TokenStopWords.Contains(whole, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var words = SplitWords(name!).Where(w => !TokenStopWords.Contains(w, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (ProgramFootprint.Compact(value).Equals(whole, StringComparison.OrdinalIgnoreCase)
+                || ContainsTokenAtWordStart(value, whole)
+                || words.Count > 0 && words.All(w => ContainsTokenAtWordStart(value, w)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly HashSet<string> ClassesShelves = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TypeLib", "CLSID", "Interface", "AppID", "Applications", "Installer", "Local Settings", "MIME", "Extensions",
+        "Record", "Component Categories", "SystemFileAssociations", "ActivatableClasses", "Drive", "Directory", "Folder", "*", "AllFilesystemObjects"
+    };
+
+    private static bool IsClassesShelf(IReadOnlyList<string> parts)
+    {
+        if (!parts[0].Equals("Classes", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var inside = parts.Skip(1).SkipWhile(p => p.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)).ToList();
+        return inside.Count == 0 || inside.Count == 1 && ClassesShelves.Contains(inside[0]);
+    }
 
     // Папка или ветка другого известного лаунчера (Epic, Riot…), если сам пакет не о нём.
     private static bool IsOtherLaunchers(string path, IReadOnlyCollection<string> tokens) =>
@@ -120,13 +163,15 @@ public static partial class AutoPortableBuilder
 
         var parts = NormalizeRegistryKey(key).Split('\\').SkipWhile(p => !p.Equals("SOFTWARE", StringComparison.OrdinalIgnoreCase)).Skip(1)
             .SkipWhile(p => p.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (parts.Count == 0)
+        // Classes\TypeLib, Classes\CLSID… — общие полки Windows: внутри есть и наше, но целиком
+        // это регистрация всех программ ПК. Живой случай: WinMerge взял бы весь TypeLib.
+        if (parts.Count == 0 || IsClassesShelf(parts))
         {
             return false;
         }
 
         var system = parts[0].Equals("Classes", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("Microsoft", StringComparison.OrdinalIgnoreCase);
-        return (!system && parts.Any(p => MatchesTokens(p, tokens)))
+        return (!system && parts.Any(p => IsNamedAs(p, packageName, Path.GetFileName(mainFolder.TrimEnd('\\')))))
                || ProgramFootprint.PointsInto(registry, key, programFolders,
                    // У COM-класса путь лежит в InprocServer32 — смотрим вглубь. У остальных только сам ключ
                    // и только «путь установки»: внутри может быть сосед, а списки недавних файлов и доки

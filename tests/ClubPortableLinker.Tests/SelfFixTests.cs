@@ -114,6 +114,41 @@ public sealed class SelfFixTests : IDisposable
         Assert.Empty(found.Ask);
     }
 
+    // Живые случаи с настоящих пакетов (24.12.2026).
+    [Theory]
+    [InlineData("Call Of Duty Black Ops Cold War", "War Thunder", false)]
+    [InlineData("WarThunder", "War Thunder", true)]
+    [InlineData("Assassin's Creed Valhalla", "Assassin's Creed Syndicate", false)]
+    [InlineData("rsilauncher", "RSI Launcher", true)]
+    [InlineData("EpicGames", "Epic", true)]
+    [InlineData("Ubisoft Game Launcher", "Ubisoft Connect", true)]
+    [InlineData("Telegram Desktop", "EA Desktop", false)]
+    [InlineData("EADesktop", "EA Desktop", true)]
+    public void One_shared_word_is_not_a_name(string folder, string program, bool own)
+    {
+        Assert.Equal(own, AutoPortableBuilder.IsNamedAs(folder, program));
+    }
+
+    [Fact]
+    public void Linker_own_backup_folder_is_not_program_data()
+    {
+        var found = Find([Local + @"\Zorblax.bak.13647"], existed: true);
+
+        Assert.Empty(found.Take);
+        Assert.Empty(found.Ask);
+    }
+
+    [Fact]
+    public void Shared_classes_shelf_is_never_exported_whole()
+    {
+        const string typeLib = @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Classes\TypeLib";
+        var registry = new FakeRegistryView()
+            .Set(typeLib + @"\{1}\1.0", "", Main + @"\z.dll")
+            .Set(typeLib + @"\{2}\1.0", "", @"C:\Other\o.dll");
+
+        Assert.Equal([typeLib + @"\{1}"], AutoPortableBuilder.OwnRegistryKeysWithin("Zorblax", Main, typeLib, [Main], registry));
+    }
+
     // ---------- какие ветки брать ----------
 
     [Theory]

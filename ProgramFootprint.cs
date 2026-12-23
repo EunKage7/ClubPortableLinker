@@ -496,7 +496,9 @@ public static class ProgramFootprint
                 foreach (var product in products)
                 {
                     var productKey = vendorKey + "\\" + product;
-                    if (AutoPortableBuilder.MatchesTokens(product, tokens))
+                    // У чужого издателя одного слова из имени мало: War Thunder и Activision\…Cold War.
+                    if (AutoPortableBuilder.MatchesTokens(product, tokens)
+                        && (isVendor || AutoPortableBuilder.IsNamedAs(product, report.Product, Path.GetFileName(report.MainFolder))))
                     {
                         AddKey(report, productKey, isVendor ? $"ветка издателя «{vendor}» → «{product}»" : "ветка названа по программе");
                         matched = true;
