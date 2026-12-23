@@ -63,7 +63,7 @@ public static class LauncherCatalog
         FromRecipe("battlenet"),
         FromRecipe("ea"),
         FromRecipe("ubisoft"),
-        new("GOG Galaxy", "GOG Galaxy (GalaxyClient.exe)", [PFx86("GOG Galaxy"), PF("GOG Galaxy")]),
+        new("GOG Galaxy", "GOG Galaxy (GalaxyClient.exe)", [PFx86("GOG Galaxy"), PF("GOG Galaxy")], MarkerFile: "GalaxyClient.exe"),
         new("Rockstar Games", "Rockstar Games Launcher", [PF("Rockstar Games", "Launcher"), PFx86("Rockstar Games", "Launcher")]),
         new("Riot Client", "Riot Games (Valorant/LoL)", [PF("Riot Games"), PFx86("Riot Games")]),
         new("FACEIT", "FACEIT Anti-Cheat", [PF("FACEIT AC"), PFx86("FACEIT AC")]),

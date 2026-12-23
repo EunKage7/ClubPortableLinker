@@ -208,6 +208,41 @@ public sealed class SelfFixTests : IDisposable
         Assert.Equal([classes + "zbxlink"], AutoPortableBuilder.MissingProtocols(profile, root, registry));
     }
 
+    // Проверка Run.bat (findstr) и проверка линкера обязаны совпадать: каждый запрет ловится, GOG.com — нет.
+    [Fact]
+    public void Run_bat_filter_matches_exactly_what_the_linker_forbids()
+    {
+        var dir = Directory.CreateTempSubdirectory("cpl-findstr-").FullName;
+        try
+        {
+            bool Caught(string line)
+            {
+                var file = Path.Combine(dir, "x.txt");
+                File.WriteAllText(file, line + "\r\n");
+                var bat = Path.Combine(dir, "t.bat");
+                File.WriteAllText(bat, $"@type \"%~dp0x.txt\" | findstr /i /l {PackageTrust.FindstrArguments()} >nul\r\n@exit /b %errorlevel%\r\n");
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"{bat}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+                process.WaitForExit();
+                return process.ExitCode == 0;
+            }
+
+            foreach (var fragment in PackageTrust.ForbiddenRegistryFragments)
+            {
+                Assert.True(Caught(@"[HKEY_LOCAL_MACHINE\SOFTWARE" + (fragment.StartsWith('\\') ? "" : "\\") + fragment), fragment);
+            }
+
+            foreach (var key in new[] { @"[HKEY_LOCAL_MACHINE\SOFTWARE\GOG.com]", @"[HKEY_CURRENT_USER\SOFTWARE\Vendor\Tool.exe]" })
+            {
+                Assert.False(Caught(key), key);
+                Assert.Empty(PackageTrust.FindForbiddenInText(key));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     // ---------- какие ветки брать ----------
 
     [Theory]

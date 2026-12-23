@@ -5193,11 +5193,19 @@ exit /b 0
     internal static string? FindBestLauncher(IEnumerable<string> roots, IReadOnlyCollection<string> tokens, Action<string> log)
     {
         var candidates = new List<(string Path, int Score)>();
+        // Ярлык в меню «Пуск» — слова самой программы о том, что запускать. Живой случай: у GOG Galaxy
+        // имя «GOG Galaxy Notifications Renderer.exe» похоже на программу больше, чем GalaxyClient.exe.
+        var shortcuts = StartMenuTargets();
         foreach (var root in roots.Where(Directory.Exists))
         {
             foreach (var exe in SafeEnumerateExe(root).Take(5000))
             {
                 var score = ScoreLauncher(exe, tokens, root);
+                if (score > 0 && shortcuts.Contains(exe))
+                {
+                    score += 200;
+                }
+
                 if (score > 0)
                 {
                     candidates.Add((exe, score));
@@ -5216,6 +5224,46 @@ exit /b 0
         }
 
         return best.Path;
+    }
+
+    // Каждый раз заново: мастер спрашивает сразу после установки, вчерашний список не годится.
+    private static HashSet<string> StartMenuTargets()
+    {
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (Type.GetTypeFromProgID("WScript.Shell") is not { } type || Activator.CreateInstance(type) is not { } instance)
+            {
+                return targets;
+            }
+
+            dynamic shell = instance;
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+            foreach (var menu in new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs }
+                         .Select(Environment.GetFolderPath).Where(Directory.Exists))
+            {
+                foreach (var file in Directory.EnumerateFiles(menu, "*.lnk", options).Take(2000))
+                {
+                    try
+                    {
+                        if (shell.CreateShortcut(file).TargetPath is string { Length: > 0 } target)
+                        {
+                            targets.Add(target);
+                        }
+                    }
+                    catch
+                    {
+                        // битый ярлык — подсказкой меньше
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // нет COM или меню — остаётся счёт по имени и размеру
+        }
+
+        return targets;
     }
 
     internal static IEnumerable<string> SafeEnumerateExe(string root)
