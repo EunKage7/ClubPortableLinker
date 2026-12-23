@@ -149,6 +149,28 @@ public sealed class SelfFixTests : IDisposable
         Assert.Equal([typeLib + @"\{1}"], AutoPortableBuilder.OwnRegistryKeysWithin("Zorblax", Main, typeLib, [Main], registry));
     }
 
+    [Fact]
+    public void System_branch_needs_a_path_into_the_program_not_a_similar_name()
+    {
+        const string classes = @"HKEY_CURRENT_USER\SOFTWARE\Classes\";
+        var registry = new FakeRegistryView()
+            .Set(classes + @"ms-notepad\shell\open\command", "", @"C:\Windows\notepad.exe")
+            .Set(classes + @"zorblax\shell\open\command", "", "\"" + Main + "\\z.exe\" \"%1\"");
+
+        const string machine = @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\";
+        registry.Set(classes + ".zbx", "", "zorblax").Set(classes + ".txt", "", "ms-notepad")
+            .Set(machine + @"Zorblax.Loader\CurVer", "", "Zorblax.Loader.1").Set(machine + @"Zorblax.Loader.1\CLSID", "", "{1}")
+            .Set(machine + @"WOW6432Node\CLSID\{1}\InprocServer32", "", Main + @"\p.dll");
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(classes + ".zbx", [Main], registry));
+        Assert.False(AutoPortableBuilder.IsOwnedInSystemBranch(classes + ".txt", [Main], registry));
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(machine + "Zorblax.Loader", [Main], registry));
+
+        Assert.False(AutoPortableBuilder.IsOwnedInSystemBranch(classes + "ms-notepad", [Main], registry));
+        Assert.False(AutoPortableBuilder.IsOwnedInSystemBranch(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Notepad", [Main], registry));
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(classes + "zorblax", [Main], registry));
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(@"HKEY_LOCAL_MACHINE\SOFTWARE\Notepad++", [Main], registry));
+    }
+
     // ---------- какие ветки брать ----------
 
     [Theory]

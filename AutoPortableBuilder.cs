@@ -1196,7 +1196,7 @@ public static partial class AutoPortableBuilder
         log("=== Какие ветки реестра будут захвачены (предпросмотр, ничего не пишется) ===");
         var enriched = EnrichTokens(tokens, paths);
         var previewKeys = RegistryCandidateKeys(enriched)
-            .Concat(SearchRegistryKeys(enriched, log))
+            .Concat(SearchRegistryKeys(enriched, log).Where(key => IsOwnedInSystemBranch(key, paths.ToList(), WindowsRegistryView.Instance)))
             .Concat(UninstallRegistryKeys(enriched))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -5499,8 +5499,9 @@ exit /b 0
         // Засеваем уже записанным: ветки из профиля-файла экспортируются раньше, и чистка
         // устаревших удаляла их сразу после создания.
         var writtenFiles = profile.RegistryFiles.Select(f => Path.GetFileName(f)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var folders = profile.AllLinks().Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\')).ToList();
         var keys = RegistryCandidateKeys(tokens)
-            .Concat(SearchRegistryKeys(tokens, log))
+            .Concat(SearchRegistryKeys(tokens, log).Where(key => IsOwnedInSystemBranch(key, folders, WindowsRegistryView.Instance)))
             .Concat(UninstallRegistryKeys(tokens))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -5667,6 +5668,52 @@ exit /b 0
 
             start = idx + 1;
         }
+    }
+
+    // Software\Microsoft и Software\Classes — ветки Windows: похожего имени там мало, ключ должен
+    // вести в папку программы. Живой случай: Notepad++ по слову «Notepad» забирал настройки
+    // виндового Блокнота (Microsoft\Notepad, Classes\ms-notepad).
+    internal static bool IsOwnedInSystemBranch(string key, IReadOnlyList<string> programFolders, IRegistryView registry)
+    {
+        var parts = NormalizeRegistryKey(key).Split('\\').SkipWhile(p => !p.Equals("SOFTWARE", StringComparison.OrdinalIgnoreCase)).Skip(1)
+            .SkipWhile(p => p.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (parts.Count < 2 || !(parts[0].Equals("Microsoft", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("Classes", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return ProgramFootprint.PointsInto(registry, key, programFolders, depth: 4) is not null
+               || parts[0].Equals("Classes", StringComparison.OrdinalIgnoreCase) && ClassLeadsToProgram(parts[1], programFolders, registry, hops: 3);
+    }
+
+    // Класс может вести в программу через другой класс: расширение .WinMerge → WinMerge.Project.File,
+    // Loader → CurVer → Loader.1 → CLSID {…} → InprocServer32. Сам по себе он пути не содержит.
+    private static bool ClassLeadsToProgram(string name, IReadOnlyList<string> programFolders, IRegistryView registry, int hops)
+    {
+        if (hops == 0 || name.Length == 0 || name.Contains('\\'))
+        {
+            return false;
+        }
+
+        string[] roots = [@"HKEY_CURRENT_USER\SOFTWARE\Classes\", @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\"];
+        foreach (var root in roots)
+        {
+            var next = new[] { registry.Value(root + name, ""), registry.Value(root + name + @"\CurVer", "") }.OfType<string>().Where(n => n.Length > 0 && !n.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (next.Any(n => roots.Any(r => ProgramFootprint.PointsInto(registry, r + n, programFolders, depth: 4) is not null)
+                              || ClassLeadsToProgram(n, programFolders, registry, hops - 1)))
+            {
+                return true;
+            }
+
+            if (registry.Value(root + name + @"\CLSID", "") is string clsid && clsid.StartsWith('{')
+                && roots.SelectMany(r => new[] { r + @"CLSID\" + clsid, r + @"WOW6432Node\CLSID\" + clsid })
+                    .Any(k => ProgramFootprint.PointsInto(registry, k, programFolders, depth: 2) is not null))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> SearchRegistryKeys(IReadOnlyCollection<string> tokens, Action<string> log)
