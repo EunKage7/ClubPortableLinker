@@ -69,7 +69,7 @@ public static class PackageSelfFix
         if (Has("protocol_missing"))
         {
             Try(context, "protocols", fixes, log, "добавил в пакет ссылки программы (протоколы)", () => Edit(context, log, (root, profile) =>
-                AutoPortableBuilder.MissingProtocols(profile, WindowsRegistryView.Instance)
+                AutoPortableBuilder.MissingProtocols(profile, root, WindowsRegistryView.Instance)
                     .Count(key => AutoPortableBuilder.AddOwnRegistryKey(profile, root, key, log)) > 0));
         }
 

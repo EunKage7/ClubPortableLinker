@@ -613,7 +613,9 @@ public static class ProgramFootprint
                 // Расширения (.txt), CLSID, интерфейсы — не протоколы; отсекаем дёшево, до чтения значений.
                 // discord-<число> — статус в Discord: игра регистрирует его сама при каждом запуске.
                 if (scheme.StartsWith('.') || scheme.StartsWith('{') || scheme.Equals("CLSID", StringComparison.OrdinalIgnoreCase) || scheme.Length > 40
-                    || scheme.StartsWith("discord-", StringComparison.OrdinalIgnoreCase))
+                    || scheme.StartsWith("discord-", StringComparison.OrdinalIgnoreCase)
+                    // http, mailto, magnet — выбор пользователя, а не свойство программы.
+                    || RecipeStore.SystemClasses.Contains(scheme, StringComparer.OrdinalIgnoreCase))
                 {
                     continue;
                 }

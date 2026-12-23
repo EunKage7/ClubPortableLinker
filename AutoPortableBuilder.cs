@@ -1195,9 +1195,10 @@ public static partial class AutoPortableBuilder
         log("");
         log("=== Какие ветки реестра будут захвачены (предпросмотр, ничего не пишется) ===");
         var enriched = EnrichTokens(tokens, paths);
+        var previewFolders = paths.Concat(paths.Select(p => new DirectoryInfo(p).LinkTarget).OfType<string>()).ToList();
         var previewKeys = RegistryCandidateKeys(enriched)
-            .Concat(SearchRegistryKeys(enriched, log).Where(key => IsOwnedInSystemBranch(key, paths.ToList(), WindowsRegistryView.Instance)))
-            .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, paths.ToList()))
+            .Concat(SearchRegistryKeys(enriched, log).Where(key => IsOwnedInSystemBranch(key, previewFolders, WindowsRegistryView.Instance)))
+            .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, previewFolders))
             .Concat(UninstallRegistryKeys(enriched))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -5500,7 +5501,8 @@ exit /b 0
         // Засеваем уже записанным: ветки из профиля-файла экспортируются раньше, и чистка
         // устаревших удаляла их сразу после создания.
         var writtenFiles = profile.RegistryFiles.Select(f => Path.GetFileName(f)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var folders = profile.AllLinks().Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\')).ToList();
+        // Вместе с физическими путями пакета: EVE и Majestic, запущенные через ссылку, пишут в реестр D:\…\Data\….
+        var folders = RollbackDrill.ProgramRoots(profile, portableRoot);
         var keys = RegistryCandidateKeys(tokens)
             .Concat(SearchRegistryKeys(tokens, log).Where(key => IsOwnedInSystemBranch(key, folders, WindowsRegistryView.Instance)))
             .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, folders))

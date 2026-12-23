@@ -118,7 +118,7 @@ public static class PackageVerifier
         // не откроет. Видно только там, где программа стоит, — на клиенте сравнивать не с чем.
         try
         {
-            var missing = AutoPortableBuilder.MissingProtocols(profile, WindowsRegistryView.Instance);
+            var missing = AutoPortableBuilder.MissingProtocols(profile, ConfigStore.ResolvePortableRoot(fullPackagePath), WindowsRegistryView.Instance);
             if (missing.Count > 0)
             {
                 issues.Add(Warning("protocol_missing",

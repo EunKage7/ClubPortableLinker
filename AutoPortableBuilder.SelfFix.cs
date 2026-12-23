@@ -116,7 +116,10 @@ public static partial class AutoPortableBuilder
             var words = SplitWords(name!).Where(w => !TokenStopWords.Contains(w, StringComparer.OrdinalIgnoreCase)).ToList();
             if (ProgramFootprint.Compact(value).Equals(whole, StringComparison.OrdinalIgnoreCase)
                 || ContainsTokenAtWordStart(value, whole)
-                || words.Count > 0 && words.All(w => ContainsTokenAtWordStart(value, w)))
+                || words.Count > 0 && words.All(w => ContainsTokenAtWordStart(value, w))
+                // «Once Human Launcher» и папка OnceHuman.
+                || words.Count > 1 && ContainsTokenAtWordStart(value, string.Concat(words))
+                || IsCompanyOf(value, words))
             {
                 return true;
             }
@@ -125,10 +128,26 @@ public static partial class AutoPortableBuilder
         return false;
     }
 
+    // «GOG Galaxy» и GOG.com, «BattleState (Tarkov)» и Battlestate Games: первое слово имени и дальше только
+    // хвост компании. Просто «Call of Duty» без хвоста — серия, её не берём.
+    private static bool IsCompanyOf(string value, IReadOnlyList<string> words)
+    {
+        var parts = WordRegex().Matches(value).Select(m => m.Value).ToList();
+        return words.Count > 0 && parts.Count > 1
+               && parts[0].Equals(words[0], StringComparison.OrdinalIgnoreCase)
+               && parts.Skip(1).All(p => CompanyTails.Contains(p));
+    }
+
+    private static readonly HashSet<string> CompanyTails = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "com", "net", "org", "games", "game", "studio", "studios", "entertainment", "interactive", "software",
+        "inc", "ltd", "llc", "gmbh", "corp", "corporation", "sp", "z", "o"
+    };
+
     private static readonly HashSet<string> ClassesShelves = new(StringComparer.OrdinalIgnoreCase)
     {
         "TypeLib", "CLSID", "Interface", "AppID", "Applications", "Installer", "Local Settings", "MIME", "Extensions",
-        "Record", "Component Categories", "SystemFileAssociations", "ActivatableClasses", "Drive", "Directory", "Folder", "*", "AllFilesystemObjects"
+        "Record", "Component Categories", "SystemFileAssociations", "ActivatableClasses", "Drive", "Directory", "Folder", "*", "AllFilesystemObjects", "AppUserModelId"
     };
 
     private static bool IsClassesShelf(IReadOnlyList<string> parts)
@@ -139,7 +158,7 @@ public static partial class AutoPortableBuilder
         }
 
         var inside = parts.Skip(1).SkipWhile(p => p.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)).ToList();
-        return inside.Count == 0 || inside.Count == 1 && ClassesShelves.Contains(inside[0]);
+        return inside.Count == 0 || inside.Count == 1 && (ClassesShelves.Contains(inside[0]) || RecipeStore.SystemClasses.Contains(inside[0], StringComparer.OrdinalIgnoreCase));
     }
 
     // Папка или ветка другого известного лаунчера (Epic, Riot…), если сам пакет не о нём.
@@ -184,7 +203,10 @@ public static partial class AutoPortableBuilder
     // а нужное внутри. Берём только вложенную: рядом у вендора может лежать другая программа.
     internal static IReadOnlyList<string> OwnRegistryKeysWithin(string packageName, string mainFolder, string key, IReadOnlyList<string> programFolders, IRegistryView registry)
     {
-        const int maxDepth = 3, maxVisited = 500;
+        // Полки Classes длинные (CLSID — тысячи ключей), зато вглубь по чужим классам не ходим.
+        const int maxDepth = 3;
+        var inClasses = key.Contains(@"\Classes\", StringComparison.OrdinalIgnoreCase);
+        var maxVisited = inClasses ? 20_000 : 500;
         var own = new List<string>();
         var queue = new Queue<(string Key, int Depth)>([(key, 0)]);
         for (var visited = 0; queue.Count > 0 && visited < maxVisited; visited++)
@@ -194,7 +216,7 @@ public static partial class AutoPortableBuilder
             {
                 own.Add(current);
             }
-            else if (depth < maxDepth && !RollbackDrill.IsSystemKey(current))
+            else if (depth < (inClasses ? 1 : maxDepth) && !RollbackDrill.IsSystemKey(current))
             {
                 foreach (var child in registry.SubKeyNames(current))
                 {
@@ -239,14 +261,16 @@ public static partial class AutoPortableBuilder
     }
 
     // Протоколы программы (link2ea://…), которые есть на этом ПК, но которых нет в пакете.
-    internal static List<string> MissingProtocols(AppProfile profile, IRegistryView registry)
+    internal static List<string> MissingProtocols(AppProfile profile, string portableRoot, IRegistryView registry)
     {
-        var folders = profile.AllLinks().Select(l => Path.GetFullPath(PathTokens.Expand(l.Source, profile)).TrimEnd('\\')).ToList();
+        var folders = RollbackDrill.ProgramRoots(profile, portableRoot);
         var covered = GameSync.ReadCoveredRegistryKeys(profile);
         return ProgramFootprint.ProtocolKeys(registry, folders)
             .Where(key => !covered.Any(c => GameSync.KeyCoveredBy(key, c))
                           && !PackageVerifier.LooksLikeForeignRegistryKey(profile.Name, key)
-                          && PackageTrust.FindForbiddenInText($"[{key}]").Count == 0)
+                          && PackageTrust.FindForbiddenInText($"[{key}]").Count == 0
+                          // Тот же отбор, что при экспорте: иначе «Починить» обещает и не добавляет.
+                          && ForeignSoftware.OwnerOfRegistryText(profile.Name, $"[{key}]\r\n@=\"{registry.Value(key + @"\shell\open\command", "")}\"") is null)
             .ToList();
     }
 

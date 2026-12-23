@@ -124,6 +124,11 @@ public sealed class SelfFixTests : IDisposable
     [InlineData("Ubisoft Game Launcher", "Ubisoft Connect", true)]
     [InlineData("Telegram Desktop", "EA Desktop", false)]
     [InlineData("EADesktop", "EA Desktop", true)]
+    [InlineData("OnceHuman", "Once Human Launcher", true)]
+    [InlineData("GOG.com", "GOG Galaxy", true)]
+    [InlineData("Battlestate Games", "BattleState (Tarkov)", true)]
+    [InlineData("Call of Duty", "Call of Duty Black Ops", false)]
+    [InlineData("War", "War Thunder", false)]
     public void One_shared_word_is_not_a_name(string folder, string program, bool own)
     {
         Assert.Equal(own, AutoPortableBuilder.IsNamedAs(folder, program));
@@ -182,6 +187,25 @@ public sealed class SelfFixTests : IDisposable
 
         Assert.Equal([classes + "link2zbx"], ProgramFootprint.ProtocolKeys(registry, [Main]));
         Assert.Empty(ProgramFootprint.ProtocolKeys(registry, []));
+
+        // Обработчик http — выбор пользователя: с пакетом он не ездит, даже если это наш exe.
+        registry.Set(classes + "http", "URL Protocol", "").Set(classes + @"http\shell\open\command", "", Main + @"\z.exe %1");
+        Assert.Equal([classes + "link2zbx"], ProgramFootprint.ProtocolKeys(registry, [Main]));
+        Assert.False(AutoPortableBuilder.IsOwnRegistryKey("Zorblax", Main, classes + "http", [Main], registry));
+    }
+
+    [Fact]
+    public void Missing_protocols_know_the_package_path_and_promise_only_what_can_be_added()
+    {
+        const string classes = @"HKEY_CURRENT_USER\SOFTWARE\Classes\";
+        const string root = @"D:\Programs\Zorblax";
+        var registry = new FakeRegistryView();
+        void Protocol(string name, string exe) => registry.Set(classes + name, "URL Protocol", "").Set(classes + name + @"\shell\open\command", "", exe + " %1");
+        Protocol("zbxlink", root + @"\Data\Program Files\Zorblax\z.exe");
+        Protocol("vscode", root + @"\Data\Program Files\Zorblax\Microsoft VS Code\Code.exe");
+        var profile = new AppProfile { Name = "Zorblax", PortableRoot = root, Links = [new LinkRule { Name = "broken", Source = "", Target = "" }] };
+
+        Assert.Equal([classes + "zbxlink"], AutoPortableBuilder.MissingProtocols(profile, root, registry));
     }
 
     // ---------- какие ветки брать ----------
