@@ -45,7 +45,7 @@ public static partial class RollbackDrill
     internal static List<string> CollectPackageServices(AppProfile profile, IReadOnlyCollection<string> programRoots)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
+        foreach (var file in PortableEngine.CollectRegistryFilesForApply(profile))
         {
             string path;
             try

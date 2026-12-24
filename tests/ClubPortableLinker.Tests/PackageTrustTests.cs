@@ -237,6 +237,56 @@ public class PackageTrustTests
         return process.ExitCode == 1;
     }
 
+    // Run.bat смотрит все .reg одним проходом (:regscan) и чистые больше не перечитывает. Поэтому
+    // проход обязан ловить то же, что проверка по одному, где бы плохой файл ни лежал.
+    [Theory]
+    [InlineData("clean", true)]
+    [InlineData("run", false)]
+    [InlineData("malformed", false)]
+    [InlineData("subfolder", false)]
+    [InlineData("after-long-line", false)]
+    [InlineData("after-no-newline", false)]
+    [InlineData("locked", false)]
+    public void Run_bat_scans_the_whole_registry_folder_at_once(string what, bool clean)
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-trust scan & (x) ").FullName;
+        try
+        {
+            var profile = GuardedProfile(root);
+            var registry = Path.Combine(root, ConfigStore.PortableDirectoryName, "Registry");
+            Directory.CreateDirectory(Path.Combine(registry, "Games"));
+            void Reg(string name, string body) => File.WriteAllText(Path.Combine(registry, name), RegHeader + body, Encoding.Unicode);
+            const string bad = "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n\"x\"=\"evil\"\r\n";
+
+            Reg("a.reg", "[HKEY_CURRENT_USER\\Software\\App]\r\n\"x\"=\"1\"\r\n");
+            Reg("b.reg", what switch
+            {
+                "run" => bad,
+                "malformed" => "[HKEY_LOCAL_MACHINE\\SOFTWARE\\\\Microsoft\\Windows]\r\n",
+                "after-long-line" => "[HKEY_CURRENT_USER\\Software\\App]\r\n\"long\"=\"" + new string('a', 300_000) + "\"\r\n",
+                _ => "[HKEY_CURRENT_USER\\Software\\App]"
+            });
+            if (what is "subfolder") Reg("Games\\c.reg", bad);
+            if (what is "after-long-line") Reg("c.reg", bad);
+            if (what is "after-no-newline") File.WriteAllText(Path.Combine(registry, "c.reg"), bad, Encoding.Unicode);
+
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            var text = File.ReadAllText(Path.Combine(root, "Run.bat"));
+            var routine = text[text.IndexOf("\r\n:regscan\r\n", StringComparison.Ordinal)..text.IndexOf("\r\n:regimport\r\n", StringComparison.Ordinal)];
+            var probe = Path.Combine(root, "probe.cmd");
+            File.WriteAllText(probe, "@echo off\r\nchcp 65001 >nul\r\ncall :regscan \"%~1\"\r\nif defined CPL_CLEAN exit /b 7\r\nexit /b 3\r\n" + routine);
+
+            using var hold = what is "locked" ? File.Open(Path.Combine(registry, "b.reg"), FileMode.Open, FileAccess.Read, FileShare.None) : null;
+            using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{probe}\" \"{registry}\"\"") { UseShellExecute = false, CreateNoWindow = true })!;
+            Assert.True(process.WaitForExit(30_000));
+            Assert.Equal(clean ? 7 : 3, process.ExitCode);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Deletions_in_reg_are_found()
     {

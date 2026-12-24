@@ -61,10 +61,7 @@
 
   "Library": {
     "Files": ["%ProgramData%\\EA Desktop\\machine.ini"],
-    "Format": "ini",
     "Key": "machine.downloadinplacedir",
-    "PathStyle": { "Slash": "\\", "Trailing": true },
-    "IfMissing": "append",
     "Folders": ["EA Games", "EA"],
     "Script": "Library-EA.ps1"
   },

@@ -11,10 +11,14 @@ public sealed record PackageServiceResult(
     IReadOnlyList<string> Problems,
     IReadOnlyList<string> PortabilityIssues,
     IReadOnlyList<string> ImageNeeds,
-    IReadOnlyList<WatchNote>? Notes = null)
+    IReadOnlyList<WatchNote>? Notes = null,
+    IReadOnlyList<PackageVerificationIssue>? Issues = null)
 {
     /// <summary>Что линкер поправил сам и что осталось человеку — по-русски, для итога.</summary>
     public IReadOnlyList<WatchNote> WatchNotes => Notes ?? [];
+
+    /// <summary>Находки проверки (после правок): отчёт смены берёт их отсюда, а не проверяет пакет ещё раз.</summary>
+    public IReadOnlyList<PackageVerificationIssue> VerifyIssues => Issues ?? [];
 }
 
 // Ежедневное обслуживание игрового сервера одной командой.
@@ -57,6 +61,7 @@ public static class ServerMaintenance
             var total = 0;
             var invisibleBefore = 0;
             var captured = 0;
+            IReadOnlyList<PackageVerificationIssue> issues = [];
 
             try
             {
@@ -65,6 +70,7 @@ public static class ServerMaintenance
                 profileName = report.ProfileName ?? profileName;
                 log($"  состояние: {report.StateText}");
 
+                issues = report.Issues;
                 problems = ProblemsOf(report);
                 foreach (var problem in problems)
                 {
@@ -101,6 +107,7 @@ public static class ServerMaintenance
                         // Итог — по пакету ПОСЛЕ правок, а не до них.
                         report = PackageVerifier.Verify(package);
                         state = report.State;
+                        issues = report.Issues;
                         problems = ProblemsOf(report);
                         log($"  после правок: {report.StateText}");
                     }
@@ -182,7 +189,7 @@ public static class ServerMaintenance
             }
 
             results.Add(new PackageServiceResult(
-                package, profileName, state, total, invisibleBefore, captured, problems, portability, imageNeeds, notes));
+                package, profileName, state, total, invisibleBefore, captured, problems, portability, imageNeeds, notes, issues));
         }
 
         return results;

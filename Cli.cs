@@ -24,15 +24,6 @@ public static partial class Cli
             // Фоновое слежение не должно влезть посреди этой команды (сборка, репетиция отката).
             using var work = args.Contains("--watch", StringComparer.OrdinalIgnoreCase) ? null : MachineGate.HoldWork();
 
-            var configPath = ValueAfter(args, "--config") ?? "profiles.json";
-
-            if (args.Contains("--init", StringComparer.OrdinalIgnoreCase))
-            {
-                ConfigStore.WriteSample(configPath);
-                output.WriteLine($"Пример настроек записан: {Path.GetFullPath(configPath)}");
-                return 0;
-            }
-
             // Вердикт режима ДО сборки: нужен ли линкер лаунчеру и какой режим (none/reg/full).
             // Ничего не меняет на ПК — только читает рецепты, каталог и где лежит папка.
             // Мастер «портировать программу»: один вход — и дальше сам (Cli.Port.cs).
@@ -52,7 +43,7 @@ public static partial class Cli
                 return RunCheckLauncher(args, output);
             }
 
-            // Незнакомая программа: разведка, выученная схема игр, знания PortableApps (Cli.Footprint.cs).
+            // Незнакомая программа: разведка, выученная схема игр (Cli.Footprint.cs).
             if (args.Contains("--footprint", StringComparer.OrdinalIgnoreCase))
             {
                 return RunFootprint(args, output);
@@ -61,11 +52,6 @@ public static partial class Cli
             if (args.Contains("--learn-games", StringComparer.OrdinalIgnoreCase))
             {
                 return RunLearnGames(args, output);
-            }
-
-            if (args.Contains("--import-paf", StringComparer.OrdinalIgnoreCase))
-            {
-                return RunImportPaf(args, output);
             }
 
             if (args.Contains("--auto-folder", StringComparer.OrdinalIgnoreCase))
@@ -752,22 +738,12 @@ public static partial class Cli
                 var foreignCount = 0;
                 var versionedCount = 0;
                 var staleCount = 0;
-                foreach (var item in results)
+                foreach (var issue in results.SelectMany(item => item.VerifyIssues))
                 {
-                    try
-                    {
-                        foreach (var issue in PackageVerifier.Verify(item.PackagePath).Issues)
-                        {
-                            if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
-                            if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
-                            else if (issue.Code == "launcher_versioned_path") versionedCount++;
-                            else if (issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive") staleCount++;
-                        }
-                    }
-                    catch
-                    {
-                        // недоступный пакет уже посчитан как проблемный
-                    }
+                    if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
+                    else if (issue.Code == "launcher_versioned_path") versionedCount++;
+                    else if (issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive") staleCount++;
                 }
 
                 var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount, staleCount);
@@ -984,9 +960,8 @@ public static partial class Cli
                 // Без --package раньше молча проверялся profiles.json в текущей папке —
                 // невнятный «manifest_missing» вместо понятной ошибки об аргументе.
                 var packageFolder = ValueAfter(args, "--package")
-                    ?? (ValueAfter(args, "--config") is not null
-                        ? configPath
-                        : throw new InvalidOperationException("Не указан --package для --verify-package."));
+                    ?? ValueAfter(args, "--config")
+                    ?? throw new InvalidOperationException("Не указан --package для --verify-package.");
                 var report = PackageVerifier.Verify(packageFolder, ValueAfter(args, "--profile"));
                 if (ValueAfter(args, "--profile") is null) LinkerSettings.MarkChecked(ConfigStore.ResolvePortableRoot(packageFolder), report);
                 if (args.Contains("--json", StringComparer.OrdinalIgnoreCase))
@@ -1222,6 +1197,8 @@ public static partial class Cli
                 apply = false;
             }
 
+            var configPath = ValueAfter(args, "--config")
+                ?? throw new InvalidOperationException("Не указан --config <папка пакета>. Список команд: --help.");
             var config = ConfigStore.Load(configPath);
             var profile = config.FindProfile(profileName);
             if (args.Contains("--plan", StringComparer.OrdinalIgnoreCase) &&
@@ -1432,18 +1409,18 @@ public static partial class Cli
 
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
+        "--help", "--auto-folder", "--apply-package", "--verify-package",
         "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--fix-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
         "--profiles", "--check-recipes", "--accept-launcher", "--prune", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--watch", "--watch-install", "--watch-remove", "--unharden-package", "--harden", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
-        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--launcher", "--light-package", "--portable-game", "--in-place", "--game-id",
+        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--launcher", "--light-package", "--portable-game", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
         "--decide", "--all", "--in-image", "--strict", "--check-launcher", "--undo",
         "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full",
-        "--footprint", "--write-recipe", "--learn-games", "--import-paf", "--installed"
+        "--footprint", "--write-recipe", "--learn-games"
     };
 
     private static void ValidateKnownFlags(string[] args)
@@ -1711,10 +1688,7 @@ public static partial class Cli
         output.WriteLine(@"  ClubPortableLinker.exe --decide ""C:\Program Files\Незнакомая""   (вердикт по разведке, а не слепое «полный»)");
         output.WriteLine(@"  ClubPortableLinker.exe --learn-games --package ""D:\Programs\Лаунчер""   (по захваченной игре выучить, как лаунчер");
         output.WriteLine("        регистрирует игры; дальше новые подхватит --sync-games/--serve. Первая игра — --reg-snapshot + --reg-capture)");
-        output.WriteLine(@"  ClubPortableLinker.exe --import-paf ""X:\PortableApps\FooPortable"" --installed ""C:\Program Files\Foo""");
-        output.WriteLine(@"        (папки и ветки из launcher.ini PortableApps.com → profiles\Foo.json)");
         output.WriteLine();
-        output.WriteLine("  ClubPortableLinker.exe --init --config profiles.json");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\Program Files\\Epic Games\" --destination \"E:\\Programs\\Epic\" --name Epic");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\"");
         output.WriteLine("  ClubPortableLinker.exe --auto-folder --source \"C:\\RAGEMP\" --destination \"E:\\Programs\\RAGEMP\" --name RAGEMP");
@@ -1729,11 +1703,11 @@ public static partial class Cli
         output.WriteLine("  ClubPortableLinker.exe --build-from-snapshot --snapshot \"D:\\Temp\\before-fs.json\" --destination \"D:\\Programs\\App\" --no-apply");
         output.WriteLine("  ClubPortableLinker.exe --capture-delta --package \"E:\\Programs\\Steam\" --snapshot \"D:\\Temp\\before-fs.json\" --game Dota");
         output.WriteLine("  ClubPortableLinker.exe --capture-delta --package \"E:\\Programs\\Steam\" --snapshot \"D:\\Temp\\before-fs.json\" --apply");
-        output.WriteLine("  ClubPortableLinker.exe --plan --config profiles.json --profile BlueStacks");
-        output.WriteLine("  ClubPortableLinker.exe --plan --json --config profiles.json --profile BlueStacks");
+        output.WriteLine("  ClubPortableLinker.exe --plan --config \"D:\\Programs\\BlueStacks\" --profile BlueStacks");
+        output.WriteLine("  ClubPortableLinker.exe --plan --json --config \"D:\\Programs\\BlueStacks\" --profile BlueStacks");
         output.WriteLine("  ClubPortableLinker.exe --verify-package --package \"E:\\Programs\\Epic\" --json");
         output.WriteLine("  ClubPortableLinker.exe --export-zip --package \"E:\\Programs\\Epic\" --out \"E:\\Archives\\Epic-portable.zip\"");
-        output.WriteLine("  ClubPortableLinker.exe --apply --config profiles.json --profile BlueStacks --mode All");
+        output.WriteLine("  ClubPortableLinker.exe --apply --config \"D:\\Programs\\BlueStacks\" --profile BlueStacks --mode All");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --safe");
         output.WriteLine("  ClubPortableLinker.exe --apply-package --package \"E:\\Programs\\Epic\" --plan   (показать план, ничего не менять)");
         output.WriteLine();
@@ -1752,6 +1726,9 @@ public static partial class Cli
         output.WriteLine(@"  ClubPortableLinker.exe --harden-package --package ""D:\Programs\EA"" --apply   (закрыть от записи юзерами: .reg, скрипты, папки служб; код 2 = открыт)");
         output.WriteLine(@"  ClubPortableLinker.exe --clean-package --package ""D:\Programs\EA"" --apply    (убрать чужие и запрещённые ветки реестра в карантин)");
         output.WriteLine(@"  ClubPortableLinker.exe --refresh-profile --package ""D:\Programs\BlueStacks"" --apply   (обновить правила запуска старого пакета)");
+        output.WriteLine(@"  ClubPortableLinker.exe --refresh-launcher --package ""D:\Programs\Ubisoft"" --apply   (Run.bat смотрит в папку с номером версии: перевести на актуальную)");
+        output.WriteLine(@"  ClubPortableLinker.exe --relayout --package ""D:\Programs\Epic"" --apply   (старая раскладка пакета: переложить папки в Data\)");
+        output.WriteLine(@"  ClubPortableLinker.exe --serve --report   (обслуживание + итог в Telegram, бот задаётся в linker.settings.json)");
         output.WriteLine(@"  ClubPortableLinker.exe --adopt-orphans --package ""D:\Programs\Epic"" --apply   (ссылки в пакет, которых нет в манифесте: живые взять, мёртвые снять)");
         output.WriteLine(@"  ClubPortableLinker.exe --audit-ready --package ""D:\Programs\RAGEMP""   (хватит ли пакету библиотек на ЧИСТОМ ПК; код 2 = не хватит)");
         output.WriteLine(@"  ClubPortableLinker.exe --profiles                                       (профили-файлы из папки profiles рядом с exe)");

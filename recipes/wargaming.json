@@ -169,13 +169,7 @@
     "Files": [
       "%ProgramData%\\Wargaming.net\\GameCenter\\preferences.xml"
     ],
-    "Format": "xml",
     "Key": "/protocol/application/games_manager/default_install_path",
-    "PathStyle": {
-      "Slash": "\\",
-      "Trailing": false
-    },
-    "IfMissing": "insert-under-parent",
     "Folders": [
       "Wargaming",
       "World_of_Tanks",
@@ -204,12 +198,6 @@
         "UniqueBy": "working_dir"
       }
     ]
-  },
-  "Noise": {
-    "Tokens": [
-      "net"
-    ],
-    "Folders": []
   },
   "Notes": "Обновляется сам. Папка без wgc.exe = установка не завершена. Не путать с Lesta Game Center (lgc.exe) — отдельный рецепт."
 }

@@ -591,7 +591,7 @@ public static partial class RollbackDrill
         var all = new List<string>();
         skippedSystem = [];
 
-        foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
+        foreach (var file in PortableEngine.CollectRegistryFilesForApply(profile))
         {
             string path;
             try
@@ -784,7 +784,7 @@ public static partial class RollbackDrill
     internal static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir, ISet<string>? managed = null)
     {
         var expected = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
+        foreach (var file in PortableEngine.CollectRegistryFilesForApply(profile))
         {
             string path;
             try

@@ -5,8 +5,7 @@ namespace ClubPortableLinker;
 // Умный линкер для незнакомых программ — из командной строки:
 //   --footprint "<папка>" [--name X] [--write-recipe] [--json]   разведка: что программе принадлежит и почему
 //   --learn-games --package "<пакет>"                              выучить, как лаунчер регистрирует игры
-//   --import-paf "<ini|папка XPortable>" [--installed "<папка>"]   знания PortableApps.com → profiles\<имя>.json
-// Все три ничего не переносят и не импортируют: только читают и пишут свои файлы-знания.
+// Обе ничего не переносят и не импортируют: только читают и пишут свои файлы-знания.
 public static partial class Cli
 {
     private static int RunFootprint(string[] args, TextWriter output)
@@ -81,42 +80,6 @@ public static partial class Cli
 
         PackageIntegrity.Write(portableRoot, output.WriteLine);
         output.WriteLine($"Схема записана: {LearnedGames.PathFor(portableRoot)}. Новые игры этого лаунчера заберёт --sync-games (и --serve).");
-        return 0;
-    }
-
-    private static int RunImportPaf(string[] args, TextWriter output)
-    {
-        var source = ValueAfter(args, "--import-paf")
-            ?? throw new InvalidOperationException("Укажите launcher.ini PortableApps: --import-paf \"…\\App\\AppInfo\\Launcher\\FooPortable.ini\".");
-        var ini = PortableAppsImport.FindLauncherIni(source);
-        var import = PortableAppsImport.Convert(ini, ValueAfter(args, "--installed"));
-        if (ValueAfter(args, "--name") is { Length: > 0 } name)
-        {
-            import.Profile.Name = name;
-        }
-
-        foreach (var folder in import.Profile.Folders)
-        {
-            output.WriteLine($"  + папка {folder}");
-        }
-
-        foreach (var key in import.Profile.RegistryKeys)
-        {
-            output.WriteLine($"  + реестр {key}");
-        }
-
-        foreach (var note in import.Notes)
-        {
-            output.WriteLine($"  - {note}");
-        }
-
-        if (import.Profile.Folders.Count == 0 && import.Profile.RegistryKeys.Count == 0)
-        {
-            return 2;
-        }
-
-        var path = ExternalProfileStore.Save(import.Profile);
-        output.WriteLine($"Профиль записан: {path}. Следующая сборка этой программы возьмёт папки и ветки из него.");
         return 0;
     }
 }

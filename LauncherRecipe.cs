@@ -33,7 +33,6 @@ public sealed class LauncherRecipe
     public RecipeRegistry Registry { get; set; } = new();
     public RecipeLibrary? Library { get; set; }
     public RecipeGames? Games { get; set; }
-    public RecipeNoise? Noise { get; set; }
     // Сессия аккаунта (Discord, Roblox): в пакете её быть не должно — клуб общий, следующий
     // клиент оказался бы в чужом аккаунте. Run.bat стирает эти пути перед каждым запуском.
     public List<RecipeFolder> Secrets { get; set; } = [];
@@ -120,9 +119,6 @@ public sealed class RecipeRegistryCondition
 public sealed class RecipeVariantOverride
 {
     public string? Mode { get; set; }
-    public RecipeLauncher? Launcher { get; set; }
-    public List<RecipeFolder>? Folders { get; set; }
-    public RecipeLibrary? Library { get; set; }
 }
 
 public sealed class RecipeLauncher
@@ -175,11 +171,7 @@ public sealed class RecipeOwns
 public sealed class RecipeLibrary
 {
     public List<string> Files { get; set; } = [];
-    public string? Format { get; set; }
     public string? Key { get; set; }
-    public RecipePathStyle? PathStyle { get; set; }
-    public string? IfMissing { get; set; }
-    public string? Subfolder { get; set; }
     public List<string> Folders { get; set; } = [];
     // Свой скрипт «Library-<Имя>.ps1», вшитый в exe рядом с рецептом. Имя файла попадает в
     // пакет как есть (.portable\Library-<Имя>.ps1) и в метки PreRun.
@@ -279,10 +271,4 @@ public sealed class RecipeRegistryWrite
     public string? UniqueBy { get; set; }
     // Чем начать файл, если его ещё нет. Пусто — без файла ничего не пишем.
     public string? Create { get; set; }
-}
-
-public sealed class RecipeNoise
-{
-    public List<string> Tokens { get; set; } = [];
-    public List<string> Folders { get; set; } = [];
 }

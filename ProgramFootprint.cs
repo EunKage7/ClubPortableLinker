@@ -1070,7 +1070,6 @@ public static class ProgramFootprint
             recipe.Library = new RecipeLibrary
             {
                 Files = lib.Format == "registry" ? [] : [Portablize(lib.Source)],
-                Format = lib.Format,
                 Key = lib.Format == "registry" ? lib.Source + "|" + lib.Key : lib.Key,
                 Folders = [Path.GetFileName(lib.Value.TrimEnd('\\'))]
             };
