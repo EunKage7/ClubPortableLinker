@@ -41,6 +41,10 @@ public sealed class LauncherRecipe
     // при закрытии пакета такая папка получает их только по наследству (PackageAcl).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string> SelfAclFolders { get; set; } = [];
 
+    // Программа обновляется в новую папку рядом со старой: `<хвост пути>\*\<файл>`, где файл — тот, что
+    // она пишет последним. Пока его нет, папка недокачана, и Run.bat её не запускает (VersionFolder).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? VersionReady { get; set; }
+
     // Записан линкером после удачной репетиции (RecipeLearner). Такой рецепт линкер вправе
     // обновить сам, а разведка при сборке продолжает его дополнять (новая версия, новые папки).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Learned { get; set; }

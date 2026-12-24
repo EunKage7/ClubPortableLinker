@@ -261,7 +261,15 @@ public static class PackageWatch
         var drift = LauncherStamps.FindDrift(profile);
         if (drift.Count == 0)
         {
-            return false;
+            // Номер версии уже принят, а папка в пакете прежняя (отметку поставили после обновления).
+            if (!VersionFolder.IsBehind(profile))
+            {
+                return false;
+            }
+
+            Accept(root, config, profile, log);
+            notes.Add(new WatchNote(WatchKind.Fixed, "launcher_updated", "Программа обновилась в новую папку: записал её в пакет."));
+            return true;
         }
 
         var what = string.Join(", ", drift.Select(d => $"«{d.Batch}» {d.Was} → {d.Now}"));
@@ -324,8 +332,14 @@ public static class PackageWatch
     /// <summary>Принять текущую версию лаунчера.</summary>
     public static void Accept(string root, PortableConfig config, AppProfile profile, Action<string> log)
     {
+        var moved = VersionFolder.Adopt(profile, log);
         LauncherStamps.Restamp(profile);
         ConfigStore.SavePackage(root, config);
+        if (moved)
+        {
+            PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
+        }
+
         PackageIntegrity.Write(root, log);
     }
 

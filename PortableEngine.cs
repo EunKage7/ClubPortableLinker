@@ -534,8 +534,8 @@ public static class PortableEngine
             // Сразу после переезда в Data\ ссылка на C: ещё смотрит в старое место (или её нет),
             // а exe уже лежит в пакете — это не «запускатель не найден», применение его найдёт.
             var inPackage = MapThroughLinks(exe, profile);
-            if (!File.Exists(exe) && PackageVerifier.ResolveVersionedExe(exe) is null
-                && !File.Exists(inPackage) && PackageVerifier.ResolveVersionedExe(inPackage) is null)
+            if (!File.Exists(exe) && VersionFolder.CurrentExe(exe) is null
+                && !File.Exists(inPackage) && VersionFolder.CurrentExe(inPackage) is null)
             {
                 issues.Add(new PlanIssue(
                     "warning",
@@ -1245,68 +1245,6 @@ public static class PortableEngine
     // Тот же список, что уходит в apply и в глоб Run.bat. Нужен репетиции отката
     // (RollbackDrill): она обязана снести РОВНО те ветки, которые Run.bat потом вернёт,
     // иначе репетиция проверяла бы не самолечение, а собственную выдумку.
-    // Запускатель в версионной папке (Roblox: Versions\version-<hash>, Squirrel: app-1.2.3,
-    // Ubisoft: patch\13225) живёт до первого обновления: программа кладёт новую папку,
-    // старую удаляет — и Run.bat запускал пустоту. На клиенте клуба обновление случается
-    // само, без оператора, так что чинить --refresh-launcher уже поздно. Run.bat ищет exe
-    // на лету: если прежнего пути нет, берёт самую свежую соседнюю версию с тем же exe.
-    // Строка возвращается готовой для вставки; без версионного сегмента — пустая.
-    internal static string VersionedExeResolver(string batchExe, string batchWorkDir, out string launchExe, out string launchDir)
-    {
-        launchExe = batchExe;
-        launchDir = batchWorkDir;
-
-        var segments = batchExe.Split('\\');
-        var at = -1;
-        string pattern = "";
-        for (var i = segments.Length - 2; i >= 1; i--)
-        {
-            var segment = segments[i];
-            if (PackageVerifier.IsHashVersionSegment(segment))
-            {
-                pattern = "version-*";
-            }
-            else if (segment.StartsWith("app-", StringComparison.OrdinalIgnoreCase) && segment.Length > 4 && char.IsDigit(segment[4]))
-            {
-                pattern = "app-*";
-            }
-            else if (segment.Any(char.IsDigit) && segment.All(c => char.IsDigit(c) || c == '.'))
-            {
-                pattern = "*";
-            }
-            else
-            {
-                continue;
-            }
-
-            at = i;
-            break;
-        }
-
-        if (at < 0)
-        {
-            return "";
-        }
-
-        var parent = string.Join("\\", segments[..at]);
-        var rest = string.Join("\\", segments[(at + 1)..]);
-        var exeDir = Path.GetDirectoryName(batchExe) ?? "";
-        launchExe = "%CPL_EXE%";
-        if (string.Equals(batchWorkDir.TrimEnd('\\'), exeDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-        {
-            launchDir = "%CPL_EXE_DIR%";
-        }
-
-        return new StringBuilder()
-            .AppendLine("rem Версионная папка запускателя меняется при обновлении: прежней нет - берём свежую.")
-            .AppendLine($"set \"CPL_EXE={batchExe}\"")
-            .AppendLine("if exist \"%CPL_EXE%\" goto :cpl_exe_ok")
-            .AppendLine($"for /f \"delims=\" %%D in ('dir /b /ad /o-d \"{parent}\\{pattern}\" 2^>nul') do if exist \"{parent}\\%%D\\{rest}\" ( set \"CPL_EXE={parent}\\%%D\\{rest}\" & goto :cpl_exe_ok )")
-            .AppendLine(":cpl_exe_ok")
-            .Append("for %%I in (\"%CPL_EXE%\") do set \"CPL_EXE_DIR=%%~dpI\"")
-            .ToString();
-    }
-
     internal static List<string> CollectRegistryFilesForApply(AppProfile profile)
     {
         var result = new List<string>();
@@ -1389,7 +1327,7 @@ public static class PortableEngine
 
         if (apply)
         {
-            ImportForThisUser(path, log);
+            ImportForThisPc(profile, path, log);
             log("  импортировано");
             // Что именно импортировали — единственный след: сам импорт реестра необратим,
             // прежние значения ключей пакету неизвестны (см. комментарий к Restore).
@@ -1398,11 +1336,12 @@ public static class PortableEngine
         }
     }
 
-    // Пакет собран под другим пользователем: в значениях его C:\Users\<имя>. Сам файл не меняем.
-    private static void ImportForThisUser(string path, Action<string> log)
+    // Пакет собран под другим пользователем или программа с тех пор обновилась: подставляем папку
+    // этого пользователя и свежую версию, как Run.bat. Сам файл не меняем.
+    private static void ImportForThisPc(AppProfile profile, string path, Action<string> log)
     {
         var text = File.ReadAllText(path);
-        var mine = RegistryExportFix.RebaseUserPaths(text, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        var mine = VersionFolder.RebaseToCurrent(profile, RegistryExportFix.RebaseUserPaths(text, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
         if (text.Contains('\uFFFD') || text.StartsWith("REGEDIT4", StringComparison.Ordinal) || string.Equals(text, mine, StringComparison.OrdinalIgnoreCase))
         {
             RunProcess(RegExePath, $"import \"{path}\"");
@@ -1415,7 +1354,7 @@ public static class PortableEngine
             var copy = Path.Combine(folder.FullName, Path.GetFileName(path));
             File.WriteAllText(copy, mine, Encoding.Unicode);
             RunProcess(RegExePath, $"import \"{copy}\"");
-            log("  пути пользователя подставлены под этот ПК");
+            log("  пути подставлены под этот ПК");
         }
         finally
         {
@@ -1423,23 +1362,24 @@ public static class PortableEngine
         }
     }
 
+    // Те же папки, что импортирует Run.bat.
+    internal static IReadOnlyList<string> PackageRegistryFiles(AppProfile profile)
+    {
+        var root = SafeFullPath(PathTokens.Expand(profile.PortableRoot, profile));
+        return string.IsNullOrEmpty(root)
+            ? []
+            : [.. new[] { Path.Combine(ConfigStore.PortableDirectoryName, "Registry"), "Registry", "Reg" }
+                .Select(f => Path.Combine(root, f)).Where(Directory.Exists)
+                .SelectMany(f => Directory.EnumerateFiles(f, "*.reg", SearchOption.AllDirectories))];
+    }
+
     // Под какими пользователями записаны пути к программе в .reg пакета.
     internal static IReadOnlyList<string> PackageUserFolders(AppProfile profile)
     {
-        var root = SafeFullPath(PathTokens.Expand(profile.PortableRoot, profile));
-        if (string.IsNullOrEmpty(root))
-        {
-            return [];
-        }
-
-        // Те же папки, что импортирует Run.bat.
-        var folders = new[] { Path.Combine(ConfigStore.PortableDirectoryName, "Registry"), "Registry", "Reg" }
-            .Select(f => Path.Combine(root, f)).Where(Directory.Exists);
-
         // Папки программы в профиле; сам профиль отрезаем: пакет мог быть собран под другим именем.
         var inProfile = profile.AllLinks().Select(l => RunBatSourceInProfile(SafeFullPath(PathTokens.Expand(l.Source, profile))))
             .Where(rest => rest.Length > 0).ToList();
-        return [.. folders.SelectMany(f => Directory.EnumerateFiles(f, "*.reg", SearchOption.AllDirectories))
+        return [.. PackageRegistryFiles(profile)
             .SelectMany(f => RegistryExportFix.UserFolders(File.ReadAllText(f), inProfile))
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
     }
@@ -1772,9 +1712,10 @@ public static class PortableEngine
     // Поколение генератора Run.bat. Растёт, когда в батнике меняется то, что пакетам нужно
     // получить ВСЕМ: 3 — robocopy /XJ в :absorb, две части (/cpl-machine), фильтр .reg;
     // 4 — фильтр .reg видит кривые записи ключа, проверка «ссылка живая», команды из System32.
+    // 5 — после обновления программы берётся свежая папка версии, даже если прежняя осталась.
     // Run.bat без метки или со старым числом — собран старым линкером: проверка говорит
     // batch_outdated, --serve пересобирает такие батники сам (данные пакета не трогаются).
-    internal const int RunBatGeneration = 4;
+    internal const int RunBatGeneration = 5;
     internal const string RunBatGenerationPrefix = "rem cpl-gen ";
 
     internal static bool IsRunBatOutdated(string path)
@@ -1879,6 +1820,7 @@ public static class PortableEngine
             .AppendLine("if errorlevel 1 exit /b 1")
             .AppendLine("goto :start");
 
+        var version = VersionFolder.Parse(batchExe);
         var links = RunBatLinkLines(profile);
         content.AppendLine();
         if (links.Count > 0)
@@ -1913,8 +1855,13 @@ public static class PortableEngine
             .AppendLine()
             .AppendLine("rem ===== Запуск =====")
             .AppendLine(":start")
-            .AppendLine("call :links")
-            .AppendLine("call :reg");
+            .AppendLine("call :links");
+        if (version is not null)
+        {
+            content.AppendLine($"call {VersionRoutine}");
+        }
+
+        content.AppendLine("call :reg");
         if (preRunLine is not null)
         {
             content.AppendLine(preRunLine);
@@ -1922,9 +1869,9 @@ public static class PortableEngine
 
         content.AppendLine("if \"%CPL_PHASE%\"==\"all\" call :up_mark");
 
-        // Сверху — одна строка: какую программу запускаем. Поиск свежей версии (Roblox:
-        // version-<hash>, Squirrel: app-1.2.3), проверка «программа есть» и рабочая папка —
-        // в подпрограмме :exe внизу.
+        // Сверху — одна строка: какую программу запускаем. Свежую версию (Roblox: version-<hash>,
+        // Squirrel: app-1.2.3) к этому месту уже нашла :version, проверка «программа есть» и
+        // рабочая папка — в подпрограмме :exe внизу.
         content
             .AppendLine($"call :exe \"{batchExe}\" || goto :end")
             .AppendLine($"start \"{SafeCmdName(batch.Name)}\" \"%CPL_EXE%\" {SanitizeBatchArguments(batch.Arguments)}".TrimEnd())
@@ -1938,7 +1885,7 @@ public static class PortableEngine
             .AppendLine("set \"CPL_PHASE=machine\"")
             .AppendLine("net session >nul 2>nul || (echo   [ОШИБКА] /cpl-machine нужны права администратора. & exit /b 1)")
             .AppendLine("call :links")
-            .AppendLine("call :reg")
+            .AppendLine(version is null ? "call :reg" : $"call {VersionRoutine}\r\ncall :reg")
             .AppendLine(preRunLine is null ? "rem (PortablePreRun.bat у пакета нет)" : preRunLine.Replace(" %*", ""))
             .AppendLine("call :up_mark")
             .AppendLine("goto :end")
@@ -1951,24 +1898,15 @@ public static class PortableEngine
             .AppendLine(":exe")
             .AppendLine("set \"CPL_EXE=%~1\"");
 
-        var resolver = VersionedExeResolver(batchExe, batchWorkDir, out _, out var launchDir);
-        if (resolver.Length > 0)
+        if (version is not null)
         {
-            // Первая строка резолвера задаёт CPL_EXE литералом — у нас он уже пришёл аргументом.
-            var lines = resolver.Split(["\r\n", "\n"], StringSplitOptions.None)
-                .Where(l => !l.StartsWith("set \"CPL_EXE=", StringComparison.Ordinal) && !l.StartsWith("rem ", StringComparison.Ordinal));
-            foreach (var line in lines)
-            {
-                content.AppendLine(line);
-            }
+            content.AppendLine("if exist \"%CPL_FRESH%\" set \"CPL_EXE=%CPL_FRESH%\"");
         }
-        else
-        {
-            content.AppendLine("for %%I in (\"%CPL_EXE%\") do set \"CPL_EXE_DIR=%%~dpI\"");
-            launchDir = string.Equals(batchWorkDir.TrimEnd('\\'), (Path.GetDirectoryName(batchExe) ?? "").TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
-                ? "%CPL_EXE_DIR%"
-                : batchWorkDir;
-        }
+
+        content.AppendLine("for %%I in (\"%CPL_EXE%\") do set \"CPL_EXE_DIR=%%~dpI\"");
+        var launchDir = string.Equals(batchWorkDir.TrimEnd('\\'), (Path.GetDirectoryName(batchExe) ?? "").TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+            ? "%CPL_EXE_DIR%"
+            : batchWorkDir;
 
         // Самообновляемых лаунчеров (Electron: Arizona/Родина, RSI) в пакете нет намеренно —
         // на ПК без установленной программы `cd /d` уходил в никуда.
@@ -1980,8 +1918,50 @@ public static class PortableEngine
             .AppendLine($"cd /d \"{launchDir}\"")
             .AppendLine("exit /b 0");
 
-        AppendRunBatServiceRoutines(content, profile);
+        AppendRunBatVersion(content, version, UpMarkName(profile, batch));
+        AppendRunBatServiceRoutines(content, profile, version);
         return content;
+    }
+
+    internal const string VersionRoutine = ":version";
+
+    // Какую версию запускать — тем же правилом, что VersionFolder.Freshest: exe новее прежнего.
+    // Время файлов сравнивает xcopy /L /D (ничего не копирует): в самом cmd дата — текст в формате
+    // этой Windows. Версия входит в имя метки: обновилась программа — реестр машины вернём заново.
+    private static void AppendRunBatVersion(StringBuilder content, VersionFolder? version, string upMark)
+    {
+        if (version is null)
+        {
+            return;
+        }
+
+        content
+            .AppendLine()
+            .AppendLine("rem :version - после обновления программа лежит в новой папке, а старая может остаться: берём свежую.")
+            .AppendLine(VersionRoutine)
+            .AppendLine($"set \"CPL_VER={version.Name}\"")
+            .AppendLine($"set \"CPL_FRESH={version.Exe}\"")
+            .AppendLine($"for /f \"delims=\" %%D in ('dir /b /ad \"{version.Parent}\\{version.Pattern}\" 2^>nul') do set \"CPL_TRYVER=%%D\"& call :version_try")
+            .AppendLine($"set \"CPL_UP={upMark}-%CPL_VER%\"")
+            .AppendLine("exit /b 0")
+            .AppendLine(":version_try")
+            .AppendLine($"set \"CPL_TRY={version.Parent}\\%CPL_TRYVER%\\{version.Rest}\"")
+            .AppendLine("if not exist \"%CPL_TRY%\" exit /b 0")
+            .AppendLine("if /i \"%CPL_TRY%\"==\"%CPL_FRESH%\" exit /b 0");
+        if (version.ReadyFile is { } ready)
+        {
+            content
+                .AppendLine("rem Обновление не докачано - эту папку не запускаем.")
+                .AppendLine($"if not exist \"{version.Parent}\\%CPL_TRYVER%\\{ready}\" exit /b 0");
+        }
+
+        content
+            .AppendLine("if not exist \"%CPL_FRESH%\" goto :version_take")
+            .AppendLine("xcopy \"%CPL_TRY%\" \"%CPL_FRESH%\" /L /D /Y 2>nul | findstr /l /c:\"\\\\\" >nul || exit /b 0")
+            .AppendLine(":version_take")
+            .AppendLine("set \"CPL_FRESH=%CPL_TRY%\"")
+            .AppendLine("set \"CPL_VER=%CPL_TRYVER%\"")
+            .AppendLine("exit /b 0");
     }
 
     // Строки `call :link "<путь Windows>"` — по одной на ссылку. Если цель лежит не по
@@ -2048,7 +2028,7 @@ public static class PortableEngine
         return match.Success ? "%USERPROFILE%\\" + EscapeBatchPercent(match.Groups["rest"].Value) : batchPath;
     }
 
-    internal static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile)
+    internal static void AppendRunBatServiceRoutines(StringBuilder content, AppProfile profile, VersionFolder? version = null)
     {
         var log = $"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs";
         content
@@ -2083,7 +2063,7 @@ public static class PortableEngine
             // пересборке Run.bat (новые игры, ссылки), так что устаревшая метка не обманет.
             .AppendLine("rem :up_check - нужна ли машинная часть: нет метки или какая-то ссылка вне профиля не стоит.")
             .AppendLine(":up_check")
-            .AppendLine("set \"CPL_NEED=\"")
+            .AppendLine(version is null ? "set \"CPL_NEED=\"" : $"set \"CPL_NEED=\"\r\ncall {VersionRoutine}")
             .AppendLine("reg query \"HKLM\\SOFTWARE\\ClubPortableLinker\\Up\" /v \"%CPL_UP%\" >nul 2>nul || (set \"CPL_NEED=1\" & exit /b 0)")
             .AppendLine("set \"CPL_PHASE=check\"")
             .AppendLine("call :links")
@@ -2176,13 +2156,13 @@ public static class PortableEngine
             .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")
             .AppendLine(":reg");
 
-        var userFolders = AppendRunBatRegistry(content, profile);
+        var (userFolders, versions) = AppendRunBatRegistry(content, profile, version);
 
         content
             .AppendLine("exit /b 0")
             .AppendLine();
 
-        AppendRunBatUserPaths(content, userFolders);
+        AppendRunBatRegistryPaths(content, userFolders, version, versions);
 
         content
             // Импорт одного .reg под админом — только если в нём нет запрещённых веток
@@ -2239,31 +2219,58 @@ public static class PortableEngine
             .AppendLine("exit /b 1");
     }
 
-    // Пути C:\Users\<сборщик> в .reg → профиль того, кто запустил. Под тем же пользователем выходит сразу:
-    // PowerShell стоит полсекунды. При загрузке от SYSTEM не подставляет: его профиль — не профиль игрока.
-    // Не вышло (PowerShell закрыт политикой) — строка в журнале, и импортируются исходные файлы, как раньше.
-    private static void AppendRunBatUserPaths(StringBuilder content, IReadOnlyList<string> userFolders)
+    // Пути в .reg под этот ПК: C:\Users\<сборщик> → профиль того, кто запустил, старая версия программы →
+    // свежая. Менять нечего — выходит сразу: PowerShell стоит полсекунды. При загрузке от SYSTEM профиль
+    // не подставляет: это не профиль игрока. Не вышло (PowerShell закрыт политикой) — строка в журнале, и
+    // импортируются исходные файлы, как раньше.
+    private static void AppendRunBatRegistryPaths(StringBuilder content, IReadOnlyList<string> userFolders, VersionFolder? version, IReadOnlyList<string> versions)
     {
-        if (userFolders.Count == 0)
+        if (userFolders.Count == 0 && versions.Count == 0)
         {
             return;
         }
 
         content
-            .AppendLine("rem Пакет собран под другим пользователем: его папку в .reg заменяем на папку этого.")
+            .AppendLine("rem Пакет собран под другим пользователем или программа обновилась: пути в .reg - под этот ПК.")
             .AppendLine(UserPathsRoutine)
-            .AppendLine("if /i \"%USERPROFILE%\"==\"%SystemRoot%\\system32\\config\\systemprofile\" exit /b 0");
-        if (userFolders is [var only] && only.All(c => char.IsLetterOrDigit(c) || c is ':' or '\\' or ' ' or '-' or '_' or '.'))
+            .AppendLine("set \"CPL_REGHOME=\"")
+            .AppendLine("set \"CPL_REGVER=\"");
+        var script = "";
+        if (userFolders.Count > 0)
         {
-            content.AppendLine($"if /i \"%USERPROFILE%\"==\"{only}\" exit /b 0");
+            content
+                .AppendLine("set \"CPL_REGHOME=%USERPROFILE%\"")
+                .AppendLine("if /i \"%USERPROFILE%\"==\"%SystemRoot%\\system32\\config\\systemprofile\" set \"CPL_REGHOME=\"");
+            if (userFolders is [var only] && only.All(c => char.IsLetterOrDigit(c) || c is ':' or '\\' or ' ' or '-' or '_' or '.'))
+            {
+                content.AppendLine($"if /i \"%USERPROFILE%\"==\"{only}\" set \"CPL_REGHOME=\"");
+            }
+
+            script += "if ($env:CPL_REGHOME) { $h=$env:CPL_REGHOME.TrimEnd('\\').Replace('\\','\\\\').Replace('$','$$'); "
+                + $"$n=[regex]::Replace($n,'(?i){RegistryExportFix.UserFolderPattern}',$h) }}; ";
+        }
+
+        if (version is not null && versions.Count > 0)
+        {
+            content.AppendLine("set \"CPL_REGVER=%CPL_VER%\"");
+            if (versions is [var name])
+            {
+                content.AppendLine($"if /i \"%CPL_VER%\"==\"{name}\" set \"CPL_REGVER=\"");
+            }
+
+            var (text, hex) = version.Patterns(versions);
+            script += "$v=$env:CPL_REGVER; if ($v) { if ($v -notmatch '^[A-Za-z0-9._-]+$') { throw 'name' }; "
+                + $"$n=[regex]::Replace($n,'(?i){PowerShellLiteral(text)}',$v); "
+                + "$x=[BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes($v)).Replace('-',',').ToLower(); "
+                + $"$n=[regex]::Replace($n,'(?i){PowerShellLiteral(hex)}',$x) }}; ";
         }
 
         content
+            .AppendLine("if not defined CPL_REGHOME if not defined CPL_REGVER exit /b 0")
             .AppendLine("set \"CPL_REGTMP=%TEMP%\\cpl-reg-%RANDOM%%RANDOM%\"")
-            .AppendLine("powershell -NoProfile -Command \"$ErrorActionPreference='Stop'; $d=$env:CPL_REGTMP; [void][IO.Directory]::CreateDirectory($d); "
-                + "$h=$env:USERPROFILE.TrimEnd('\\').Replace('\\','\\\\').Replace('$','$$'); $i=0; "
-                + "foreach ($f in [IO.Directory]::GetFiles($env:CPL_REG,'*.reg','AllDirectories')) { $t=[IO.File]::ReadAllText($f); "
-                + $"$n=[regex]::Replace($t,'(?i){RegistryExportFix.UserFolderPattern}',$h); $i++; "
+            .AppendLine("powershell -NoProfile -Command \"$ErrorActionPreference='Stop'; $d=$env:CPL_REGTMP; [void][IO.Directory]::CreateDirectory($d); $i=0; "
+                + "foreach ($f in [IO.Directory]::GetFiles($env:CPL_REG,'*.reg','AllDirectories')) { $t=[IO.File]::ReadAllText($f); $n=$t; "
+                + script + "$i++; "
                 + "$o=[IO.Path]::Combine($d,$i.ToString('d4')+'-'+[IO.Path]::GetFileName($f)); "
                 + "if ($n -ceq $t -or $t.StartsWith('REGEDIT4') -or $t.Contains([string][char]0xFFFD)) { [IO.File]::Copy($f,$o) } else { [IO.File]::WriteAllText($o,$n,[Text.Encoding]::Unicode) } }\" >nul 2>nul")
             .AppendLine("if errorlevel 1 goto :reguser_raw")
@@ -2271,7 +2278,7 @@ public static class PortableEngine
             .AppendLine("exit /b 0")
             .AppendLine(":reguser_raw")
             .AppendLine($"if not exist \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\\\" mkdir \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\" >nul 2>nul")
-            .AppendLine($"echo %date% %time% Папка пользователя в реестре не подставлена, пути остались от сборочного ПК>>\"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\\{PackageLayout.RunLogName}\"")
+            .AppendLine($"echo %date% %time% Пути в реестре под этот ПК не подставлены, остались от сборочного>>\"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\\{PackageLayout.RunLogName}\"")
             .AppendLine("exit /b 0")
             .AppendLine();
     }
@@ -2282,7 +2289,9 @@ public static class PortableEngine
     private const string RegScanSource =
         "(for /r \"%~1\" %%r in (*.reg) do @((type \"%%r\" 2>nul || echo [HKEY_\\\\x) & echo())";
 
-    private static IReadOnlyList<string> AppendRunBatRegistry(StringBuilder content, AppProfile profile)
+    private static string PowerShellLiteral(string text) => text.Replace("'", "''").Replace("%", "%%");
+
+    private static (IReadOnlyList<string> UserFolders, IReadOnlyList<string> Versions) AppendRunBatRegistry(StringBuilder content, AppProfile profile, VersionFolder? version)
     {
         var serviceRegistry = ConfigStore.PortableDirectoryName + "\\Registry";
         var portableRoot = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
@@ -2324,10 +2333,11 @@ public static class PortableEngine
 
         // Считаем после цикла выше: он мог докопировать .reg внутрь пакета.
         var userFolders = PackageUserFolders(profile);
+        var versions = version?.NamesIn(PackageRegistryFiles(profile).Select(File.ReadAllText)) ?? [];
         // Все .reg из служебных папок пакета: положил/поправил .reg — импортируется без пересборки.
         foreach (var folder in globFolders)
         {
-            if (userFolders.Count > 0)
+            if (userFolders.Count > 0 || versions.Count > 0)
             {
                 content
                     .AppendLine($"set \"CPL_REG=%PORTABLE_ROOT%{folder}\"")
@@ -2346,7 +2356,7 @@ public static class PortableEngine
                 .AppendLine("set \"CPL_CLEAN=\"");
         }
 
-        return userFolders;
+        return (userFolders, versions);
     }
 
     // Имя программы в echo/rem: убираем то, что cmd поймёт как команду или переменную.
@@ -2461,7 +2471,7 @@ public static class PortableEngine
     // Переписывает путь, лежащий под Source какой-либо ссылки, на её Target
     // (расположение ВНУТРИ пакета). Самую длинную (конкретную) Source берём первой,
     // чтобы вложенные ссылки разрешались точнее. Если совпадений нет — путь как есть.
-    private static string MapThroughLinks(string path, AppProfile profile)
+    internal static string MapThroughLinks(string path, AppProfile profile)
     {
         if (string.IsNullOrWhiteSpace(path))
         {

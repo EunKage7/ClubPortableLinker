@@ -790,26 +790,22 @@ public static class PackageVerifier
             // каждым апдейтом лаунчера, и Run.bat однажды перестаёт запускать что-либо.
             // Молча: батник есть, ссылки целы, verify зелёный, а игра не стартует.
             var followsVersion = File.Exists(batchPath) && RunBatFollowsVersion(batchPath);
-            if (!string.IsNullOrWhiteSpace(batch.TargetExe) && HasVersionedSegment(batch.TargetExe))
+            var current = followsVersion ? VersionFolder.CurrentExe(targetExe) : null;
+            if (!string.IsNullOrWhiteSpace(batch.TargetExe) && HasVersionedSegment(batch.TargetExe) && !followsVersion)
             {
-                // Run.bat новой сборки сам находит свежую версионную папку — тогда это просто
-                // справка. Старый Run.bat без поиска сломается на первом обновлении.
-                issues.Add(followsVersion
-                    ? Info(
-                        "launcher_versioned_path",
-                        $"Запускатель «{batch.Name}» лежит в версионной папке; Run.bat после обновления сам возьмёт свежую.",
-                        batch.TargetExe)
-                    : Warning(
-                        "launcher_versioned_path",
-                        $"Запускатель «{batch.Name}» указывает на версионную папку — путь сломается после " +
-                        "обновления программы. Пересоберите Run.bat (--apply-package --mode Batches): он научится брать свежую версию сам.",
-                        batch.TargetExe));
+                // Старый Run.bat без поиска свежей папки сломается на первом обновлении.
+                issues.Add(Warning(
+                    "launcher_versioned_path",
+                    $"Запускатель «{batch.Name}» указывает на версионную папку — путь сломается после " +
+                    "обновления программы. Пересоберите Run.bat (--apply-package --mode Batches): он научится брать свежую версию сам.",
+                    batch.TargetExe));
             }
 
-            if (!File.Exists(targetExe) && followsVersion && ResolveVersionedExe(targetExe) is { } fresher)
+            if (current is not null)
             {
-                issues.Add(Info("launcher_version_followed",
-                    $"Программа обновилась — Run.bat запустит свежую версию: {batch.Name}", fresher));
+                issues.Add(Info("launcher_version_followed", current.Equals(targetExe, StringComparison.OrdinalIgnoreCase)
+                    ? $"Запускатель «{batch.Name}» лежит в версионной папке; Run.bat после обновления сам возьмёт свежую."
+                    : $"Программа обновилась — Run.bat запустит свежую версию: {batch.Name}", current));
             }
             else if (!File.Exists(targetExe))
             {
@@ -875,7 +871,7 @@ public static class PackageVerifier
             .ToList();
         if (launchers.Count > 0)
         {
-            return !launchers.Any(File.Exists);
+            return !launchers.Any(exe => VersionFolder.CurrentExe(exe) is not null);
         }
 
         // Запускателя в манифесте нет — судим по данным на путях Windows.
@@ -1320,56 +1316,12 @@ public static class PackageVerifier
     {
         try
         {
-            return File.ReadAllText(batchPath).Contains(":cpl_exe_ok", StringComparison.OrdinalIgnoreCase);
+            return File.ReadAllText(batchPath).Contains($"\n{PortableEngine.VersionRoutine}\r\n", StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
             return false;
         }
-    }
-
-    // Тот же поиск, что делает Run.bat: прежней версионной папки нет — самая свежая соседняя,
-    // в которой лежит тот же exe по тому же относительному пути.
-    internal static string? ResolveVersionedExe(string exePath)
-    {
-        var segments = exePath.Split('\\');
-        for (var i = segments.Length - 2; i >= 1; i--)
-        {
-            var segment = segments[i];
-            string pattern;
-            if (IsHashVersionSegment(segment))
-            {
-                pattern = "version-*";
-            }
-            else if (segment.StartsWith("app-", StringComparison.OrdinalIgnoreCase) && segment.Length > 4 && char.IsDigit(segment[4]))
-            {
-                pattern = "app-*";
-            }
-            else if (segment.Any(char.IsDigit) && segment.All(c => char.IsDigit(c) || c == '.'))
-            {
-                pattern = "*";
-            }
-            else
-            {
-                continue;
-            }
-
-            var parent = string.Join("\\", segments[..i]);
-            var rest = string.Join("\\", segments[(i + 1)..]);
-            try
-            {
-                return new DirectoryInfo(parent).EnumerateDirectories(pattern)
-                    .OrderByDescending(d => d.LastWriteTimeUtc)
-                    .Select(d => Path.Combine(d.FullName, rest))
-                    .FirstOrDefault(File.Exists);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        return null;
     }
 
     private static string? FindExeInPackage(AppProfile profile, string targetExe)
