@@ -160,7 +160,8 @@ public static partial class AutoPortableBuilder
         var body = RecipeStore.BuiltInText(script)
             ?? throw new InvalidOperationException($"Скрипт {script} не вшит в exe — пересоберите линкер.");
         var specId = Path.GetFileNameWithoutExtension(script)["Library-".Length..];
-        return new LibrarySpec(specId, (_, _, c) => c.Any(x => x.Equals(recipe.Id, StringComparison.OrdinalIgnoreCase)), [.. library.Folders], LibraryScriptHeader + body);
+        var (text, withoutLibrary) = ComposeLibraryScript(body);
+        return new LibrarySpec(specId, (_, _, c) => c.Any(x => x.Equals(recipe.Id, StringComparison.OrdinalIgnoreCase)), [.. library.Folders], text, withoutLibrary);
     }
 
     // Рецепты, которые сборка применяет своим кодом (ApplyRecipe / Add*Rules) — общий проход их

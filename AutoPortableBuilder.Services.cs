@@ -193,6 +193,8 @@ public static partial class AutoPortableBuilder
         var preRunPath = Path.Combine(dir, "PortablePreRun.bat");
 
         AddFromPreviousScript(profile, scriptPath, services);
+        // До проверки прав: служба с файлом, открытым всем, своих прав не получит.
+        PackageAcl.CloseMovedFiles(portableRoot, profile, log);
         for (var i = 0; i < services.Count; i++)
         {
             services[i] = services[i] with { UserSddl = UserRightsFor(profile, services[i]) };

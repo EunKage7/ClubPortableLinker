@@ -9,17 +9,17 @@ namespace ClubPortableLinker.Tests;
 // поддельных конфигах: APPDATA/LOCALAPPDATA/ProgramData подменены на временную папку.
 public class LibraryScriptTests
 {
-    private static string Spec(string id, string drive, string lib, Action<string> arrange)
+    private static string Spec(string id, string drive, string lib, Action<string> arrange, Func<string, string>? edit = null)
     {
         var root = Path.Combine(drive, "env");
         Directory.CreateDirectory(Path.Combine(root, "Roaming"));
         Directory.CreateDirectory(Path.Combine(root, "Local"));
         Directory.CreateDirectory(Path.Combine(root, "ProgramData"));
-        Directory.CreateDirectory(lib);
+        if (lib.Length > 0) Directory.CreateDirectory(lib);
         arrange(root);
         var spec = AutoPortableBuilder.LibrarySpecs.Single(s => s.Id == id);
         var script = Path.Combine(drive, AutoPortableBuilder.LibraryScriptName(spec));
-        File.WriteAllText(script, spec.Script, new UTF8Encoding(true));
+        File.WriteAllText(script, edit is null ? spec.Script : edit(spec.Script), new UTF8Encoding(true));
         var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" \"{lib}\"")
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true
@@ -151,6 +151,39 @@ public class LibraryScriptTests
         });
     }
 
+    // После отката .reg возвращает версию EOS со дня сборки, а файлы в пакете уже новее.
+    [Theory]
+    [InlineData("Installed", "5.8.1-58751156+++UE5+Release-EOSH-5.5-62c6c8-Windows", "5.8.1-58751156+++UE5+Release-EOSH-5.5-62c6c8")]
+    [InlineData("Installed", "5.8.1-58751156+++UE5+Release-EOSH-5.5-62c6c8-Windows", "5.8.1-58751156+++UE5+Release-EOSH-5.5-62c6c8", "")]
+    [InlineData("Incomplete", "5.8.1-58751156+++UE5+Release-EOSH-5.5-62c6c8-Windows", "5.5.0-old")]
+    [InlineData("Installed", "", "5.5.0-old")]
+    public void Epic_online_services_version_follows_the_files(string state, string installed, string expected, string games = "Games")
+    {
+        WithDrive(d =>
+        {
+            var key = @"Software\cpl-test-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                Spec("Epic", d, games.Length == 0 ? "" : Path.Combine(d, games), env =>
+                {
+                    var exe = Path.Combine(env, "EpicOnlineServicesHost.exe");
+                    Write(exe, "x");
+                    Write(Path.Combine(env, "ProgramData", "Epic", "EpicOnlineServices", "InstallHelper", "InstalledItems", "service.egi"),
+                        "{\"v4\":{\"state\":\"" + state + "\",\"manifestData\":{\"version\":\"" + installed + "\"}}}");
+                    using var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key + @"\Epic Games\EOS\MainService");
+                    k.SetValue("Version", "5.5.0-old");
+                    k.SetValue("Path", exe);
+                }, script => script.Replace(@"HKLM:\SOFTWARE\WOW6432Node", @"HKCU:\" + key));
+                using var after = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key + @"\Epic Games\EOS\MainService");
+                Assert.Equal(expected, after!.GetValue("Version"));
+            }
+            finally
+            {
+                Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+            }
+        });
+    }
+
     // Настоящий файл нового лаунчера: путь по умолчанию на C:, выбранный клубом и null.
     [Theory]
     [InlineData("\"Q:\\\\Users\\\\club\\\\Epic Games\"", false)]
@@ -201,6 +234,26 @@ public class LibraryScriptTests
         Assert.Contains(lines, l => l.Contains("\"%~dp0Library-EA.ps1\" \"%LIB_EA%\""));
         Assert.Contains(lines, l => l.Contains("\"EA Games\"") && l.Contains("\"Games\\EA Games\"") && l.Contains("\"Games\""));
         Assert.Equal(":lib_ea_done", lines[^1]);
+        Assert.Contains("if not defined LIB_EA goto :lib_ea_done", lines);
+    }
+
+    // На диске ещё нет папки игр: версию Epic Online Services чинить всё равно надо, а путь — нечем.
+    [Fact]
+    public void Epic_script_runs_even_without_a_games_folder_and_then_leaves_the_path_alone()
+    {
+        var spec = AutoPortableBuilder.LibrarySpecs.Single(s => s.Id == "Epic");
+        Assert.DoesNotContain(AutoPortableBuilder.LibraryBlockLines(spec, ["D:"]), l => l.Contains("goto"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(spec.Script, @"IsNullOrWhiteSpace\(\$Lib\)"));
+        WithDrive(d =>
+        {
+            var f = "";
+            Spec("Epic", d, "", env =>
+            {
+                f = Path.Combine(env, "Local", "EpicGamesLauncher", "Saved", "Config", "Windows", "GameUserSettings.ini");
+                Write(f, "[Launcher]\r\nX=1\r\n");
+            });
+            Assert.Equal("[Launcher]\r\nX=1\r\n", File.ReadAllText(f));
+        });
     }
 
     [Fact]

@@ -508,6 +508,65 @@ public class PackageTrustTests
         }
     }
 
+    // 25.12.2026: Epic обновил себя, exe его служб остались открытыми на запись всем, проверка
+    // этого не видела, а пересборка скрипта служб молча теряла права службы.
+    [Fact]
+    public void Service_files_moved_in_by_a_self_update_are_noticed_closed_and_keep_the_service_rights()
+    {
+        if (!IsAdmin())
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-trust-moved-").FullName;
+        try
+        {
+            var source = @"C:\Program Files\cpl-trust-moved-app";
+            var target = Path.Combine(root, "Data", "Program Files", "cpl-trust-moved-app");
+            var exe = Path.Combine(target, "svc", "svc.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+            File.WriteAllText(exe, "old");
+            WriteManifest(root, source, target);
+            const string sddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;RPWP;;;BU)";
+            var script = Path.Combine(root, ConfigStore.PortableDirectoryName, AutoPortableBuilder.ServicesPreRunFile);
+            File.WriteAllText(script,
+                $"@echo off\r\nsc query \"cplmovedsvc\" >nul 2>nul || sc create \"cplmovedsvc\" type= own start= demand binPath= \"\\\"{source}\\svc\\svc.exe\\\"\" DisplayName= \"cpl\" obj= \"LocalSystem\" >nul 2>nul && sc sdset \"cplmovedsvc\" \"{sddl}\" >nul 2>nul\r\n");
+            Icacls(root, "/grant *S-1-5-11:(OI)(CI)M");
+            var profile = ConfigStore.Load(root).Profiles[0];
+            Assert.True(PackageAcl.Harden(root, profile, _ => { }));
+
+            void SelfUpdate()
+            {
+                var staged = Path.Combine(Directory.CreateDirectory(Path.Combine(target, "staging")).FullName, "svc.exe");
+                File.WriteAllText(staged, "new");
+                File.Delete(exe);
+                File.Move(staged, exe);
+                Assert.NotNull(PackageAcl.BroadWriter(exe));
+            }
+
+            SelfUpdate();
+            Assert.Equal(exe, Assert.Single(PackageAcl.FindWeakSpots(root, profile)).Path);
+            Assert.True(PackageAcl.Harden(root, profile, _ => { }));
+            Assert.Null(PackageAcl.BroadWriter(exe));
+
+            SelfUpdate();
+            AutoPortableBuilder.WriteServicesPreRun(profile, root, _ => { });
+            Assert.Null(PackageAcl.BroadWriter(exe));
+            Assert.Contains("sc sdset \"cplmovedsvc\"", File.ReadAllText(script));
+
+            // Человек открыл пакет сам — не закрываем.
+            Assert.True(PackageAcl.Reopen(root, _ => { }));
+            AutoPortableBuilder.WriteServicesPreRun(profile, root, _ => { });
+            Assert.NotNull(PackageAcl.BroadWriter(exe));
+            Assert.DoesNotContain("sdset", File.ReadAllText(script));
+        }
+        finally
+        {
+            Icacls(root, "/reset /T /C /L /Q");
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     // Epic при запуске переписывает права папки Launcher: явные стирает, остаётся пустой список.
     [Fact]
     public void Folder_whose_rights_the_launcher_rewrites_gets_them_by_inheritance_only()

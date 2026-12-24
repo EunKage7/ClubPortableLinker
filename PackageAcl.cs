@@ -74,7 +74,16 @@ public static class PackageAcl
             }
         }
 
-        foreach (var guard in ServicePath(root, profile).Guards)
+        var (folders, guards) = ServicePath(root, profile);
+        foreach (var folder in folders)
+        {
+            if (OpenCode(folder) is { Count: > 0 } open)
+            {
+                result.Add(new WeakSpot(open[0], BroadWriter(open[0])!, $"файл службы (работает от SYSTEM), таких в папке: {open.Count}"));
+            }
+        }
+
+        foreach (var guard in guards)
         {
             if (BroadWriter(guard, SwapRights) is { } who)
             {
@@ -130,7 +139,7 @@ public static class PackageAcl
         // Куда программа пишет внутри папок служб, тоже выясняем до правок.
         var (services, guards) = ServicePath(root, profile);
         var writable = services.SelectMany(WritableInside).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (!RememberAcl(root, [root, .. dataTargets, .. services, .. guards, .. writable], log))
+        if (!RememberAcl(root, [root, .. dataTargets, .. services, .. guards, .. writable, .. services.SelectMany(OpenCode)], log))
         {
             return false;
         }
@@ -161,6 +170,7 @@ public static class PackageAcl
             ok &= Icacls(log, folder, "/grant:r", $"{admins}:(OI)(CI)F", $"{system}:(OI)(CI)F", $"{users}:(OI)(CI)RX");
             ok &= Icacls(log, folder, "/inheritance:r");
             ok &= Icacls(log, folder, "/remove:g", broadExceptUsers);
+            ok &= InheritRights(OpenCode(folder), log);
         }
 
         // 4. Но логи, кэш и настройки внутри папки службы программа пишет без админа (в Program
@@ -184,6 +194,63 @@ public static class PackageAcl
         }
 
         return ok && left.Count == 0;
+    }
+
+    /// <summary>
+    /// Папка службы закрыта, а файлы в ней снова открыты: самообновление собирает их в соседней папке
+    /// и переносит, а перенесённый файл сохраняет права старого места (Epic, 25.12.2026). Возвращает
+    /// таким права их папки. Папки, которые не закрыты, и пакет, открытый человеком, не трогает.
+    /// </summary>
+    public static void CloseMovedFiles(string portableRoot, AppProfile? profile, Action<string> log)
+    {
+        var root = Path.GetFullPath(portableRoot).TrimEnd('\\');
+        var open = ServicePath(root, profile).Folders.Where(f => BroadWriter(f) is null).SelectMany(OpenCode).ToList();
+        if (open.Count == 0 || PackageWatchState.Load(root).KeepOpen || !RememberAcl(root, open, log))
+        {
+            return;
+        }
+
+        if (InheritRights(open, log))
+        {
+            log($"Файлы служб после обновления программы были открыты на запись всем ({open.Count}) — закрыл.");
+        }
+    }
+
+    // Исполняемые файлы рядом со службой, которые может менять любой юзер.
+    private static List<string> OpenCode(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(folder)
+                .Where(f => CodeExtensions.Contains(Path.GetExtension(f)) && BroadWriter(f) is not null)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // Убрать у файлов свои и устаревшие унаследованные права: Windows пересчитает их от папки.
+    private static bool InheritRights(IEnumerable<string> files, Action<string> log)
+    {
+        var ok = true;
+        foreach (var file in files)
+        {
+            try
+            {
+                var security = new FileSecurity();
+                security.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
+                new FileInfo(file).SetAccessControl(security);
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                log($"  права не выставлены: {file}: {ex.Message}");
+            }
+        }
+
+        return ok;
     }
 
     // Программа, которая запускается прямо из пакета, а не из Data\ (портативная сборка в

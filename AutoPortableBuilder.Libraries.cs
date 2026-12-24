@@ -19,7 +19,18 @@ public static partial class AutoPortableBuilder
         string Id,
         Func<AppProfile, IReadOnlyCollection<string>, ISet<string>, bool> Applies,
         string[] OwnFolders,
-        string Script);
+        string Script,
+        bool WithoutLibrary = false);
+
+    // Строка в Library-<Имя>.ps1: то, что выше неё, папки игр не требует и выполняется всегда.
+    internal const string LibraryNeededMark = "# --- дальше нужна папка игр ---";
+    private const string LibraryNeededCheck = "if ([string]::IsNullOrWhiteSpace($Lib) -or -not (Test-Path -LiteralPath $Lib)) { exit 0 }";
+
+    // Общая шапка + тело. С меткой проверка папки игр переезжает из шапки на место метки.
+    internal static (string Script, bool WithoutLibrary) ComposeLibraryScript(string body) =>
+        body.Contains(LibraryNeededMark, StringComparison.Ordinal)
+            ? (LibraryScriptHeader.Replace(LibraryNeededCheck, "") + body.Replace(LibraryNeededMark, LibraryNeededCheck), true)
+            : (LibraryScriptHeader + body, false);
 
     // Общая часть каждого скрипта: решить, можно ли менять текущий путь.
     private const string LibraryScriptHeader = LibraryPathCheck + ConfigTextFunctions;
@@ -116,7 +127,8 @@ public static partial class AutoPortableBuilder
         var label = "lib_" + spec.Id.ToLowerInvariant();
         var variable = "LIB_" + spec.Id.ToUpperInvariant();
         var lines = new List<string> { $"rem Point {spec.Id} at the games disk (only if its path is empty, on C: or missing)." };
-        lines.AddRange(LibraryLocatorLines(label, variable, LibraryCandidates(spec.OwnFolders), roots: roots));
+        var locator = LibraryLocatorLines(label, variable, LibraryCandidates(spec.OwnFolders), roots: roots);
+        lines.AddRange(spec.WithoutLibrary ? locator.SkipLast(1) : locator);
         lines.Add($"powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0{LibraryScriptName(spec)}\" \"%{variable}%\" >nul 2>nul");
         lines.Add($":{label}_done");
         return lines;
