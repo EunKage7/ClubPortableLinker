@@ -566,7 +566,8 @@ Test-Case '15. self-update: пакет переносится и восстан�
         New-Item -ItemType Directory -Force -Path (Join-Path $app 'resources') | Out-Null
         New-Item -ItemType Directory -Force -Path $upd | Out-Null
         Set-Content -LiteralPath (Join-Path $app 'resources\app-update.yml') -Value 'provider: generic' -Encoding Ascii
-        Set-Content -LiteralPath (Join-Path $app 'cpltest-selfupd.exe') -Value 'MZ fake' -Encoding Ascii
+        # Настоящий exe: на пустышке Windows показывает окно «16-Bit Application», и прогон ждёт человека.
+        Copy-Item -LiteralPath "$env:SystemRoot\System32\hostname.exe" -Destination (Join-Path $app 'cpltest-selfupd.exe') -Force
         Set-Content -LiteralPath (Join-Path $app 'payload.dat') -Value 'v1' -Encoding Ascii
 
         New-Item -ItemType Directory -Force -Path $pkg | Out-Null
@@ -594,7 +595,7 @@ Test-Case '15. self-update: пакет переносится и восстан�
         Remove-Item $inPkg -Recurse -Force -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force -Path (Join-Path $app 'resources') | Out-Null
         Set-Content -LiteralPath (Join-Path $app 'resources\app-update.yml') -Value 'provider: generic' -Encoding Ascii
-        Set-Content -LiteralPath (Join-Path $app 'cpltest-selfupd.exe') -Value 'MZ fake' -Encoding Ascii
+        Copy-Item -LiteralPath "$env:SystemRoot\System32\hostname.exe" -Destination (Join-Path $app 'cpltest-selfupd.exe') -Force
         Set-Content -LiteralPath (Join-Path $app 'payload.dat') -Value 'v2' -Encoding Ascii
 
         cmd /c "`"$pkg\Run.bat`" < nul > nul 2>&1"
