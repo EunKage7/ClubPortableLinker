@@ -169,7 +169,7 @@ public static class PortableEngine
                 }
                 else if (PackageAcl.FindWeakSpots(root, profile).Count > 0)
                 {
-                    log("Пакет открыт юзерам на запись. Закройте с правами администратора: --harden-package --apply.");
+                    log("Пакет открыт на запись обычным пользователям. Закрыть: «Обслуживание» → «Закрывать пакеты от записи» (или --harden-package --apply).");
                 }
             }
             catch (Exception ex)
@@ -507,7 +507,7 @@ public static class PortableEngine
                 issues.Add(new PlanIssue(
                     "warning",
                     "target_on_image_drive",
-                    $"Данные ссылки «{link.Name}» лежат на C:. Для бездисковых ПК лучше держать portable на game-disk.",
+                    $"Данные ссылки «{link.Name}» лежат на C:. Если C: откатывается, пакет пропадёт: держи его на игровом диске.",
                     target));
             }
 

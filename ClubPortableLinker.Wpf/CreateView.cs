@@ -45,7 +45,6 @@ public sealed class CreateView : UserControl
 
     public event Action<string>? Logged;
 
-    public WizardView Wizard => _wizard;
 
     public CreateView(WizardView wizard)
     {
@@ -142,7 +141,6 @@ public sealed class CreateView : UserControl
         else if (source is not null) Accept(source);
     }
 
-    public bool IsBusy => _wizard.IsBusy || OperationGate.Busy;
 
     private FrameworkElement BuildManual()
     {
@@ -320,6 +318,10 @@ public sealed class CreateView : UserControl
             if (string.IsNullOrWhiteSpace(_name.Text)) _name.Text = Path.GetFileNameWithoutExtension(path);
             ShowMode("installer");
         }
+        else
+        {
+            Ui.Tell(this, "Это не подойдёт", $"{Path.GetFileName(path)}\n\nПеретащи папку программы, её установщик (.exe или .msi) или готовый пакет.");
+        }
     }
 
     private void UpdateGates()
@@ -357,7 +359,7 @@ public sealed class CreateView : UserControl
         }
 
         if (PackageOps.IsOnSystemDisk(_dest.Text) && !Ui.Confirm(this, "Пакет на системном диске",
-                $"Пакет будет собран на системном диске:\n{_dest.Text}\n\nПосле отката образа системный диск очищается — пакет и данные программы пропадут. Так можно только для теста на этом ПК.\n\nСобрать на системном диске?",
+                $"Пакет будет собран на системном диске:\n{_dest.Text}\n\nЕсли Windows откатывается при перезагрузке, пакет и данные программы пропадут. Для постоянной работы выбери игровой диск.\n\nСобрать на системном диске?",
                 "Собрать на C:", "Отмена"))
         {
             _log.Append("Сборка отменена: укажи папку на игровом диске в «Куда собрать».");

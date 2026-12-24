@@ -18,7 +18,6 @@ public sealed class Library
 
     public LinkerSettings Settings { get; } = LinkerSettings.Shared;
     public ObservableCollection<PackageItem> Items { get; } = [];
-    public bool Truncated { get; private set; }
 
     public event Action? Changed;
     public event Action<string>? Log;
@@ -34,7 +33,6 @@ public sealed class Library
         var news = where != _lastRoots || found.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Items.Count || truncated;
         _lastRoots = where;
         if (news) Log?.Invoke($"Скан {roots.Count} папок занял {watch.Elapsed.TotalSeconds:0.0} с: {where}");
-        Truncated = truncated;
         Items.Clear();
         foreach (var path in found.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => Path.GetFileName(p.TrimEnd('\\')), StringComparer.CurrentCultureIgnoreCase))
         {
@@ -74,10 +72,16 @@ public sealed class Library
             item.Status = TileStatus.Broken;
             item.Explain = $"При последней проверке нашлось проблем: {mark.Errors}. Открой пакет и проверь заново, чтобы увидеть, что именно.";
         }
+        else if (NotReady(mark.State) is { } why)
+        {
+            (item.NotReady, item.Explain) = why;
+            item.Status = TileStatus.Check;
+        }
         else if (mark.State.Contains("не применён", StringComparison.OrdinalIgnoreCase))
         {
+            // Отметка прежней версии: она не различала целый пакет без ссылок и пустой.
             item.Status = TileStatus.Check;
-            item.Explain = "Пакет цел, но на этом ПК не применён или применён не полностью: ссылок на C: не хватает. Run.bat поставит их при запуске.";
+            item.Explain = "На этом ПК пакет не подключён. Нажми «Проверить пакет», чтобы узнать, что с ним.";
         }
         else
         {
@@ -85,6 +89,15 @@ public sealed class Library
             item.Explain = "Ссылки на месте, реестр совпадает. Run.bat запускает программу на чистом ПК.";
         }
     }
+
+    // Проверен, но не готов: подпись на плитке и что делать. null — готов, сломан или не проверяли.
+    internal static (string Label, string Explain)? NotReady(string stateText) => stateText switch
+    {
+        "не подключён" => ("Не подключён", "Пакет цел, но к этому ПК не подключён: ссылок на C: не хватает. Запусти его Run.bat, и он подключится сам."),
+        "пустой" => ("Пустой", "В пакете нет данных программы: сборка не закончена. Поставь программу и собери пакет заново: «Создать пакет» → «Уже установлено»."),
+        "старая заготовка" => ("Заготовка", "Рабочий пакет этой программы лежит в другой папке, а этот пустой. Подключать его не нужно, можно убрать: «Обслуживание» → «Убрать заготовку»."),
+        _ => null
+    };
 
     // Перечитать манифест одного пакета после операции из карточки (захват игр, правила,
     // применение): счётчики ссылок, reg и игр на плитке должны совпадать с пакетом.
@@ -104,9 +117,7 @@ public sealed class Library
                 var light = links == 0 && reg == 0 && GameFileWriter.RecipesOfPackage(ConfigStore.ResolvePortableRoot(item.Path)).Count > 0;
                 _ui.BeginInvoke(() =>
                 {
-                    item.Profile = profile;
                     item.LinkCount = links;
-                    item.RegCount = reg;
                     item.GameCount = games;
                     item.ModeLabel = light ? "Лёгкий пакет" : links == 0 && reg > 0 ? "Только реестр" : "Полный портабл";
                 });
@@ -115,8 +126,8 @@ public sealed class Library
             {
                 _ui.BeginInvoke(() =>
                 {
-                    item.ModeLabel = "манифест не читается";
-                    item.LoadError = ex.Message;
+                    item.ModeLabel = "описание не читается";
+                    item.Explain = "Описание пакета не читается: " + ex.Message;
                 });
             }
         }
@@ -191,6 +202,7 @@ public sealed class Library
         }
 
         item.LastReport = report;
+        item.NotReady = null;
         Settings.Mark(item.Path, report);
         item.CheckedText = "только что";
         switch (report.State)
@@ -201,8 +213,8 @@ public sealed class Library
                     ?? $"Проблем: {report.ErrorCount}.";
                 break;
             case PackageState.NotApplied:
+                if (NotReady(report.StateText) is { } why) (item.NotReady, item.Explain) = why;
                 item.Status = TileStatus.Check;
-                item.Explain = "Пакет цел, но на этом ПК не применён или применён не полностью: ссылок на C: не хватает. Run.bat поставит их при запуске.";
                 break;
             default:
                 item.Status = TileStatus.Ok;
@@ -210,7 +222,7 @@ public sealed class Library
                 break;
         }
 
-        Log?.Invoke($"{(report.State == PackageState.Broken ? "✖" : "✔")} {item.Name}: {report.StateText}");
+        Log?.Invoke($"{(report.State == PackageState.Broken ? "✖" : report.IsEmpty || report.IsSuperseded ? "⚠" : "✔")} {item.Name}: {report.StateText}");
         Changed?.Invoke();
         return true;
     }

@@ -149,16 +149,21 @@ public sealed class WizardView : UserControl, IWizardHost
 
     // Остановить при закрытии окна. true — остановка запрошена: окно закроется после Finished.
     // Закрыть его сразу нельзя — процесс умер бы вместе с потоком мастера посреди переноса.
-    public bool ConfirmStop()
+    public bool ConfirmStop() => AskStop(closing: true);
+
+    public bool IsStopping => _cts is { IsCancellationRequested: true };
+
+    private bool AskStop(bool closing)
     {
         if (_cts is { IsCancellationRequested: true }) return true;
         if (!Ui.Confirm(this, "Остановить мастер?",
                 "Мастер ещё работает. Сделанное сохранится, продолжить можно кнопкой «Продолжить прерванное».",
-                "Остановить и закрыть", "Не останавливать")) return false;
+                closing ? "Остановить и закрыть" : "Остановить", "Не останавливать")) return false;
         // Отмена срабатывает между этапами: перенос посреди robocopy не обрываем.
         if (!IsBusy) return true; // закончил, пока висел вопрос
         _cts?.Cancel();
-        SetSummary("Доделываю текущий этап, потом окно закроется само…", "Amber");
+        SetSummary(closing ? "Доделываю текущий этап, потом окно закроется само…" : "Доделываю текущий этап и останавливаюсь…", "Amber");
+        OperationGate.Report("Останавливаюсь: доделываю текущий этап");
         return true;
     }
 
@@ -188,6 +193,7 @@ public sealed class WizardView : UserControl, IWizardHost
 
     private void ResumeLast()
     {
+        if (IsBusy) return;
         var unfinished = WizardBackend.FindUnfinished();
         if (unfinished.Count == 0)
         {
@@ -226,7 +232,7 @@ public sealed class WizardView : UserControl, IWizardHost
         };
 
         // Одна тяжёлая операция на окно: мастер не стартует поверх сборки/применения.
-        if (!OperationGate.TryEnter("мастер «Портировать программу»"))
+        if (!OperationGate.TryEnter("мастер «Портировать программу»", () => AskStop(closing: false)))
         {
             SetSummary($"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.", "Amber");
             return;
@@ -270,7 +276,7 @@ public sealed class WizardView : UserControl, IWizardHost
         Report = report;
         _go.IsEnabled = true;
         var failed = report.Stages.Any(s => s.State == StageState.Failed);
-        SetSummary(report.Summary, report.Success ? "Green" : failed ? "Rose" : "Amber");
+        SetSummary(report.Summary, report.Success ? "Green" : failed && !IsStopping ? "Rose" : "Amber");
         _openPackage.Visibility = report.PackageFolder is not null && Directory.Exists(report.PackageFolder) ? Visibility.Visible : Visibility.Collapsed;
         _openShot.Visibility = report.DrillScreenshotPath is not null && File.Exists(report.DrillScreenshotPath) ? Visibility.Visible : Visibility.Collapsed;
         foreach (var todo in report.OperatorTodo.Distinct())
@@ -311,6 +317,7 @@ public sealed class WizardView : UserControl, IWizardHost
     void IWizardHost.Report(WizardEvent e) => Post(() =>
     {
         if (e.Stage != WizardStage.Done && _cells.TryGetValue(e.Stage, out var cell)) cell.Set(e.State, e.Text);
+        if (IsBusy && !IsStopping && e.State is StageState.Running or StageState.WaitingOperator) OperationGate.Report($"{PortWizard.StageTitle(e.Stage)}: {e.Text}");
     });
 
     void IWizardHost.Log(string line) => Post(() => AddLine(line, null));
@@ -343,7 +350,7 @@ public sealed class WizardView : UserControl, IWizardHost
     private void AddLine(string line, string? brush)
     {
         brush ??= line.Contains("ОШИБКА", StringComparison.OrdinalIgnoreCase) || line.StartsWith('✖') ? "Rose" : "Soft";
-        _log.Add(new LogLine(line, Res<Brush>(brush)));
+        _log.Add(new LogLine(PlainText.Of(line), Res<Brush>(brush)));
         _logScroll.ScrollToEnd();
         Logged?.Invoke(line);
     }

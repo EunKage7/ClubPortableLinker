@@ -358,7 +358,7 @@ public static partial class RollbackDrill
                 checks.Add(new DrillCheck($"Служба есть в системе: {service.Name}", state.Exists,
                     state.Exists
                         ? $"Run.bat зарегистрировал её сам ({state.State})"
-                        : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а бездисковый ПК при перезагрузке откатит реестр") { Code = "service" });
+                        : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а если C: откатывается, перезагрузка сотрёт и её") { Code = "service" });
             }
 
 

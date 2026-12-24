@@ -106,6 +106,7 @@ public class ShellTests
     [InlineData("warning:link_orphan", PackageState.Ok, "none")]
     [InlineData("warning:batch_outdated", PackageState.Ok, "batches")]
     [InlineData("pending:link_not_applied warning:batch_outdated", PackageState.NotApplied, "links")]   // после отката
+    [InlineData("pending:package_empty pending:link_not_applied", PackageState.NotApplied, "manual")]        // подключать нечего
     [InlineData("pending:package_superseded", PackageState.NotApplied, "manual")]                       // рабочий пакет в другом месте
     [InlineData("error:link_target_mismatch", PackageState.Broken, "links")]
     [InlineData("error:integrity_mismatch error:link_target_mismatch", PackageState.Broken, "reseal")]
@@ -227,6 +228,92 @@ public class ShellTests
         }
 
         Assert.False(OperationGate.Busy);
+    }
+
+    [Fact]
+    public void OperationGate_CarriesStepAndCancelNote_OnlyWhileBusy()
+    {
+        var stepped = 0;
+        void Count() => stepped++;
+        OperationGate.Stepped += Count;
+        try
+        {
+            OperationGate.Report("мимо");   // никто не работает — показывать нечего
+            Assert.Null(OperationGate.Step);
+            Assert.True(OperationGate.TryEnter("обход", () => { }, "Доделает пакет."));
+            Assert.Equal("Доделает пакет.", OperationGate.CancelNote);
+            OperationGate.Report("Пакет 2 из 5: Epic");
+            Assert.Equal("Пакет 2 из 5: Epic", OperationGate.Step);
+        }
+        finally
+        {
+            OperationGate.Leave();
+            OperationGate.Stepped -= Count;
+        }
+
+        Assert.Null(OperationGate.Step);
+        Assert.Null(OperationGate.Cancel);
+        Assert.Equal(1, stepped);
+    }
+
+    // Проверка неприменённого пакета ничего не меняла: он вечно оставался «Нужна проверка».
+    [Fact]
+    public void CheckedButNotApplied_IsNotCalledUnchecked()
+    {
+        var item = new PackageItem(@"D:\Programs\DaVinci");
+        Assert.Equal("Нужна проверка", item.StatusLabel);
+        item.NotReady = Library.NotReady("не подключён")!.Value.Label;
+        Assert.Equal("Не подключён", item.StatusLabel);
+        item.Status = TileStatus.Broken;
+        Assert.NotEqual("Не подключён", item.StatusLabel);
+    }
+
+    // DaVinci: сборку не закончили, а окно советовало «запусти Run.bat, он подключится сам».
+    [Theory]
+    [InlineData("link_not_applied", "Не подключён", true)]
+    [InlineData("package_empty", "Пустой", false)]
+    [InlineData("package_superseded", "Заготовка", false)]
+    public void OnlyWholePackage_IsToldToRunBat(string code, string label, bool runBat)
+    {
+        var report = new PackageVerificationReport("p", null, "p", true, [new("pending", code, "")]);
+        var (shown, explain) = Library.NotReady(report.StateText)!.Value;
+        Assert.Equal(label, shown);
+        Assert.Equal(runBat, explain.Contains("Run.bat"));
+    }
+
+    [Fact]
+    public void Recheck_ReplacesOnlyTouchedPackages()
+    {
+        static PackageServiceResult R(string path, PackageState state) => new(path, path, state, 0, 0, 0, [], [], []);
+        PackageServiceResult[] before = [R(@"D:\A", PackageState.Broken), R(@"D:\B", PackageState.Broken), R(@"D:\Stub", PackageState.NotApplied)];
+        var after = MaintenanceView.MergeResults(before, [@"d:\a\", @"D:\Stub"], [R(@"D:\A", PackageState.Ok)]);
+        Assert.Equal([(@"D:\A", PackageState.Ok), (@"D:\B", PackageState.Broken)], after.Select(r => (r.PackagePath, r.State)));
+    }
+
+    [Theory]
+    [InlineData("Это план. Добавьте --apply, чтобы реально вернуть данные на исходные пути.", "Это план, ничего не изменено.")]
+    [InlineData("  Это ПЛАН, добавьте --apply.", "  Это план, ничего не изменено.")]
+    [InlineData("Будет переложено папок: 2. Чтобы выполнить — повторите с --apply.", "Будет переложено папок: 2. Это план, ничего не изменено.")]
+    [InlineData("  режим: только показать (добавьте --apply)", "  режим: только показать")]
+    [InlineData("Закройте программу и запустите Run.bat (или --apply-package): он заберёт новую версию.", "Закройте программу и запустите Run.bat: он заберёт новую версию.")]
+    [InlineData("Убрать регистрацию: --sync-games --prune", "Убрать регистрацию: «Обслуживание» → «Навести порядок в играх»")]
+    [InlineData("«Обслуживание» → «Исправить» или --clean-package --apply.", "«Обслуживание» → «Исправить».")]
+    [InlineData("Продолжить с того же места: --port --resume (или «Продолжить прерванное» в окне).", "Продолжить с того же места: «Продолжить прерванное».")]
+    [InlineData("Проверьте -- и всё", "Проверьте -- и всё")]
+    public void EngineHints_SpeakWindowLanguage(string engine, string window) => Assert.Equal(window, PlainText.Of(engine));
+
+    // Окно читает не разработчик: ни служебных слов, ни того, для кого линкер задумывался.
+    [Fact]
+    public void WindowTexts_HaveNoJargon()
+    {
+        static string Here([System.Runtime.CompilerServices.CallerFilePath] string here = "") => here;
+        var folder = Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "ClubPortableLinker.Wpf");
+        var bad = new Regex("клуб|бездиск|юзер|game-disk|манифест|Проверить сервер", RegexOptions.IgnoreCase);
+        var found = Directory.GetFiles(folder, "*.cs").SelectMany(file => File.ReadLines(file)
+            .Where(line => !line.TrimStart().StartsWith("//"))
+            .SelectMany(line => Regex.Matches(line, "\"(?:[^\"\\\\]|\\\\.)*\"").Select(m => m.Value))
+            .Where(text => bad.IsMatch(text)).Select(text => Path.GetFileName(file) + ": " + text)).ToList();
+        Assert.Empty(found);
     }
 
     [Fact]

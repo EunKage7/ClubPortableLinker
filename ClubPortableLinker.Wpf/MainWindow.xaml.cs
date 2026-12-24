@@ -44,6 +44,9 @@ public partial class MainWindow : Window
     private DateTime _operationStarted, _operationEnded;
     private JournalEntry? _operationError;
     private string? _operation;
+    private readonly DispatcherTimer _busyTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private string _lastLine = "";
+    private CancellationTokenSource? _verifyStop;
 
     // Завершается после первого скана библиотеки (нужен снимку окна --wpf-shot).
     public Task FirstScan => _firstScan.Task;
@@ -97,6 +100,12 @@ public partial class MainWindow : Window
         MaintenanceHost.Content = _maintenance;
         _games = new GamesView(_lib, Dispatcher);
         _games.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] игры: {line}");
+        _games.ManualRequested += path =>
+        {
+            if (_lib.Items.FirstOrDefault(i => i.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) is not { } item) return;
+            OpenDrawer(item);
+            _card!.ShowTab("games");
+        };
         GamesHost.Content = _games;
         _card = new PackageCard(_lib);
         _card.Logged += line => _log.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
@@ -133,6 +142,10 @@ public partial class MainWindow : Window
         KeyDown += OnKeyDown;
         _log.Added += OnJournalAdded;
         OperationGate.Changed += OnOperationChanged;
+        OperationGate.Changed += PaintBusy;
+        OperationGate.Stepped += PaintBusy;
+        _busyTimer.Tick += (_, _) => PaintBusy();
+        _log.Added += entry => { if (entry.Kind != JournalKind.Section) _lastLine = entry.Text; };
         _diskTimer.Tick += async (_, _) => await CheckDiskAsync();
         ZakatButton.MouseEnter += (_, _) => { NavSun.Rise(NavSun.Lift, 1.18, 500); ZakatHint.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD3, 0xA1)); };
         ZakatButton.MouseLeave += (_, _) => { NavSun.Rise(NavSun.Lift, 1, 500); ZakatHint.Foreground = (Brush)FindResource("Mist"); };
@@ -176,6 +189,9 @@ public partial class MainWindow : Window
         if (OperationGate.Busy)
         {
             (_operation, _operationStarted, _operationError) = (OperationGate.What, DateTime.UtcNow, null);
+            _lastLine = "";
+            BusyStop.IsEnabled = true;
+            _busyTimer.Start();
             return;
         }
 
@@ -185,7 +201,39 @@ public partial class MainWindow : Window
         (_operation, _operationError, _operationEnded) = (null, null, DateTime.UtcNow);
         if (_section == "journal") return;
         if (error is not null) ShowErrorToast(error);
-        else if (isLong) Toast.Show("Закончил: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); });
+        else if (isLong) Toast.Show("Завершено: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); });
+    }
+
+    // Полоса «что сейчас идёт». Короткие операции её не показывают: мелькала бы на каждое нажатие.
+    private void PaintBusy()
+    {
+        if (!OperationGate.Busy)
+        {
+            _busyTimer.Stop();
+            BusyStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var passed = DateTime.UtcNow - _operationStarted;
+        if (passed < TimeSpan.FromMilliseconds(450)) return;
+        BusyStrip.Visibility = Visibility.Visible;
+        var what = OperationGate.What ?? "";
+        BusyTitle.Text = $"{(what.Length > 0 ? char.ToUpper(what[0]) + what[1..].TrimEnd('…') : "Работаю")} · {(int)passed.TotalMinutes}:{passed.Seconds:00}";
+        BusyStep.Text = OperationGate.Step ?? (_lastLine.Length > 0 ? _lastLine : "Работаю…");
+        BusyStop.Visibility = OperationGate.Cancel is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void BusyStop_Click(object sender, RoutedEventArgs e)
+    {
+        var what = OperationGate.What;
+        OperationGate.Cancel?.Invoke();
+        // Мастер переспрашивает: после «Не останавливать» кнопка должна остаться живой.
+        if (OperationGate.What == what && !(_wizard.IsBusy && !_wizard.IsStopping)) BusyStop.IsEnabled = false;
+    }
+
+    private void BusyJournal_Click(object sender, RoutedEventArgs e)
+    {
+        if (CloseDrawer()) ShowSection("journal");
     }
 
     private async Task CheckDiskAsync()
@@ -412,7 +460,7 @@ public partial class MainWindow : Window
         ("drill", "Репетиция чистого ПК", "спросит подтверждение", "drill откат чистый"),
         ("games", "Игры и reg", "галочки игр", "игра"),
         ("history", "История", "что делали с пакетом", "журнал"),
-        ("apply", "Применить всё", "спросит подтверждение", "ссылки реестр junction"),
+        ("apply", "Применить всё", "спросит подтверждение", "ссылки реестр junction подключить"),
         ("restore", "Вернуть на C:", "спросит подтверждение", "откатить restore")
     ];
 
@@ -439,7 +487,7 @@ public partial class MainWindow : Window
         }
 
         all.Add(new CommandEntry("Портировать программу", "мастер", "создать пакет сборка", () => { if (CloseDrawer()) Port_Click(this, new RoutedEventArgs()); }, null, 1));
-        all.Add(new CommandEntry("Проверить все пакеты", "ничего не меняет", "проверка verify", () => { Go("library"); if (VerifyAllButton.IsEnabled) VerifyAll_Click(this, new RoutedEventArgs()); }, null, 1));
+        all.Add(new CommandEntry("Проверить все пакеты", "ничего не меняет", "проверка verify", () => { Go("library"); if (VerifyAllButton.IsEnabled && _verifyStop is null) VerifyAll_Click(this, new RoutedEventArgs()); }, null, 1));
         all.Add(new CommandEntry("Починить сломанные пакеты", $"сломано: {_lib.Items.Count(i => i.Status == TileStatus.Broken)}", "починка исправить", ShowBroken, null, 1));
         all.Add(new CommandEntry("Обновить список пакетов", "F5", "скан rescan", () => { Go("library"); _ = RescanAsync(); }));
         all.Add(new CommandEntry("Справка", "F1", "помощь help", () => { if (CloseDrawer()) OpenGuide(); }, null, 1));
@@ -557,7 +605,7 @@ public partial class MainWindow : Window
             if (OperationGate.Cancel is not null)
             {
                 if (!Ui.Confirm(this, "Отменить и закрыть?",
-                        $"Сейчас выполняется: {OperationGate.What}\n\nЛинкер остановит её, вернёт снятые ссылки и реестр на место и закроется сам.", "Отменить и закрыть", "Вернуться")) return;
+                        $"Сейчас выполняется: {OperationGate.What}\n\n{OperationGate.CancelNote}", "Отменить и закрыть", "Вернуться")) return;
                 // Операция могла закончиться, пока висел вопрос.
                 if (!OperationGate.Busy) { _ = Dispatcher.BeginInvoke(Close); return; }
                 void CloseWhenFree()
@@ -708,7 +756,7 @@ public partial class MainWindow : Window
             EmptyText.Visibility = Visibility.Visible;
         }
 
-        VerifyAllButton.IsEnabled = true;
+        VerifyAllButton.IsEnabled = _verifyStop is not { IsCancellationRequested: true };
         RefreshSummary();
     }
 
@@ -723,7 +771,8 @@ public partial class MainWindow : Window
         return _filter switch
         {
             "ok" => p.Status == TileStatus.Ok,
-            "check" => p.Status is TileStatus.Check or TileStatus.Busy,
+            "check" => p.Status == TileStatus.Busy || p.Status == TileStatus.Check && p.NotReady is null,
+            "off" => p.Status == TileStatus.Check && p.NotReady is not null,
             "broken" => p.Status == TileStatus.Broken,
             _ => true
         };
@@ -731,7 +780,7 @@ public partial class MainWindow : Window
 
     private void BuildChips()
     {
-        foreach (var (key, label) in new[] { ("all", "Все"), ("ok", "Готовы"), ("check", "Нужна проверка"), ("broken", "Сломаны") })
+        foreach (var (key, label) in new[] { ("all", "Все"), ("ok", "Готовы"), ("check", "Нужна проверка"), ("off", "Не готовы"), ("broken", "Сломаны") })
         {
             var count = new TextBlock { Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 0, 0, 0) };
             var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -752,7 +801,7 @@ public partial class MainWindow : Window
     private static FrameworkElement? ChipLed(string key) => key switch
     {
         "ok" => new StatusSun { Status = TileStatus.Ok, Margin = new Thickness(0, 0, 8, 0) },
-        "check" => new StatusSun { Status = TileStatus.Check, Margin = new Thickness(0, 0, 8, 0) },
+        "check" or "off" => new StatusSun { Status = TileStatus.Check, Margin = new Thickness(0, 0, 8, 0) },
         "broken" => new StatusSun { Status = TileStatus.Broken, Margin = new Thickness(0, 0, 8, 0) },
         _ => null
     };
@@ -769,10 +818,10 @@ public partial class MainWindow : Window
     private void RefreshSummary()
     {
         var items = _lib.Items;
-        int ok = items.Count(i => i.Status == TileStatus.Ok), broken = items.Count(i => i.Status == TileStatus.Broken), check = items.Count - ok - broken;
+        int ok = items.Count(i => i.Status == TileStatus.Ok), broken = items.Count(i => i.Status == TileStatus.Broken), off = items.Count(i => i.Status == TileStatus.Check && i.NotReady is not null), check = items.Count - ok - broken - off;
         foreach (var (key, _, count) in _chips)
         {
-            count.Text = (key switch { "ok" => ok, "check" => check, "broken" => broken, _ => items.Count }).ToString();
+            count.Text = (key switch { "ok" => ok, "check" => check, "off" => off, "broken" => broken, _ => items.Count }).ToString();
         }
 
         var library = _nav.First(n => n.Key == "library");
@@ -782,7 +831,7 @@ public partial class MainWindow : Window
         library.BadgeText.Text = items.Count.ToString();
 
         // Здоровье
-        HealthSun.Status = broken > 0 ? TileStatus.Broken : check > 0 || items.Count == 0 ? TileStatus.Check : TileStatus.Ok;
+        HealthSun.Status = broken > 0 ? TileStatus.Broken : check + off > 0 || items.Count == 0 ? TileStatus.Check : TileStatus.Ok;
         if (broken > 0)
         {
             Health.Background = new LinearGradientBrush(Color.FromArgb(0x14, 0xFF, 0x6B, 0x81), Color.FromArgb(0x08, 0xFF, 0xB8, 0x6B), 0);
@@ -794,8 +843,10 @@ public partial class MainWindow : Window
         {
             Health.Background = (Brush)FindResource("Surface2");
             Health.BorderBrush = (Brush)FindResource("Line");
-            HealthTitle.Text = items.Count == 0 ? "Пакетов пока нет" : check > 0 ? $"Сломанных нет, {Plural(check, "пакет ждёт", "пакета ждут", "пакетов ждут")} проверки" : "Все пакеты исправны";
-            HealthText.Text = check > 0 ? "Проверка только читает пакет и ничего не меняет. Можно запускать в любой момент." : "Проверка ссылок, реестра и Run.bat прошла у всех пакетов.";
+            HealthTitle.Text = items.Count == 0 ? "Пакетов пока нет" : check > 0 ? $"Сломанных нет, {Plural(check, "пакет ждёт", "пакета ждут", "пакетов ждут")} проверки"
+                : off > 0 ? $"Сломанных нет, {Plural(off, "пакет не готов", "пакета не готовы", "пакетов не готовы")} к работе" : "Все пакеты исправны";
+            HealthText.Text = check > 0 ? "Проверка только читает пакет и ничего не меняет. Можно запускать в любой момент."
+                : off > 0 ? "Открой такой пакет: в карточке написано, подключить его, собрать заново или убрать." : "Проверка ссылок, реестра и Run.bat прошла у всех пакетов.";
         }
 
         RefreshDisk();
@@ -933,24 +984,55 @@ public partial class MainWindow : Window
         await RescanAsync();
     }
 
+    // Пока проверка идёт, эта же кнопка её останавливает.
     private async void VerifyAll_Click(object sender, RoutedEventArgs e)
     {
+        if (_verifyStop is { } running)
+        {
+            StopVerify(running);
+            return;
+        }
+
+        using var stop = new CancellationTokenSource();
+        if (!OperationGate.TryEnter("проверяю пакеты", () => StopVerify(stop), "Линкер допроверит текущий пакет и закроется сам. Проверка ничего не меняет."))
+        {
+            Ui.Tell(this, "Идёт другая операция", $"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return;
+        }
+
+        _verifyStop = stop;
+        VerifyAllButton.Content = "Остановить";
         var all = _lib.Items.ToList();
-        VerifyAllButton.IsEnabled = false;
+        var done = 0;
         try
         {
-            for (var i = 0; i < all.Count; i++)
+            foreach (var item in all)
             {
-                VerifyAllButton.Content = $"Проверяю {i + 1} из {all.Count}…";
-                await _lib.VerifyAsync(all[i]);
-                if (_selected == all[i]) _card.Refresh();
+                if (stop.IsCancellationRequested) break;
+                OperationGate.Report($"{done + 1} из {all.Count}: {item.Name}");
+                HealthTitle.Text = $"Проверяю {done + 1} из {all.Count}: {item.Name}";
+                await _lib.VerifyAsync(item);
+                if (_selected == item) _card.Refresh();
+                done++;
             }
         }
         finally
         {
+            _verifyStop = null;
+            OperationGate.Leave();
             VerifyAllButton.Content = "Проверить все пакеты";
             VerifyAllButton.IsEnabled = true;
+            RefreshSummary();
         }
+
+        if (done < all.Count) Toast.Show("Проверка остановлена", $"Проверено {done} из {all.Count}.", "Line", "Хорошо", () => { }, 6);
+    }
+
+    private void StopVerify(CancellationTokenSource stop)
+    {
+        stop.Cancel();
+        VerifyAllButton.IsEnabled = false;
+        VerifyAllButton.Content = "Останавливаюсь…";
     }
 
     // ───────────── плитки ─────────────

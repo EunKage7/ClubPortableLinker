@@ -32,10 +32,15 @@ public sealed record PackageVerificationReport(
 
     public int ErrorCount => Issues.Count(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase));
 
+    // Ссылок на этом ПК нет и у целого пакета, и у пустого, и у брошенной заготовки, но «запусти
+    // Run.bat» помогает только первому.
+    public bool IsEmpty => State == PackageState.NotApplied && Issues.Any(i => i.Code == "package_empty");
+    public bool IsSuperseded => State == PackageState.NotApplied && Issues.Any(i => i.Code == "package_superseded");
+
     public string StateText => State switch
     {
         PackageState.Ok => "исправен",
-        PackageState.NotApplied => "не применён",
+        PackageState.NotApplied => IsSuperseded ? "старая заготовка" : IsEmpty ? "пустой" : "не подключён",
         _ => $"проблем {ErrorCount}"
     };
 }
@@ -223,7 +228,7 @@ public static class PackageVerifier
         {
             issues.Add(new PackageVerificationIssue("pending", "package_empty",
                 "В пакете нет данных, а самой программы нет ни в пакете, ни на этом ПК — сборка не закончена. " +
-                "Применять нечего: установите программу и пересоберите пакет («Создать пакет» → «Б · Уже установлено»).",
+                "Применять нечего: установите программу и пересоберите пакет («Создать пакет» → «Уже установлено»).",
                 PathTokens.Expand(profile.PortableRoot, profile)));
         }
 
@@ -544,7 +549,7 @@ public static class PackageVerifier
                 issues.Add(Warning(
                     "package_acl_weak",
                     first.What == PackageAcl.WipedText ? $"Права: {first.What}. Починить: --harden-package --apply или «Исправить» в «Обслуживании»." :
-                    $"Обычные юзеры могут менять пакет: {first.What} открыта на запись ({first.Who})" +
+                    $"Обычные пользователи могут менять пакет: {first.What} открыта на запись ({first.Who})" +
                     (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
                     ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",
                     first.Path));
@@ -769,7 +774,7 @@ public static class PackageVerifier
                 // автоподключения, фильтра опасных .reg. ClientUp такие пакеты пропускает.
                 issues.Add(Warning("batch_outdated",
                     $"«{batch.Name}» собран старой версией линкера: без защиты robocopy от джанкшнов, без автоподключения при загрузке и фильтра .reg. " +
-                    "Пересоберите: «Проверить сервер» (--serve) сделает сам, или --apply-package --mode Batches.",
+                    "Пересоберите: «Проверить и починить» (--serve) сделает сам, или --apply-package --mode Batches.",
                     batchPath));
             }
             else if (PortableEngine.RunBatKeepsBuilderPaths(profile, batchPath))

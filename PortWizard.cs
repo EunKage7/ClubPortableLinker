@@ -148,7 +148,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         }
         catch (OperationCanceledException)
         {
-            Fail(new StageFailure("Мастер остановлен оператором.",
+            Fail(new StageFailure("Остановлен по твоей просьбе, сделанное сохранено.",
                 "Продолжить с того же места: --port --resume (или «Продолжить прерванное» в окне)."));
         }
         catch (Exception ex)
@@ -319,6 +319,12 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             }
 
             text = $"установленная программа «{_state.Name}»: {_state.MainFolder}";
+            // Указали папку глубже — в пакет уедет вся программа, и об этом надо сказать до переноса.
+            if (Directory.Exists(source) && !string.Equals(Path.GetFullPath(source).TrimEnd('\\'), _state.MainFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                text += $" (беру её целиком, а не только «{Path.GetFileName(source.TrimEnd('\\'))}»)";
+            }
+
             if (backend.ExistingPackageFor(_state.MainFolder) is { } existing)
             {
                 _state.PackageFolder = existing;
@@ -641,7 +647,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         return report.State switch
         {
             PackageState.Ok => (StageState.Done, "пакет исправен"),
-            PackageState.NotApplied => (StageState.Warning, "пакет собран, но на этом ПК не применён — репетиция невозможна"),
+            PackageState.NotApplied => (StageState.Warning, "пакет собран, но к этому ПК не подключён — репетиция невозможна"),
             _ => throw Stop($"Проверка нашла проблемы: {report.ErrorCount}.",
                 string.Join("; ", report.Issues.Where(i => i.Severity == "error").Take(3).Select(i => i.Message)),
                 $"--verify-package --package \"{package}\"")

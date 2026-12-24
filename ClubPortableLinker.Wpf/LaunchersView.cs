@@ -61,7 +61,7 @@ public sealed class LaunchersView : UserControl
         };
         var imageRow = new DockPanel();
         var choices = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var (value, label) in new[] { (InImageAnswer.Yes, "Да, в образе"), (InImageAnswer.No, "Нет, ставятся отдельно"), (InImageAnswer.Unknown, "Не знаю") })
+        foreach (var (value, label) in new[] { (InImageAnswer.Yes, "Да, остаются"), (InImageAnswer.No, "Нет, пропадают"), (InImageAnswer.Unknown, "Не знаю") })
         {
             var button = new Button { Content = label, Style = Res<Style>("Ghost"), Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
             var v = value;
@@ -73,10 +73,10 @@ public sealed class LaunchersView : UserControl
         DockPanel.SetDock(choices, Dock.Right);
         imageRow.Children.Add(choices);
         var question = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        question.Children.Add(new TextBlock { Text = "Лаунчеры стоят в образе C:?", FontWeight = FontWeights.SemiBold, FontSize = 15 });
+        question.Children.Add(new TextBlock { Text = "Лаунчеры остаются на C: после перезагрузки?", FontWeight = FontWeights.SemiBold, FontSize = 15 });
         question.Children.Add(new TextBlock
         {
-            Text = "В образе — Ubisoft, EA, Battle.net хватит reg игр, Wargaming и Lesta — лёгкого пакета. Не в образе — нужен полный портабл. Не знаю — соберу полный, он работает в обоих случаях.",
+            Text = "Важно, если Windows при перезагрузке откатывается. Остаются: большинству хватит лёгкого пакета или вовсе ярлыка. Пропадают: нужен полный пакет. Не знаешь: линкер соберёт полный, он работает в обоих случаях.",
             Style = Res<Style>("MutedText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 16, 0)
         });
         imageRow.Children.Add(question);
@@ -308,7 +308,7 @@ public sealed class LaunchersView : UserControl
         _settings.Save();
         if (_settings.LastSaveError is not null)
         {
-            Logged?.Invoke("✖ Ответ про образ не сохранён: " + _settings.LastSaveError);
+            Logged?.Invoke("✖ Ответ про лаунчеры не сохранён: " + _settings.LastSaveError);
         }
 
         PaintInImage();
@@ -435,7 +435,7 @@ public sealed class LaunchersView : UserControl
             // Лаунчер в образе и помнит игры в своём файле: хватит пакета без ссылок.
             if (verdict is { Effective: LauncherMode.Reg } && RecipeStore.Get(s.Launcher.Id ?? "") is { } writable && GameFileWriter.Supports(writable))
             {
-                actions.Children.Add(Small("Лёгкий пакет", "Лаунчер остаётся в образе C:. Run.bat пакета вписывает ему игры с игрового диска и запускает. Ссылок и reg нет.",
+                actions.Children.Add(Small("Лёгкий пакет", "Для лаунчера, который остаётся на C: после перезагрузки. Run.bat покажет ему игры с игрового диска и запустит. Сам лаунчер никуда не переедет.",
                     async () => await LightPackageAsync(writable, folder)));
             }
 
@@ -502,8 +502,8 @@ public sealed class LaunchersView : UserControl
             Line("Режим: " + verdict.Pill + " — " + verdict.Reason, "Text", bold: true);
             if (verdict.Recommended != LauncherMode.Full)
             {
-                Line("• " + verdict.IfInImage);
-                Line("• " + verdict.IfNotInImage);
+                Line("• Остаётся на C: после перезагрузки" + verdict.IfInImage["в образе".Length..]);
+                Line("• Пропадает после перезагрузки" + verdict.IfNotInImage["не в образе".Length..]);
             }
 
             // Предупреждение «не проверен» вердикт уже кладёт в Warnings — второй строкой не дублируем.
@@ -521,7 +521,8 @@ public sealed class LaunchersView : UserControl
         Line(s.Launcher.Notes, "Muted");
         if (s.Installed)
         {
-            var copy = Small("Копировать путь", "Скопировать путь лаунчера в буфер", () => { try { Clipboard.SetText(s.Folder!); } catch { } });
+            var copy = Small("Копировать путь", "Скопировать путь лаунчера в буфер", () => { });
+            copy.Click += (_, _) => Ui.Copy(copy, s.Folder!);
             copy.HorizontalAlignment = HorizontalAlignment.Left;
             copy.Margin = new Thickness(0, 4, 0, 0);
             box.Children.Add(copy);
@@ -555,7 +556,7 @@ public sealed class LaunchersView : UserControl
         var package = new WizardBackend().ExistingPackageFor(folder);
         if (package is null)
         {
-            Logged?.Invoke($"«{name}»: ссылка с C: есть, но манифеста пакета по ней не нашёл — открываю, куда она ведёт.");
+            Logged?.Invoke($"«{name}»: ссылка с C: есть, но описания пакета по ней не нашёл — открываю, куда она ведёт.");
             try
             {
                 for (var dir = new System.IO.DirectoryInfo(folder); dir is not null; dir = dir.Parent)

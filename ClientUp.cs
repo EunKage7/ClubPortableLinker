@@ -248,7 +248,7 @@ public static class ClientUp
             {
                 log($"  {package}  →  --harden-package --package \"{package}\" --apply");
             }
-            log("Или «Проверить сервер» (--serve): он закроет их сам.");
+            log("Или «Проверить и починить» (--serve): он закроет их сам.");
         }
 
         log($"Скрипт: {ScriptPath}. Журнал на клиенте: {LogPath}.");
@@ -275,6 +275,16 @@ public static class ClientUp
         log(removed ? "Автоподключение выключено." : $"Задачи не было или она не снялась: {output.Trim()}");
         return removed;
     }
+
+    /// <summary>Сколько пакетов подключится при включении ПК. null — скрипт не прочитался.</summary>
+    public static int? PackageCount()
+    {
+        try { return CountPackages(File.ReadAllText(ScriptPath)); }
+        catch { return null; }
+    }
+
+    internal static int CountPackages(string script) =>
+        System.Text.RegularExpressions.Regex.Matches(script, @"^call :one """, System.Text.RegularExpressions.RegexOptions.Multiline).Count;
 
     public static bool IsInstalled() => File.Exists(ScriptPath) && Run("schtasks.exe", $"/Query /TN \"{TaskName}\"", out _);
 

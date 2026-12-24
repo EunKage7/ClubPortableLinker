@@ -107,7 +107,7 @@ public static partial class AutoPortableBuilder
         "agent", "monitor", "driver", "drivers", "plugin", "plugins", "addon", "addons",
         "beta", "alpha", "release", "portable", "data", "cache", "temp", "logs", "docs",
         "pro", "plus", "lite", "free", "premium", "ultimate", "edition", "version",
-        "windows", "microsoft", "common", "shared", "default", "user", "users", "system",
+        "windows", "window", "microsoft", "common", "shared", "default", "user", "users", "system",
         "main", "core", "base", "home", "test", "demo", "trial", "full",
         "start", "launch", "play", "apps", "software", "programs", "file", "folder",
         "install", "resources", "assets", "content", "engine", "runtime", "framework",
@@ -6190,7 +6190,7 @@ exit /b 0
             var sysRoot = (Path.GetPathRoot(Environment.SystemDirectory) ?? "").TrimEnd('\\');
             if (string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase))
             {
-                lines.Add("ВНИМАНИЕ: пакет на системном диске (C:). Для бездисковых ПК лучше игровой диск (D:/E:).");
+                lines.Add("ВНИМАНИЕ: пакет на системном диске (C:). Если C: откатывается, пакет пропадёт: лучше игровой диск (D:/E:).");
             }
 
             lines.Add("");

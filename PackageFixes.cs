@@ -190,14 +190,14 @@ internal sealed class PackageFixes(
             return;
         }
 
-        const string what = "Обычные юзеры могут менять файлы, которые Run.bat запускает под администратором.";
+        const string what = "Обычные пользователи могут менять файлы, которые Run.bat запускает под администратором.";
         if (options.Harden is null)
         {
             NeedsYou("package_acl_weak", what, "Реши один раз: переключатель «Закрывать пакеты от записи» в «Обслуживании».");
         }
         else if (options.Harden == false)
         {
-            log("  пакет открыт юзерам на запись; закрывать пакеты ты запретил — не трогаю");
+            log("  пакет открыт на запись обычным пользователям; закрывать пакеты ты запретил — не трогаю");
         }
         else if (!PortableEngine.IsAdministrator())
         {

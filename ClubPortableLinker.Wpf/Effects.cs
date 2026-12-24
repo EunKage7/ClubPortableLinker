@@ -68,12 +68,6 @@ sealed class Comets
         Sync();
     }
 
-    public void Stop()
-    {
-        _running = false;
-        Sync();
-    }
-
     private void Sync()
     {
         if (_running && Motion.On && _host.IsVisible)

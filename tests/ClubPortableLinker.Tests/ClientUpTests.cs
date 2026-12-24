@@ -42,6 +42,13 @@ public class ClientUpTests
     }
 
     [Fact]
+    public void Package_count_is_read_from_the_boot_script()
+    {
+        Assert.Equal(2, ClientUp.CountPackages("@echo off\r\ncall :one \"D:\\Programs\\Epic\"\r\ncall :one \"D:\\Programs\\EA\"\r\ngoto :eof\r\n:one\r\nrem call :one \"x\"\r\n"));
+        Assert.Equal(0, ClientUp.CountPackages(""));
+    }
+
+    [Fact]
     public void Link_column_is_still_readable_and_not_hand_edited()
     {
         var root = Directory.CreateTempSubdirectory("cpl-up-column-").FullName;

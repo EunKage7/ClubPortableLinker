@@ -43,7 +43,6 @@ public sealed class PackageCard : UserControl
     // вкладки
     private readonly List<(string Key, Button Button)> _tabs = [];
     private readonly Dictionary<string, StackPanel> _pages = [];
-    private string _tab = "overview";
 
     // ход операции
     private readonly Border _busyBox = new() { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 16, 0, 0), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
@@ -67,6 +66,7 @@ public sealed class PackageCard : UserControl
     // Игры и reg
     private readonly StackPanel _games = new();
     private readonly Dictionary<string, (bool Ok, string Text)> _verdicts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _missing = []; // лаунчер эти игры знает, а в пакете их нет
     private readonly TextBox _gameName = new();
     private readonly TextBox _gameFolder = new();
     private readonly Button _step2 = new();
@@ -117,7 +117,7 @@ public sealed class PackageCard : UserControl
 
         // Готовая починка прямо под статусом: для поломок, у которых есть одна понятная кнопка.
         _fixText.Foreground = Res<Brush>("Soft");
-        var fixButton = Act("Перепечатать целостность", "Записать контроль целостности заново по текущему состоянию пакета.", ResealAsync, primary: true);
+        var fixButton = Act("Принять изменения", "Запомнить пакет таким, какой он сейчас.", ResealAsync, primary: true);
         fixButton.HorizontalAlignment = HorizontalAlignment.Left;
         fixButton.Margin = new Thickness(0, 8, 0, 0);
         _fix.Children.Add(_fixText);
@@ -177,11 +177,9 @@ public sealed class PackageCard : UserControl
 
     public event Action<string>? Logged;
 
-    public PackageItem? Item => _item;
 
     internal static bool IsAdmin { get; } = DetectAdmin();
 
-    public bool IsBusy => _busy;
 
     // Галочки игр сняты или поставлены, но «Сохранить галочки» ещё не нажато.
     public bool HasUnsavedGames => _config?.Profiles.Any(HasUnsaved) == true;
@@ -217,6 +215,7 @@ public sealed class PackageCard : UserControl
             _out.Clear();
             _outBox.Visibility = Visibility.Collapsed;
             _verdicts.Clear();
+            _missing.Clear();
             _checks.Clear();
             _snapshot = null;
             _gameName.Text = "";
@@ -242,7 +241,6 @@ public sealed class PackageCard : UserControl
 
     public void ShowTab(string key)
     {
-        _tab = key;
         foreach (var (k, b) in _tabs)
         {
             var on = k == key;
@@ -270,7 +268,7 @@ public sealed class PackageCard : UserControl
             _config = ConfigStore.Load(_item.Path);
             _profile = (keep is null ? null : _config.Profiles.FirstOrDefault(p => p.Name.Equals(keep, StringComparison.OrdinalIgnoreCase)))
                 ?? _config.Profiles.FirstOrDefault();
-            if (_profile is null) _loadError = "в манифесте нет ни одной сборки";
+            if (_profile is null) _loadError = "в описании нет ни одной сборки";
         }
         catch (Exception ex)
         {
@@ -289,7 +287,7 @@ public sealed class PackageCard : UserControl
         _sub.Text = $"{item.ModeLabel}, {item.Path}";
         _status.Text = item.StatusLabel;
         _sun.Status = item.Status;
-        _explain.Text = _loadError is not null ? "Манифест пакета не читается: " + _loadError : item.Explain;
+        _explain.Text = _loadError is not null ? "Описание пакета не читается: " + _loadError : item.Explain;
         _checked.Text = "Проверка: " + item.CheckedText;
         (_state.Background, _state.BorderBrush, _status.Foreground) = item.Status switch
         {
@@ -303,7 +301,7 @@ public sealed class PackageCard : UserControl
         // контроль хранит суммы, а не состояние ссылок. Говорим прямо и даём кнопку.
         var integrity = item.LastReport?.Issues.Any(i => i.Message.Contains("Целостность нарушена", StringComparison.OrdinalIgnoreCase)) == true;
         _fix.Visibility = integrity ? Visibility.Visible : Visibility.Collapsed;
-        _fixText.Text = "Пакет менялся после сборки. Если менял ты сам (галочки игр, свой .reg, правка руками) — перепечатай контроль, и статус станет зелёным. Если не менял — сначала посмотри, что за файл: .reg из чужого пакета импортируется под администратором.";
+        _fixText.Text = "Пакет менялся после сборки. Если менял ты сам (галочки игр, свой .reg, правка руками) — нажми «Принять изменения», и статус станет зелёным. Если не менял, сначала посмотри, что за файл: Run.bat запишет его в реестр с правами администратора.";
 
         _verify.IsEnabled = CanVerify(item);
         _verify.Content = item.Status == TileStatus.Busy ? "Проверяю…" : "Проверить пакет";
@@ -333,7 +331,7 @@ public sealed class PackageCard : UserControl
             var chip = new Button { Content = p.Name, Style = Res<Style>("Ghost"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 6, 6) };
             Ui.PaintSegment(chip, on);
             var pick = p;
-            chip.Click += (_, _) => { _profile = pick; _verdicts.Clear(); Refresh(); };
+            chip.Click += (_, _) => { _profile = pick; _verdicts.Clear(); _missing.Clear(); Refresh(); };
             _variants.Children.Add(chip);
         }
     }
@@ -385,7 +383,7 @@ public sealed class PackageCard : UserControl
                 "pending" => ("…", Res<Brush>("Violet")),
                 _ => ("·", Res<Brush>("Muted"))
             };
-            _issues.Children.Add(Issue(glyph, issue.Message, brush));
+            _issues.Children.Add(Issue(glyph, PlainText.Of(issue.Message), brush));
         }
     }
 
@@ -396,7 +394,7 @@ public sealed class PackageCard : UserControl
         _links.Children.Clear();
         if (_profile is null)
         {
-            _links.Children.Add(Hint("Ссылки не показать: " + (_loadError ?? "манифест ещё не прочитан") + "."));
+            _links.Children.Add(Hint("Ссылки не показать: " + (_loadError ?? "описание ещё не прочитано") + "."));
             return;
         }
 
@@ -546,8 +544,8 @@ public sealed class PackageCard : UserControl
     {
         bool Has(string code) => issues.Any(i => i.Code == code);
         var stubborn = issues.Any(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) && i.Code is not ("integrity_mismatch" or "link_target_mismatch"));
-        // Устаревшую заготовку применять нельзя: рабочий пакет уже лежит в другом месте.
-        if (Has("package_superseded")) return "manual";
+        // Заготовку и пустой пакет подключать нечем: первую убирают, второй собирают заново.
+        if (Has("package_superseded") || Has("package_empty")) return "manual";
         if (stubborn)
         {
             var known = issues.All(i => !i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) || i.Code == "link_target_mismatch" || PackageSelfFix.CanFix(i.Code));
@@ -683,7 +681,7 @@ public sealed class PackageCard : UserControl
             Act("Папка reg игр", "Открыть папку с reg-файлами игр пакета. Туда можно положить свой .reg (только из своих пакетов).", OpenGameRegFolder)));
 
         p.Children.Add(Caption("Добавить игру вручную"));
-        p.Children.Add(Hint("Если лаунчер не отдаёт список игр. Шаг 1 до установки игры, шаг 2 после: линкер сравнит реестр и сохранит новые ветки как reg этой игры."));
+        p.Children.Add(Hint("Если лаунчер не отдаёт список игр. Шаг 1 до установки игры, шаг 2 после: линкер сравнит реестр и сохранит новые ветки как reg этой игры. Игра уже стоит? Сразу шаг 2: линкер поищет её по названию и папке."));
         p.Children.Add(Field("Название игры", _gameName, null));
         var browse = new Button { Content = "Выбрать…", Padding = new Thickness(12, 6, 12, 6) };
         browse.Click += (_, _) => BrowseGameFolder();
@@ -707,10 +705,10 @@ public sealed class PackageCard : UserControl
     {
         _games.Children.Clear();
         var games = _profile?.Games ?? [];
-        if (games.Count == 0)
+        if (games.Count == 0 && _missing.Count == 0)
         {
             _games.Children.Add(Hint(_profile is null
-                ? "Игр не показать: " + (_loadError ?? "манифест не прочитан") + "."
+                ? "Игр не показать: " + (_loadError ?? "описание не прочитано") + "."
                 : "Игр в пакете нет. Поставь игру внутри лаунчера и нажми «Найти игры платформы»."));
             return;
         }
@@ -739,6 +737,11 @@ public sealed class PackageCard : UserControl
             row.Children.Add(text);
             _games.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x12)), BorderBrush = Res<Brush>("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8), Child = row });
         }
+
+        foreach (var name in _missing.Where(n => !games.Any(g => g.Name.Equals(n, StringComparison.OrdinalIgnoreCase))))
+        {
+            _games.Children.Add(Hint($"{name}: в пакете её нет. {(_verdicts.TryGetValue(name, out var v) ? v.Text : "")}".TrimEnd()));
+        }
     }
 
     private async Task ScanGamesAsync()
@@ -755,6 +758,7 @@ public sealed class PackageCard : UserControl
         }
 
         int blind = 0, unknown = 0;
+        _missing.Clear();
         foreach (var c in coverage)
         {
             _verdicts[c.Game.Name] = (c.VisibleOnClient, c.Verdict);
@@ -763,9 +767,8 @@ public sealed class PackageCard : UserControl
             Say($"{(!c.VisibleOnClient ? "✖" : c.InstallDirKnown ? "✔" : "?")} {c.Game.Name} — {c.Verdict}");
             if (!profile.Games.Any(x => x.Name.Equals(c.Game.Name, StringComparison.OrdinalIgnoreCase)))
             {
-                // Найденная, но не захваченная игра появляется выключенной,
-                // чтобы её было видно. В манифест она попадёт только после захвата/сохранения.
-                profile.Games.Add(new GameModule { Name = c.Game.Name, Enabled = false });
+                // Отдельным списком, а не в profile.Games: «Сохранить галочки» увозило бы пустую запись в пакет.
+                _missing.Add(c.Game.Name);
             }
         }
 
@@ -788,7 +791,7 @@ public sealed class PackageCard : UserControl
             {
                 ConfigStore.SavePackage(profile.ConfigDirectory, config);
                 var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
-                if (!res.Success) throw new InvalidOperationException($"Reg игр забран (игр: {n}), но Run.bat пересобрать не удалось — пакет раздавать нельзя. Смотри «ОШИБКА» выше.");
+                if (!res.Success) throw new InvalidOperationException($"Reg игр забран (игр: {n}), но Run.bat пересобрать не удалось — на другие ПК его пока не переноси. Смотри «ОШИБКА» выше.");
                 PackageIntegrity.Write(root, log);
             }
 
@@ -839,7 +842,7 @@ public sealed class PackageCard : UserControl
 
         Say(done.Success
             ? $"✔ Игры сохранены. Включено: {done.Enabled} из {profile.Games.Count}."
-            : $"⚠ Галочки записаны (включено {done.Enabled} из {profile.Games.Count}), но Run.bat пересобрать не удалось — смотри «ОШИБКА» выше. Пакет раздавать нельзя.");
+            : $"⚠ Галочки записаны (включено {done.Enabled} из {profile.Games.Count}), но Run.bat пересобрать не удалось — смотри «ОШИБКА» выше. На другие ПК его пока не переноси.");
         await AfterChangeAsync();
     }
 
@@ -879,7 +882,14 @@ public sealed class PackageCard : UserControl
             return;
         }
 
+        if (folder.Length > 0 && !Directory.Exists(folder))
+        {
+            Say($"Папки «{folder}» нет. Проверь путь или очисти поле: тогда линкер поищет игру по названию.");
+            return;
+        }
+
         var snap = _snapshot;
+        if (snap is null) Say("⚠ Снимка до установки нет, ищу только по названию и папке игры.");
         var (ok, count) = await RunOp($"Сохраняю reg игры «{name}»", log =>
         {
             var n = RegistryGameCollector.CaptureGameRegistry(item.Path, profile.Name, name, folder, snap, log);
@@ -887,7 +897,7 @@ public sealed class PackageCard : UserControl
             // Захват в выключенную галочкой игру не должен тайком включить её reg.
             GameRegistryToggle.Apply(fresh, log);
             var res = PortableEngine.Execute(fresh, new ExecutionOptions(true, OperationMode.Batches), log);
-            if (!res.Success) throw new InvalidOperationException($"Reg игры захвачен (файлов: {n}), но Run.bat пересобрать не удалось — пакет раздавать нельзя.");
+            if (!res.Success) throw new InvalidOperationException($"Reg игры захвачен (файлов: {n}), но Run.bat пересобрать не удалось — на другие ПК его пока не переноси.");
             PackageIntegrity.Write(item.Path, log);
             return n;
         });
@@ -940,26 +950,26 @@ public sealed class PackageCard : UserControl
             Act("Закрыть программу (Stop.bat)", "Корректно закрыть программу пакета. Перед переносом и применением пакета — обязательно.", () => RunBatch("Stop.bat"))));
 
         p.Children.Add(Caption("Меняют этот ПК", "диск, ссылки и реестр"));
-        var all = Act("Применить всё: ссылки + реестр + Run.bat", "Перенести данные в пакет, поставить junction на старые пути, импортировать reg, пересобрать Run.bat.", () => ExecuteAsync(OperationMode.All), danger: true, admin: true);
+        var all = Act("Применить всё: ссылки + реестр + Run.bat", "Перенести данные в пакет, поставить на старые пути ссылки, записать реестр пакета, пересобрать Run.bat.", () => ExecuteAsync(OperationMode.All), danger: true, admin: true);
         all.Margin = new Thickness(0, 8, 0, 0);
         p.Children.Add(all);
         p.Children.Add(Grid2(
-            Act("Только ссылки", "Перенос данных и junction-ссылки на старые пути. Этой же кнопкой чинят пропавшие или битые ссылки.", () => ExecuteAsync(OperationMode.Links), danger: true, admin: true),
+            Act("Только ссылки", "Перенести данные в пакет и поставить ссылки на старые пути. Этой же кнопкой чинят пропавшие ссылки.", () => ExecuteAsync(OperationMode.Links), danger: true, admin: true),
             Act("Только реестр", "Импортировать reg-файлы пакета в реестр этого ПК.", () => ExecuteAsync(OperationMode.Registry), danger: true, admin: true)));
         p.Children.Add(Grid2(
             Act("Пересобрать Run.bat", "Перегенерировать Run.bat и Stop.bat пакета. Программу не запускает.", () => ExecuteAsync(OperationMode.Batches), danger: true),
-            Act("Обновить по правилам профиля", "Переприменить к пакету текущие правила лаунчера (рецепт): новые папки, ветки, службы. Сначала покажет, что изменится.", RefreshProfileAsync, danger: true, admin: true)));
-        var restore = Act("Вернуть программу на C:", "Откат: снять junction и увезти данные обратно на исходные пути. Сначала покажет план.", RestoreAsync, danger: true, admin: true);
+            Act("Обновить по новым правилам", "Линкер научился чему-то новому про этот лаунчер? Добавит в пакет новые папки, реестр и службы. Сначала покажет, что изменится.", RefreshProfileAsync, danger: true, admin: true)));
+        var restore = Act("Вернуть программу на C:", "Снять ссылки и увезти данные обратно на C:. Сначала покажет план.", RestoreAsync, danger: true, admin: true);
         restore.Margin = new Thickness(0, 8, 0, 0);
         p.Children.Add(restore);
 
         p.Children.Add(Caption("Починка пакета", "сначала показывают находки, меняют только после «Да»"));
         p.Children.Add(Grid2(
             Act("Убрать чужие программы", "Найти в пакете папки и ветки других программ, притянутые по общему слову, и убрать их.", () => FixAsync("Ищу чужие программы в пакете", (f, a, l) => PackageCleaner.Clean(f, a, l).Total, "Убрать найденное из пакета?")),
-            Act("Починить запускатели", "Run.bat смотрит в папку с номером версии (patch\\13225) — перевести на актуальную.", () => FixAsync("Ищу устаревшие пути запуска", PackageCleaner.RefreshLaunchers, "Перевести запуск на актуальную версию?"))));
+            Act("Починить запуск", "Программа обновилась, а Run.bat запускает её из старой папки. Переведёт на новую.", () => FixAsync("Ищу устаревшие пути запуска", PackageCleaner.RefreshLaunchers, "Перевести запуск на актуальную версию?"))));
         p.Children.Add(Grid2(
-            Act("Подобрать потерянные ссылки", "Ссылки в пакет, которых нет в манифесте: живые — в манифест, мёртвые — снять.", () => FixAsync("Ищу ссылки вне манифеста", (f, a, l) => OrphanLinks.Adopt(f, a, l) == 2 ? 1 : 0, "Записать живые ссылки в манифест и снять мёртвые?"), admin: true),
-            Act("Перепечатать целостность", "Пакет правили руками (убрали ссылку, добавили .reg) и проверка ругается «файл изменился» — записать контроль заново.", ResealAsync)));
+            Act("Подобрать потерянные ссылки", "Ссылки на C:, про которые пакет забыл: рабочие запишет в пакет, ведущие в никуда снимет.", () => FixAsync("Ищу забытые ссылки", (f, a, l) => OrphanLinks.Adopt(f, a, l) == 2 ? 1 : 0, "Записать рабочие ссылки в пакет и снять ведущие в никуда?"), admin: true),
+            Act("Принять изменения", "Ты сам правил пакет, и проверка ругается «файл изменился». Линкер запомнит пакет таким, какой он сейчас.", ResealAsync)));
         return p;
     }
 
@@ -976,7 +986,7 @@ public sealed class PackageCard : UserControl
         };
         if (apply && mode is OperationMode.All or OperationMode.Links && !await Ask(
                 "Применить пакет к этому ПК?",
-                $"Сборка «{profile.Name}».\n\n• данные программы будут перемещены (не скопированы) в пакет\n• на прежних путях останутся junction-ссылки\n" + (mode == OperationMode.All ? "• reg пакета импортируется в реестр, Run.bat пересоберётся\n" : "") + "\nЗакрой программу (Stop.bat) перед применением. Вернуть данные назад — «Вернуть программу на C:».",
+                $"Сборка «{profile.Name}».\n\n• данные программы будут перемещены (не скопированы) в пакет\n• на прежних путях останутся ссылки\n" + (mode == OperationMode.All ? "• reg пакета импортируется в реестр, Run.bat пересоберётся\n" : "") + "\nЗакрой программу (Stop.bat) перед применением. Вернуть данные назад — «Вернуть программу на C:».",
                 "Применить", danger: true)) return;
         if (apply && mode == OperationMode.Registry && !await Ask(
                 "Импортировать реестр пакета?",
@@ -1006,7 +1016,7 @@ public sealed class PackageCard : UserControl
         if (!ok || visit != _visit) return;
         if (!await Ask(
                 $"Вернуть «{profile.Name}» на C:?",
-                "План — в выводе под вкладками.\n\n• junction на путях Windows будут сняты\n• данные из пакета переедут обратно на исходные пути\n• реестр не меняется (прежние значения ключей пакету неизвестны)\n\nЗакрой программу перед возвратом.",
+                "План — в выводе под вкладками.\n\n• ссылки на C: будут сняты\n• данные из пакета переедут обратно на исходные пути\n• реестр не меняется (прежние значения ключей пакету неизвестны)\n\nЗакрой программу перед возвратом.",
                 "Вернуть на C:", danger: true)) return;
         var (done, result) = await RunOp("Возвращаю данные на исходные пути", log => PortableEngine.Restore(profile, apply: true, log));
         if (!done) return;
@@ -1036,7 +1046,7 @@ public sealed class PackageCard : UserControl
     {
         if (!RequireProfile(out var profile) || _item is not { } item) return;
         var (ok, fresh) = await RunOp("Сравниваю пакет с тем, что программа держит на C:", log => AutoPortableBuilder.DiffPackage(item.Path, profile.Name, log));
-        if (ok) Say(fresh > 0 ? $"⚠ Новых папок вне пакета: {fresh}. Пакет устарел — пересобери его мастером или «Обновить по правилам профиля»." : "✔ Новых папок вне пакета нет.");
+        if (ok) Say(fresh > 0 ? $"⚠ Новых папок вне пакета: {fresh}. Пакет устарел — пересобери его мастером или «Обновить по новым правилам»." : "✔ Новых папок вне пакета нет.");
     }
 
     private async Task FixAsync(string title, Func<string, bool, Action<string>, int> fix, string question)
@@ -1061,11 +1071,11 @@ public sealed class PackageCard : UserControl
     {
         if (!RequirePackage(out var root)) return;
         if (!await Ask(
-                "Перепечатать контроль целостности?",
-                "Текущее состояние пакета станет эталоном. Делай это, только если сам правил пакет и знаешь, что поменял: чужая подмена .reg или Run.bat после этого перестанет быть видна.",
-                "Перепечатать", danger: true)) return;
-        var (ok, _) = await RunOp("Записываю контроль целостности", log => PackageIntegrity.Write(root, log));
-        if (ok) Say("✔ Контроль целостности записан заново.");
+                "Принять изменения в пакете?",
+                "Линкер запомнит пакет таким, какой он сейчас, и перестанет ругаться. Делай это, только если сам его правил: чужую подмену .reg или Run.bat после этого уже не увидеть.",
+                "Принять", danger: true)) return;
+        var (ok, _) = await RunOp("Запоминаю пакет таким, какой он сейчас", log => PackageIntegrity.Write(root, log));
+        if (ok) Say("✔ Изменения приняты.");
         if (ok) await AfterChangeAsync();
     }
 
@@ -1273,7 +1283,7 @@ public sealed class PackageCard : UserControl
     {
         profile = _profile!;
         if (_profile is not null) return true;
-        Say("Действие недоступно: " + (_loadError is null ? "манифест пакета ещё не прочитан." : "манифест не читается — " + _loadError));
+        Say("Действие недоступно: " + (_loadError is null ? "описание пакета ещё не прочитано." : "описание не читается — " + _loadError));
         return false;
     }
 
@@ -1290,7 +1300,7 @@ public sealed class PackageCard : UserControl
             : line.StartsWith('⚠') || line.StartsWith('!') ? Res<Brush>("Amber")
             : line.StartsWith('✔') ? Res<Brush>("Text")
             : Res<Brush>("Soft");
-        _out.Add(new OutLine(line, brush));
+        _out.Add(new OutLine(PlainText.Of(line), brush));
         while (_out.Count > 400) _out.RemoveAt(0);
         if (_outList.Parent is ScrollViewer sv) sv.ScrollToEnd();
     }
@@ -1302,7 +1312,6 @@ public sealed class PackageCard : UserControl
         foreach (var (button, admin) in _actions)
         {
             var allowed = !_busy && _item is not null && (!admin || IsAdmin);
-            if (button == _step2) allowed &= _snapshot is not null;
             button.IsEnabled = allowed;
         }
     }

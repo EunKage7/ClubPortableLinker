@@ -121,7 +121,7 @@ public sealed record WizardVerdict(
     // «полный портабл» и, если рецепт советует меньше, — почему и при каком условии.
     public string Describe() => Recommended == Mode
         ? $"{PortWizard.ModeLabel(Mode)}: {Reason}"
-        : $"{PortWizard.ModeLabel(Mode)} (если лаунчер в образе C:, хватит «{PortWizard.ModeLabel(Recommended)}»: {Reason})";
+        : $"{PortWizard.ModeLabel(Mode)} (если лаунчер остаётся на C: после отката, хватит «{PortWizard.ModeLabel(Recommended)}»: {Reason})";
 }
 
 public sealed record MovedFolder(string From, string To, long Bytes);
