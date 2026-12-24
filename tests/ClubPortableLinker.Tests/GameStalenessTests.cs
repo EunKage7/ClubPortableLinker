@@ -224,7 +224,7 @@ public class RunBatGenerationTests
     [Theory]
     [InlineData("@echo off\r\nchcp 65001 >nul\r\nsetlocal EnableExtensions\r\ntitle X\r\nset \"PORTABLE_ROOT=%~dp0\"\r\n", true)]   // старый, без метки
     [InlineData("@echo off\r\ntitle X\r\nrem cpl-gen 3\r\n", true)]
-    [InlineData("@echo off\r\ntitle X\r\nrem cpl-gen 5\r\n", false)]
+    [InlineData("@echo off\r\ntitle X\r\nrem cpl-gen 6\r\n", false)]
     [InlineData("@echo off\r\ntitle X\r\nrem cpl-gen 99\r\n", false)]
     public void Old_run_bat_is_detected_by_generation_mark(string text, bool outdated)
     {

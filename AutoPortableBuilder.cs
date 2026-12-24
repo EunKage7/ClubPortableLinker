@@ -891,7 +891,8 @@ public static partial class AutoPortableBuilder
         // PreRun мог появиться только что (блок библиотеки игр у EVE и др. без особого правила),
         // а старый Run.bat его не зовёт — тогда Run.bat надо пересобрать и без служб.
         var preRunNotCalled = File.Exists(Path.Combine(root, ConfigStore.PortableDirectoryName, "PortablePreRun.bat")) && !RunBatCallsPreRun(root);
-        if (services.Count == 0 && !scriptExists && !preRunNotCalled)
+        var rights = FindRegistryRights(profile);
+        if (services.Count == 0 && rights.Count == 0 && !scriptExists && !preRunNotCalled)
         {
             log("  особый профиль не распознан, служб у программы нет — обновлять нечего");
             return 0;
@@ -904,7 +905,7 @@ public static partial class AutoPortableBuilder
             return 1;
         }
 
-        if (services.Count > 0 || scriptExists)
+        if (services.Count > 0 || rights.Count > 0 || scriptExists)
         {
             WriteServicesPreRun(profile, root, log);
         }
@@ -1199,6 +1200,7 @@ public static partial class AutoPortableBuilder
         var previewKeys = RegistryCandidateKeys(enriched)
             .Concat(SearchRegistryKeys(enriched, log).Where(key => IsOwnedInSystemBranch(key, previewFolders, WindowsRegistryView.Instance)))
             .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, previewFolders))
+            .Concat(ProgramFootprint.ComServerKeys(WindowsRegistryView.Instance, previewFolders))
             .Concat(UninstallRegistryKeys(enriched))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -5542,6 +5544,7 @@ exit /b 0
         var keys = RegistryCandidateKeys(tokens)
             .Concat(SearchRegistryKeys(tokens, log).Where(key => IsOwnedInSystemBranch(key, folders, WindowsRegistryView.Instance)))
             .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, folders))
+            .Concat(ProgramFootprint.ComServerKeys(WindowsRegistryView.Instance, folders))
             .Concat(UninstallRegistryKeys(tokens))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())

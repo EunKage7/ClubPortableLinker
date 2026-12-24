@@ -632,6 +632,54 @@ public static class ProgramFootprint
         }
     }
 
+    // COM-серверы программы: отдельный exe из её папок (Ubisoft Connect так просит права админа) и его
+    // AppID. По имени не найти — ключ зовётся GUID-ом. DLL (InprocServer32) не берём: это расширения
+    // Проводника, они держали бы файлы пакета занятыми.
+    internal static IEnumerable<string> ComServerKeys(IRegistryView registry, IReadOnlyList<string> needles)
+    {
+        if (needles.Count == 0)
+        {
+            yield break;
+        }
+
+        const string classes = @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes";
+        foreach (var shelf in new[] { classes, classes + @"\WOW6432Node" })
+        {
+            foreach (var clsid in registry.SubKeyNames(shelf + @"\CLSID"))
+            {
+                var key = shelf + @"\CLSID\" + clsid;
+                if (!clsid.StartsWith('{') || registry.Value(key + @"\LocalServer32", "") is not string command
+                    || ExtractPath(command) is not { } exe || !needles.Any(n => IsUnder(exe, n)))
+                {
+                    continue;
+                }
+
+                yield return key;
+                if (registry.Value(key, "AppID") is string app && app.StartsWith('{') && !app.Contains('\\'))
+                {
+                    foreach (var appKey in new[] { classes + @"\AppID\" + app, classes + @"\WOW6432Node\AppID\" + app }.Where(registry.KeyExists))
+                    {
+                        yield return appKey;
+                    }
+                }
+
+                // Приложение Xbox показывает игры лаунчера через его же COM-класс: запись там — GUID без скобок.
+                const string xbox = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Xbox\GamingApp\Extensions";
+                foreach (var product in registry.SubKeyNames(xbox + @"\CLSID"))
+                {
+                    if (clsid.Trim('{', '}').Equals(registry.Value(xbox + @"\CLSID\" + product, "") as string, StringComparison.OrdinalIgnoreCase))
+                    {
+                        yield return xbox + @"\CLSID\" + product;
+                        if (registry.KeyExists(xbox + @"\Data\" + product))
+                        {
+                            yield return xbox + @"\Data\" + product;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ── Службы и драйверы ────────────────────────────────────────────────────────
 
     private static void FindServices(FootprintReport report, IReadOnlyList<string> needles, IFootprintHost host)

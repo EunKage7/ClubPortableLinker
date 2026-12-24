@@ -159,6 +159,14 @@ internal sealed class PackageFixes(
 
     private void RunBat()
     {
+        // Пакет собран старым линкером: службы и ветки реестра на чистом ПК остаются без прав установщика.
+        if (AutoPortableBuilder.MissingRights(profile, _root) is { Count: > 0 } rights
+            && AutoPortableBuilder.WriteServicesPreRun(profile, _root, line => log("  " + line)) > 0
+            && Rebuild("права служб и веток реестра записаны, но Run.bat пересобрать не удалось"))
+        {
+            Fixed("rights_missing", $"Пакет не возвращал права программы: {string.Join(", ", rights)}. Теперь возвращает.");
+        }
+
         if (PackageWatch.StaleBatches(profile, log).Count == 0)
         {
             if (PackageIntegrity.NeedsUpgrade(_root))

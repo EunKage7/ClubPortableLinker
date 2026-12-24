@@ -41,6 +41,10 @@ public sealed class LauncherRecipe
     // при закрытии пакета такая папка получает их только по наследству (PackageAcl).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string> SelfAclFolders { get; set; } = [];
 
+    // Службы, которым установщик дал права обычным пользователям: имя и вывод «sc sdshow» с настоящей
+    // установки. Нужны старым пакетам: там службу уже пересоздал Run.bat, и исходных прав не осталось.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<RecipeService> Services { get; set; } = [];
+
     // Программа обновляется в новую папку рядом со старой: `<хвост пути>\*\<файл>`, где файл — тот, что
     // она пишет последним. Пока его нет, папка недокачана, и Run.bat её не запускает (VersionFolder).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? VersionReady { get; set; }
@@ -52,6 +56,12 @@ public sealed class LauncherRecipe
     // Откуда прочитан и вшит ли в exe — для журнала и правила «свой .ps1 только у встроенных».
     [JsonIgnore] public string SourceFile { get; set; } = "";
     [JsonIgnore] public bool BuiltIn { get; set; }
+}
+
+public sealed class RecipeService
+{
+    public string Name { get; set; } = "";
+    public string Sddl { get; set; } = "";
 }
 
 public sealed class RecipeVerified

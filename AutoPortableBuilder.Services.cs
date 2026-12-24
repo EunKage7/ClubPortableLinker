@@ -22,7 +22,9 @@ public static partial class AutoPortableBuilder
     private const string ServicesCallLine = "call \"%~dp0ServicesPreRun.bat\"";
 
     internal sealed record PackageService(
-        string Name, int Type, int Start, string ImagePath, string DisplayName, string ObjectName);
+        string Name, int Type, int Start, string ImagePath, string DisplayName, string ObjectName,
+        // Права для «sc sdset», если установщик разрешил запуск обычным пользователям (ServiceSddl).
+        string UserSddl = "");
 
     // Службы этой машины, чей исполняемый файл лежит внутри путей программы (источников
     // ссылок). Общие корни (Program Files целиком, профиль) не годятся: под ними живут
@@ -72,13 +74,15 @@ public static partial class AutoPortableBuilder
                         continue;
                     }
 
+                    using var security = key.OpenSubKey("Security");
                     result.Add(new PackageService(
                         name,
                         type,
                         Convert.ToInt32(key.GetValue("Start", 3)),
                         raw,
                         key.GetValue("DisplayName", name) as string ?? name,
-                        key.GetValue("ObjectName", "") as string ?? ""));
+                        key.GetValue("ObjectName", "") as string ?? "",
+                        ServiceSddl(security?.GetValue("Security") as byte[])));
                 }
                 catch
                 {
@@ -159,7 +163,9 @@ public static partial class AutoPortableBuilder
             : "";
         var binPath = Bat(service.ImagePath.Replace("\"", "\\\""));
 
-        return $"sc query \"{name}\" >nul 2>nul || sc create \"{name}\" type= {type} start= {start} binPath= \"{binPath}\" DisplayName= \"{display}\"{obj} >nul 2>nul";
+        // «&&» связывает сильнее «||»: права ставим только службе, которую создали сами.
+        var rights = service.UserSddl.Length > 0 ? $" && sc sdset \"{name}\" \"{service.UserSddl}\" >nul 2>nul" : "";
+        return $"sc query \"{name}\" >nul 2>nul || sc create \"{name}\" type= {type} start= {start} binPath= \"{binPath}\" DisplayName= \"{display}\"{obj} >nul 2>nul{rights}";
     }
 
     // Записать (или убрать) ServicesPreRun.bat и строку его вызова в PortablePreRun.bat.
@@ -186,7 +192,14 @@ public static partial class AutoPortableBuilder
         var scriptPath = Path.Combine(dir, ServicesPreRunFile);
         var preRunPath = Path.Combine(dir, "PortablePreRun.bat");
 
-        if (services.Count == 0)
+        AddFromPreviousScript(profile, scriptPath, services);
+        for (var i = 0; i < services.Count; i++)
+        {
+            services[i] = services[i] with { UserSddl = UserRightsFor(profile, services[i]) };
+        }
+
+        var rights = WithPreviousRights(profile, scriptPath, FindRegistryRights(profile));
+        if (services.Count == 0 && rights.Count == 0)
         {
             if (File.Exists(scriptPath))
             {
@@ -216,12 +229,109 @@ public static partial class AutoPortableBuilder
             }
         }
 
+        if (rights.Count > 0)
+        {
+            // Пользовательской части прав на это не хватит, а PowerShell стоит полсекунды.
+            script
+                .AppendLine("rem .reg files carry no permissions: let users write where the program allowed it.")
+                .AppendLine("if /i \"%CPL_PHASE%\"==\"user\" exit /b 0");
+            foreach (var line in RegistryRightsLines(rights))
+            {
+                script.AppendLine(line);
+            }
+        }
+
         script.AppendLine("exit /b 0");
         File.WriteAllText(scriptPath, script.ToString(), new UTF8Encoding(false));
 
         EnsureServicesCall(preRunPath);
-        log($"Службы программы ({services.Count}) регистрируются на запуске: {string.Join(", ", services.Select(s => s.Name))}");
-        return services.Count;
+        if (services.Count > 0)
+        {
+            log($"Службы программы ({services.Count}) регистрируются на запуске: {string.Join(", ", services.Select(s => s.Name))}");
+        }
+
+        if (rights.Count > 0)
+        {
+            log($"Права веток реестра возвращаются на запуске: {string.Join(", ", rights.Select(r => r.Key).Distinct(StringComparer.OrdinalIgnoreCase))}");
+        }
+
+        return services.Count + rights.Count;
+    }
+
+    // Скрипт переписывается по тому, что видно на этом ПК, а служба пакета здесь может быть не заведена
+    // или заведена самим пакетом, уже без прав установщика. Прежний скрипт лежит на игровом диске и
+    // исполняется под админом, поэтому строки из него не переносим: берём поля, проверяем и собираем
+    // строку заново. Дописанное в хвост и чужие exe так не переживают пересборку.
+    internal static void AddFromPreviousScript(AppProfile profile, string scriptPath, List<PackageService> services)
+    {
+        if (!File.Exists(scriptPath))
+        {
+            return;
+        }
+
+        foreach (var line in File.ReadAllLines(scriptPath))
+        {
+            if (ParsePreviousService(line) is not { } old)
+            {
+                continue;
+            }
+
+            var index = services.FindIndex(s => s.Name.Equals(old.Name, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                if (services[index].UserSddl.Length == 0)
+                {
+                    services[index] = services[index] with { UserSddl = old.UserSddl };
+                }
+            }
+            else if (ForeignSoftware.OwnerOfService(profile.Name, old.Name, old.DisplayName, old.ImagePath) is null
+                     && PackageFileOf(profile, RollbackDrill.NormalizeImagePath(old.ImagePath)) is { } file && File.Exists(file))
+            {
+                services.Add(old);
+            }
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PreviousServiceRegex = new(
+        @"^sc query ""(?<name>[^""]+)"" >nul 2>nul \|\| sc create ""\k<name>"" type= (?<type>kernel|filesys|share|own) start= (?<start>boot|system|auto|demand|disabled) "
+        + @"binPath= ""(?<bin>(?:\\""|[^""])*)"" DisplayName= ""(?<display>[^""]*)""(?: obj= ""(?<obj>[^""]*)"")? >nul 2>nul",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static PackageService? ParsePreviousService(string line)
+    {
+        var match = PreviousServiceRegex.Match(line);
+        string Field(string name) => match.Groups[name].Value.Replace("%%", "%");
+        var image = Field("bin").Replace("\\\"", "\"");
+        // Путь в binPath для cmd стоит вне кавычек («\"»): с такими знаками он стал бы командой.
+        if (!match.Success || (Field("name") + image + Field("display") + Field("obj")).Any(ch => char.IsControl(ch) || ch is '&' or '|' or '<' or '>' or '^'))
+        {
+            return null;
+        }
+
+        var sddl = System.Text.RegularExpressions.Regex.Match(line, @"&& sc sdset ""[^""]+"" ""(D:[A-Za-z0-9:;()\-]+)""").Groups[1].Value;
+        return new PackageService(
+            Field("name"),
+            Field("type") switch { "kernel" => 1, "filesys" => 2, "share" => 32, _ => 16 },
+            Field("start") switch { "boot" => 0, "system" => 1, "auto" => 2, "disabled" => 4, _ => 3 },
+            image, Field("display"), Field("obj"), SafeSddl(sddl));
+    }
+
+    // Файл пакета, который стоит за путём Windows: у неподключённого пакета на C: ничего нет.
+    // null — путь вообще не из папок этого пакета.
+    internal static string? PackageFileOf(AppProfile profile, string windowsPath)
+    {
+        foreach (var link in profile.AllLinks().OrderByDescending(l => l.Source.Length))
+        {
+            var source = SafeFullPath(PathTokens.Expand(link.Source, profile));
+            var target = SafeFullPath(PathTokens.Expand(link.Target, profile));
+            var full = SafeFullPath(windowsPath);
+            if (source.Length > 3 && target.Length > 0 && full.StartsWith(source + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                return target + full[source.Length..];
+            }
+        }
+
+        return null;
     }
 
     internal sealed record ServiceLine(string Name, string BinPath, string DisplayName);

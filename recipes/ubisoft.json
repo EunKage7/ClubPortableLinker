@@ -13,7 +13,8 @@
     "Facts": [
       { "Date": "2026-12-18", "What": "Installs\\<id>\\InstallDir с прямыми слэшами и / на конце — лаунчер видит игру (AC Syndicate)", "How": "живой прогон" },
       { "Date": "2026-12-18", "What": "settings.yaml misc.game_installation_path = D:/Games/ — лаунчер ставит туда", "How": "живой прогон" },
-      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat запускает upc.exe, Stop.bat закрывает", "How": "живой прогон" }
+      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat запускает upc.exe, Stop.bat закрывает", "How": "живой прогон" },
+      { "Date": "2026-12-24", "What": "обычному пользователю лаунчер при старте показывает свой запрос UAC (Ubisoft Connect Service), даже если реестр, COM и права на месте: без отката и без Run.bat тоже. Запуск с C: вместо D: и верная версия в .reg этого не меняют", "How": "чистая Windows 11 в виртуалке, service_log.txt" }
     ],
     "ToVerify": "Режим reg: лаунчер в образе, пакет = только reg игр + путь библиотеки. Откат → Run.bat → игра в библиотеке без «Найти установленные»?"
   },

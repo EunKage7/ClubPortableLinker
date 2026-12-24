@@ -130,6 +130,28 @@ public static class PackageVerifier
                     $"В пакете нет ссылок программы: {string.Join(", ", missing.Select(k => Path.GetFileName(k) + "://"))}. "
                     + "На чистом ПК запуск из браузера или другого лаунчера не сработает. «Починить» добавит их.", missing[0]));
             }
+
+            var packageRoot = ConfigStore.ResolvePortableRoot(fullPackagePath);
+            if (AutoPortableBuilder.MissingComServers(profile, packageRoot, WindowsRegistryView.Instance) is { Count: > 0 } servers)
+            {
+                issues.Add(Warning("com_missing",
+                    "В пакете нет COM-классов программы: на чистом ПК она будет просить права администратора или не найдёт свою часть. "
+                    + "«Починить» добавит их.", servers[0]));
+            }
+
+            if (AutoPortableBuilder.MissingRights(profile, packageRoot) is { Count: > 0 } rights)
+            {
+                issues.Add(Warning("rights_missing",
+                    $"Программа разрешила обычным пользователям то, чего пакет не возвращает: {string.Join(", ", rights)}. "
+                    + "На чистом ПК без прав администратора будут лишние запросы Windows. «Починить» добавит.", packageRoot));
+            }
+
+            foreach (var folder in AutoPortableBuilder.MissingRuleFolders(profile, packageRoot))
+            {
+                issues.Add(Warning("settings_outside",
+                    $"Настройки программы лежат мимо пакета: {folder}. После отката C: они пропадут. "
+                    + "Закройте программу и нажмите «Починить» — папка переедет в пакет.", folder));
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
         {

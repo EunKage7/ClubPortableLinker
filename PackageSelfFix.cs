@@ -27,7 +27,8 @@ public static class PackageSelfFix
 
     // Находки, которые FixVerify лечит сам. По этому же списку кнопка «Починить» решает, звать ли его.
     public static bool CanFix(string code) => code is "link_orphan" or "link_foreign_program" or "registry_foreign_key"
-        or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated" or "batch_user_paths" or "protocol_missing";
+        or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated" or "batch_user_paths" or "protocol_missing"
+        or "com_missing" or "rights_missing" or "settings_outside";
 
     // detachForeign: чужая папка уезжает из пакета обратно на C:, а там её может стереть откат. Поэтому
     // только после явного «да» оператора (кнопка «Починить»), мастер сам этого не делает.
@@ -71,6 +72,29 @@ public static class PackageSelfFix
             Try(context, "protocols", fixes, log, "добавил в пакет ссылки программы (протоколы)", () => Edit(context, log, (root, profile) =>
                 AutoPortableBuilder.MissingProtocols(profile, root, WindowsRegistryView.Instance)
                     .Count(key => AutoPortableBuilder.AddOwnRegistryKey(profile, root, key, log)) > 0));
+        }
+
+        if (Has("com_missing"))
+        {
+            Try(context, "com", fixes, log, "добавил в пакет COM-классы программы", () => Edit(context, log, (root, profile) =>
+                AutoPortableBuilder.MissingComServers(profile, root, WindowsRegistryView.Instance)
+                    .Count(key => AutoPortableBuilder.AddOwnRegistryKey(profile, root, key, log)) > 0));
+        }
+
+        if (Has("settings_outside"))
+        {
+            var root = ConfigStore.ResolvePortableRoot(context.PackageFolder);
+            foreach (var folder in AutoPortableBuilder.MissingRuleFolders(ConfigStore.Load(root).Profiles[0], root))
+            {
+                Try(context, "folder " + folder, fixes, log, FolderTaken(folder), () => TryAddFolder(root, folder, log));
+            }
+        }
+
+        // После веток реестра: права раздаются тем, что уже в пакете.
+        if (Has("rights_missing", "com_missing"))
+        {
+            Try(context, "rights", fixes, log, "пакет теперь возвращает права служб и веток реестра",
+                () => Edit(context, log, (root, profile) => AutoPortableBuilder.WriteServicesPreRun(profile, root, log) > 0));
         }
 
         if (Has("batch_missing", "batch_outdated", "batch_user_paths"))

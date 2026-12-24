@@ -1590,12 +1590,15 @@ public static class PortableEngine
             // robocopy /MOVE не смог унести файл, и пакет остался применённым наполовину.
             // Путь службы берём из реестра: у остановленной службы процесса нет вовсе,
             // а её ImagePath всё равно указывает внутрь пакета.
+            // Ждём остановки не дольше 15 секунд: LoadingBayService на чистой Windows висела в
+            // «останавливается» больше пяти минут, и Stop.bat висел вместе с ней. Не успела —
+            // её процесс закроет следующий шаг.
             // НИ ОДНОЙ двойной кавычки внутри: вся команда уже обёрнута в кавычки для cmd,
             // и вложенная «"» закрывает строку — остаток команды cmd пытается выполнить как
             // отдельные программы («'Where-Object{$ip.StartsWith' is not recognized»),
             // а Stop.bat при этом продолжает работать и рапортует «Готово». Кавычки вокруг
             // ImagePath снимаем через [char]34. Тот же запрет на «%», что и ниже.
-            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip){ $ip=$ip.Trim([char]34).Replace('\\\\?\\',''); $svc=$_.PSChildName; if(@($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue } } }\"")
+            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $names=@(Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip){ $ip=$ip.Trim([char]34).Replace('\\\\?\\',''); $svc=$_.PSChildName; if(@($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0){ $svc; Stop-Service -Name $svc -Force -NoWait -ErrorAction SilentlyContinue } } }); $t=(Get-Date).AddSeconds(15); while($names.Count -gt 0 -and (Get-Date) -lt $t -and @(Get-Service -Name $names -ErrorAction SilentlyContinue | Where-Object{$_.Status -eq 'StopPending'}).Count -gt 0){ Start-Sleep -Milliseconds 300 }\"")
             // StartsWith вместо -like: в -like символы «[» и «]» — метасимволы wildcard, и
             // пакет в папке вида «D:\Games\Fallout [GOTY]» не матчил НИ ОДИН процесс —
             // Stop.bat писал «Готово», не закрыв ничего, а следующий apply падал на
@@ -1713,9 +1716,10 @@ public static class PortableEngine
     // получить ВСЕМ: 3 — robocopy /XJ в :absorb, две части (/cpl-machine), фильтр .reg;
     // 4 — фильтр .reg видит кривые записи ключа, проверка «ссылка живая», команды из System32.
     // 5 — после обновления программы берётся свежая папка версии, даже если прежняя осталась.
+    // 6 — служба получает права, которые дал ей установщик, а Stop.bat не ждёт зависшую службу вечно.
     // Run.bat без метки или со старым числом — собран старым линкером: проверка говорит
     // batch_outdated, --serve пересобирает такие батники сам (данные пакета не трогаются).
-    internal const int RunBatGeneration = 5;
+    internal const int RunBatGeneration = 6;
     internal const string RunBatGenerationPrefix = "rem cpl-gen ";
 
     internal static bool IsRunBatOutdated(string path)
