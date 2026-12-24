@@ -1533,12 +1533,7 @@ public static class PortableEngine
             .AppendLine("cd /d \"%SystemRoot%\\System32\"")
             .AppendLine("rem Закрыть программы и службы пакета, чтобы папку можно было перенести или удалить.");
 
-        // Права админа сразу не просим: своё игрок закрывает и без них, а окно UAC, на которое ему нечего
-        // ответить, просто висело, и Stop.bat не закрывал ничего (чистая Windows, 24.12.2026).
-        content
-            .AppendLine($"title {SafeCmdName(profile.Name)} - закрытие")
-            .AppendLine("set \"CPL_ADMIN=\"")
-            .AppendLine("net session >nul 2>nul && set \"CPL_ADMIN=1\"");
+        content.AppendLine($"title {SafeCmdName(profile.Name)} - закрытие").AppendLine();
         content
             .AppendLine()
             .AppendLine("echo.")
@@ -1561,8 +1556,7 @@ public static class PortableEngine
         var likePaths = new List<string> { "%CPL_HOME%*" };
         foreach (var link in profile.AllLinks())
         {
-            var src = ToAnyUserBatchPath(Path.GetFullPath(PathTokens.Expand(link.Source, profile)));
-            likePaths.Add(src.TrimEnd('\\') + "\\*");
+            likePaths.Add(StopPath(PathTokens.Expand(link.Source, profile)) + "\\*");
         }
 
         // Точный путь exe каждого запускателя: лаунчер может жить вне папок пакета и ссылок
@@ -1572,7 +1566,7 @@ public static class PortableEngine
             var exe = PathTokens.Expand(batch.TargetExe, profile);
             if (!string.IsNullOrWhiteSpace(exe) && Path.IsPathFullyQualified(exe))
             {
-                likePaths.Add(ToAnyUserBatchPath(Path.GetFullPath(exe)));
+                likePaths.Add(StopPath(exe));
             }
         }
         // Пути передаём через cmd-переменную (cmd корректно раскрывает %~dp0/%ProgramFiles%
@@ -1587,6 +1581,23 @@ public static class PortableEngine
             // процессы с таким именем И путём внутри пакета — чужой launcher.exe не трогаем.
             .AppendLine($"set \"CPL_STOPEXES={EscapeBatchPercent(string.Join(";", exeNames))}\"")
             .AppendLine("if defined CPL_STOPEXES powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); Get-Process | Where-Object{$_.Path -and ($n -contains [System.IO.Path]::GetFileName($_.Path))} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0} | ForEach-Object{ taskkill.exe /F /T /PID $_.Id 2>&1 | Out-Null }\"")
+            // Игрок без прав админа: своё закрываем сразу, права просим, только если остались служба
+            // или программа, запущенная от администратора. Раньше права просились первым делом, и без
+            // пароля админа Stop.bat не закрывал ничего. У чужого повышенного процесса путь не виден —
+            // узнаём его по имени запускателя. Те же запреты на «"» и «%», что и ниже.
+            .AppendLine("net session >nul 2>nul && goto :stop_admin")
+            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); $own={param($p) @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0}; foreach($i in 1..4){ $run=@(Get-Process | Where-Object{$_.Path -and (& $own $_.Path)}); if($i -gt 1 -and $run.Count -eq 0){ break }; $run | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800 }; $left=@(Get-Process | Where-Object{ if($_.Path){ & $own $_.Path } else { $n -contains ($_.Name + '.exe') } } | ForEach-Object{$_.Name}); $left+=@(Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip -and (& $own $ip.Trim([char]34).Replace('\\\\?\\',''))){ $_.PSChildName } } | Where-Object{ (Get-Service -Name $_ -ErrorAction SilentlyContinue).Status -notin @($null,'Stopped') }); if($left.Count -gt 0){ Write-Host ('         Ещё работают: ' + (($left | Sort-Object -Unique) -join ', ')); exit 1 }\"")
+            .AppendLine("if not errorlevel 1 goto :stop_done")
+            .AppendLine("echo   Их закроет только администратор - сейчас Windows спросит разрешение...")
+            .AppendLine("powershell -NoProfile -Command \"try { Start-Process -Verb RunAs -FilePath $env:CPL_SELF -ErrorAction Stop } catch { exit 1 }\" >nul 2>nul")
+            .AppendLine("if not errorlevel 1 exit /b 0")
+            .AppendLine("echo.")
+            .AppendLine("echo   Остальное закрыто. Чтобы перенести или удалить папку, запустите Stop.bat от администратора.")
+            .AppendLine("echo.")
+            .AppendLine("if not defined CPL_NOPAUSE pause")
+            .AppendLine("exit /b 1")
+            .AppendLine()
+            .AppendLine(":stop_admin")
             // СЛУЖБЫ останавливаем ДО процессов и отдельно от них. Убить процесс службы
             // мало: диспетчер служб поднимет его заново, и файл снова окажется занят.
             // Живой случай этапа 6: «Battle.net Update Helper Svc» из
@@ -1614,8 +1625,9 @@ public static class PortableEngine
             // (Where-Object) превращали команду в синтаксический мусор — PowerShell падал на
             // разборе, процессы оставались жить, а Stop.bat всё равно писал «Готово»
             // (живой случай: Ubisoft Connect, 9 процессов). Пишем алиасы полными именами.
+            // До четырёх заходов: помощник Epic успевал подняться заново уже после первого.
             .AppendLine("echo   [2/2] Проверяю, что ничего не осталось...")
-            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $find={Get-Process | Where-Object{$_.Path} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0}}; & $find | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; $left=@(& $find); if($left.Count -gt 0){Write-Host ('         Не закрылись: ' + (($left | ForEach-Object{$_.Name} | Sort-Object -Unique) -join ', ')); exit 1}\"")
+            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $find={Get-Process | Where-Object{$_.Path} | Where-Object{$p=$_.Path; @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0}}; foreach($i in 1..4){ & $find | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; $left=@(& $find); if($left.Count -eq 0){ break } }; if($left.Count -gt 0){Write-Host ('         Не закрылись: ' + (($left | ForEach-Object{$_.Name} | Sort-Object -Unique) -join ', ')); exit 1}\"")
             .AppendLine();
 
         // Честный итог вместо безусловного «Готово»: раньше оператор верил Stop.bat,
@@ -1628,27 +1640,7 @@ public static class PortableEngine
         // больше не закрывается через 2 секунды: список «не закрылись» надо успеть
         // прочитать (раньше его не видел никто).
         content
-            .AppendLine("set \"CPL_LEFT=0\"")
-            .AppendLine("if errorlevel 1 set \"CPL_LEFT=1\"")
-            // Без прав чужие и повышенные процессы видны без пути, а службу не остановить: проверяем
-            // отдельно. Код 1 — жив запускатель, путь которого не прочитать, 2 — работает служба пакета.
-            .AppendLine($"if not defined CPL_ADMIN if \"%CPL_LEFT%\"==\"0\" powershell -NoProfile -Command \"{StopLeftoverCheck}\"")
-            .AppendLine("if not defined CPL_ADMIN if \"%CPL_LEFT%\"==\"0\" set \"CPL_LEFT=%errorlevel%\"")
-            .AppendLine("if \"%CPL_LEFT%\"==\"0\" goto :stop_done")
-            .AppendLine("if defined CPL_ADMIN goto :stop_failed")
-            // Повышаться есть смысл, только если этот человек сам админ (группа видна и у урезанного токена).
-            .AppendLine("whoami /groups 2>nul | findstr /l /c:\"S-1-5-32-544\" >nul 2>nul || goto :stop_no_rights")
-            .AppendLine("echo   Остальное закрывается с правами администратора - сейчас Windows спросит разрешение...")
-            .AppendLine("powershell -NoProfile -Command \"try { $p=Start-Process -Verb RunAs -FilePath $env:CPL_SELF -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1 }\" >nul 2>nul")
-            .AppendLine("if not errorlevel 1 goto :stop_done")
-            .AppendLine(":stop_no_rights")
-            .AppendLine("if not \"%CPL_LEFT%\"==\"2\" goto :stop_failed")
-            .AppendLine("echo.")
-            .AppendLine("echo   Программа закрыта. Её служба работает дальше, остановить её может только администратор.")
-            .AppendLine("echo   Чтобы перенести или удалить папку, запустите Stop.bat от имени администратора.")
-            .AppendLine("ping -n 5 127.0.0.1 >nul 2>nul")
-            .AppendLine("exit /b 0")
-            .AppendLine()
+            .AppendLine("if errorlevel 1 goto :stop_failed")
             .AppendLine(":stop_done")
             .AppendLine("echo.")
             .AppendLine("echo   Готово: пакет закрыт. Папку можно переносить или удалять.")
@@ -1657,7 +1649,7 @@ public static class PortableEngine
             .AppendLine()
             .AppendLine(":stop_failed")
             .AppendLine("echo.")
-            .AppendLine("echo   [ОШИБКА] Закрылось не всё.")
+            .AppendLine("echo   [ОШИБКА] Закрылось не всё - список выше.")
             .AppendLine("echo            Закройте эти программы вручную: Диспетчер задач, вкладка «Подробности».")
             .AppendLine("echo            Потом запустите Stop.bat ещё раз.")
             .AppendLine("echo.")
@@ -1668,37 +1660,12 @@ public static class PortableEngine
         log("  Stop.bat обновлён");
     }
 
-    // Ни двойной кавычки, ни «%» внутри: см. правила у команд Stop.bat выше.
-    internal const string StopLeftoverCheck =
-        "$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); "
-        + "$n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_} | ForEach-Object{[System.IO.Path]::GetFileNameWithoutExtension($_)}); "
-        + "$hid=@(Get-Process | Where-Object{-not $_.Path -and $n -contains $_.ProcessName}); "
-        + "if($hid.Count -gt 0){ Write-Host ('         Не закрылись: ' + (($hid | ForEach-Object{$_.ProcessName} | Sort-Object -Unique) -join ', ')); exit 1 }; "
-        + "$svc=@(Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | Where-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; "
-        + "if($ip){ $ip=$ip.Trim([char]34).Replace('\\??\\','').Replace('\\\\?\\',''); @($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0 } } | ForEach-Object{$_.PSChildName}); "
-        + "if($svc.Count -gt 0 -and @(Get-Service -Name $svc -ErrorAction SilentlyContinue | Where-Object{$_.Status -ne 'Stopped'}).Count -gt 0){ exit 2 }; exit 0";
-
-    // Пакет собрали под другим логином: в манифесте остался C:\Users\<сборщик>\…, у игрока этой папки нет.
-    private static string ToAnyUserBatchPath(string path)
+    // Папка в профиле — через переменную того, кто запустил: пакет собирали под другим именем.
+    private static string StopPath(string path)
     {
-        var known = ToKnownFolderBatchPath(path);
-        var match = System.Text.RegularExpressions.Regex.Match(known,
-            @"^(?:[A-Z]:|%SystemDrive%)\\Users\\(?!(?:Public|Default|All Users)\\)[^\\]+\\(?<rest>.+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (!match.Success)
-        {
-            return known;
-        }
-
-        var rest = match.Groups["rest"].Value;
-        foreach (var (folder, token) in new[] { (@"AppData\Local\", "%LOCALAPPDATA%"), (@"AppData\Roaming\", "%APPDATA%") })
-        {
-            if (rest.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-            {
-                return token + "\\" + rest[folder.Length..];
-            }
-        }
-
-        return "%USERPROFILE%\\" + rest;
+        var full = Path.GetFullPath(path);
+        var inProfile = RunBatSourceInProfile(full);
+        return (inProfile.Length > 0 ? "%USERPROFILE%\\" + EscapeBatchPercent(inProfile) : ToKnownFolderBatchPath(full)).TrimEnd('\\');
     }
 
     private static void BackupExistingBatchIfChanged(AppProfile profile, string path, string newContent, Action<string> log)

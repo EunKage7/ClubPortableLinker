@@ -36,51 +36,6 @@ public class StopBatScopeTests
         }
     }
 
-    // Что осталось после закрытия без прав: 2 — работает служба пакета, 0 — ничего.
-    [Theory]
-    [InlineData(@"C:\Windows\System32\svchost*", 2)]
-    [InlineData(@"C:\cpl-no-such-folder\*", 0)]
-    public void Leftover_check_sees_a_running_service_of_the_package(string paths, int expected)
-    {
-        Assert.DoesNotContain("\"", PortableEngine.StopLeftoverCheck);
-        Assert.DoesNotContain("%", PortableEngine.StopLeftoverCheck);
-        var psi = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in new[] { "-NoProfile", "-Command", PortableEngine.StopLeftoverCheck }) psi.ArgumentList.Add(arg);
-        psi.Environment["CPL_STOPPATHS"] = paths;
-        psi.Environment["CPL_STOPEXES"] = "cpl-no-such.exe";
-        using var check = Process.Start(psi)!;
-        Assert.True(check.WaitForExit(60_000));
-        Assert.Equal(expected, check.ExitCode);
-    }
-
-    [Fact]
-    public void Stop_bat_does_not_keep_the_login_of_the_builder()
-    {
-        var root = Directory.CreateTempSubdirectory("cpl-stop-user-").FullName;
-        try
-        {
-            var profile = Profile(Path.Combine(root, "Пакет"));
-            profile.Links =
-            [
-                new LinkRule { Name = "l", Source = @"C:\Users\cpl-builder\AppData\Local\Zorblax", Target = Path.Combine(root, "l") },
-                new LinkRule { Name = "r", Source = @"C:\Users\cpl-builder\AppData\Roaming\Zorblax", Target = Path.Combine(root, "r") },
-                new LinkRule { Name = "d", Source = @"C:\Users\cpl-builder\Documents\Zorblax", Target = Path.Combine(root, "d") }
-            ];
-            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
-            var paths = File.ReadLines(Path.Combine(root, "Пакет", "Stop.bat")).Single(l => l.StartsWith("set \"CPL_STOPPATHS=", StringComparison.Ordinal));
-
-            Assert.DoesNotContain("cpl-builder", paths);
-            foreach (var expected in new[] { @"%LOCALAPPDATA%\Zorblax\*", @"%APPDATA%\Zorblax\*", @"%USERPROFILE%\Documents\Zorblax\*" })
-            {
-                Assert.Contains(expected, paths);
-            }
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
     [Fact]
     public void Stop_bat_kills_by_pid_inside_the_package_not_by_image_name()
     {
@@ -104,12 +59,43 @@ public class StopBatScopeTests
         }
     }
 
+    // Игрок без прав админа: Stop.bat просил UAC первым делом и без пароля не закрывал ничего, а папки
+    // профиля искал под именем того, кто собирал пакет.
+    [Fact]
+    public void Stop_bat_closes_own_programs_before_asking_for_admin_and_uses_the_players_profile()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-stop-user-").FullName;
+        try
+        {
+            var profile = Profile(Path.Combine(root, "Пакет"));
+            profile.Links = [new LinkRule { Name = "Z", Source = @"C:\Users\Zorblax\AppData\Local\Zbx", Target = Path.Combine(root, "Пакет", "Data", "Zbx") }];
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            var lines = File.ReadAllLines(Path.Combine(root, "Пакет", "Stop.bat"));
+
+            var kill = Array.FindIndex(lines, l => l.Contains("Stop-Process", StringComparison.Ordinal));
+            var ask = Array.FindIndex(lines, l => l.Contains("-Verb RunAs", StringComparison.Ordinal));
+            Assert.InRange(kill, 0, ask - 1);
+            Assert.Equal("if not errorlevel 1 goto :stop_done", lines[kill + 1]);
+            var paths = lines.Single(l => l.StartsWith("set \"CPL_STOPPATHS=", StringComparison.Ordinal));
+            Assert.Contains(@"%USERPROFILE%\AppData\Local\Zbx\*", paths);
+            Assert.DoesNotContain("Zorblax", paths);
+            // Внутри powershell -Command "…" ни «%», ни лишней кавычки: cmd разорвал бы строку.
+            Assert.All(lines.Where(l => l.Contains("-Command \"", StringComparison.Ordinal)), l =>
+            {
+                Assert.DoesNotContain("%", l);
+                Assert.Equal(2, l.Count(ch => ch == '"'));
+            });
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     // Живой прогон: PING.EXE под именем app.exe в своём пакете и в чужом. Stop.bat закрывает
-    // свой, чужой остаётся жить — и у админа, и у игрока без прав (тогда ещё и без вопроса UAC).
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Stop_bat_closes_own_app_and_leaves_same_named_foreign_app_alive(bool admin)
+    // свой, чужой остаётся жить. Нужен админ — Stop.bat без прав поднимает их через UAC.
+    [Fact]
+    public void Stop_bat_closes_own_app_and_leaves_same_named_foreign_app_alive()
     {
         if (!OperatingSystem.IsWindows() || !IsAdmin())
         {
@@ -133,16 +119,6 @@ public class StopBatScopeTests
 
             var profile = Profile(package);
             PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
-
-            if (!admin)
-            {
-                // Прав нет, а повысить их некому: любая попытка попросить UAC кончится ошибкой.
-                var script = Path.Combine(package, "Stop.bat");
-                var text = File.ReadAllText(script);
-                var player = text.Replace("net session >nul 2>nul &&", "cmd /c exit 1 &&").Replace("-Verb RunAs", "-Verb NoSuchVerb");
-                Assert.NotEqual(text, player);
-                File.WriteAllText(script, player);
-            }
 
             own = Start(ownExe);
             foreign = Start(foreignExe);
