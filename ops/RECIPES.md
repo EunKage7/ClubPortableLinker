@@ -249,8 +249,6 @@ GOG и Steam рецепта пока не имеют, их сканеры ост
   Корень уровня издателя — только с ≥2 играми; системные ветки, `Owns` других рецептов и корни вне
   SOFTWARE отклоняются; ≥2 игры = `Confirmed`. `PlatformGameScanner.ScanForProfile` добавляет игры по
   схеме, если она проходит ту же валидацию, что рецепт, и её корень не покрыт рецептом.
-- `PortableAppsImport` (`--import-paf`): `[DirectoriesMove]`, `[RegistryKeys]` → ExternalAppProfile;
-  `FilesMove`, `RegistryValueWrite`, `FileWriteN` и `-` (не сохранять) — только заметками.
 
 ## 10. Живая проверка режима: `recipes\checks\<id>.json`
 

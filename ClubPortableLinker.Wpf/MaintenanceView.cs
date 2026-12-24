@@ -17,8 +17,7 @@ using Shapes = System.Windows.Shapes;
 //   • таблица пакетов: открыть папку и одна кнопка «исправить» под самую тяжёлую находку
 //     (убрать заготовку, чужие записи, закрыть от записи, путь запуска, игры, принять
 //     обновление лаунчера, переложить в Data, применить заново);
-//   • автоподхват новых игр, автоподключение при загрузке, отчёт, разведка программы,
-//     импорт из PortableApps.
+//   • автоподхват новых игр, автоподключение при загрузке, отчёт, разведка программы.
 // Тяжёлое — в фоне; одна операция за раз; после любой починки проверка идёт заново, чтобы
 // на экране не висел устаревший счётчик.
 public sealed class MaintenanceView : UserControl
@@ -149,7 +148,6 @@ public sealed class MaintenanceView : UserControl
         tools.Children.Add(Tool("Отчёт", "Короткий итог последней проверки: в Telegram, если в linker.settings.json настроен бот (ReportTelegramToken, ReportTelegramChatId), иначе открою файл отчёта из Logs.", SendReport));
         tools.Children.Add(Tool("Открыть журнал", "Всё, что проверка писала по ходу, с подсказками «что делать».", () => JournalRequested?.Invoke()));
         tools.Children.Add(Tool("Разведать программу", "Выбрать папку незнакомой программы: линкер покажет её папки, реестр, протоколы, службы, где путь к играм и какой нужен режим. То же, что --footprint.", ExploreProgram));
-        tools.Children.Add(Tool("Из PortableApps", "Взять папки и ветки программы из launcher.ini PortableApps.com и записать профиль-файл. То же, что --import-paf.", ImportPortableApps));
         page.Children.Add(tools);
 
         // Три счётчика.
@@ -1099,36 +1097,6 @@ public sealed class MaintenanceView : UserControl
         catch (Exception ex) { Log("✖ Черновик рецепта не записан: " + ex.Message); }
     }
 
-    private void ImportPortableApps()
-    {
-        var ini = new Microsoft.Win32.OpenFileDialog { Title = "launcher.ini из PortableApps (App\\AppInfo\\Launcher\\<Имя>Portable.ini)", Filter = "launcher.ini PortableApps|*.ini" };
-        if (ini.ShowDialog(Window.GetWindow(this)) != true) return;
-        var installed = new Microsoft.Win32.OpenFolderDialog { Title = "Где программа установлена на этом ПК (Отмена — без неё)" };
-        var installedFolder = installed.ShowDialog(Window.GetWindow(this)) == true ? installed.FolderName : null;
-        try
-        {
-            var import = PortableAppsImport.Convert(ini.FileName, installedFolder);
-            Log($"=== Из PortableApps: {ini.FileName} ===");
-            foreach (var folder in import.Profile.Folders) Log($"  + папка {folder}");
-            foreach (var key in import.Profile.RegistryKeys) Log($"  + реестр {key}");
-            foreach (var note in import.Notes) Log($"  - {note}");
-            if (import.Profile.Folders.Count == 0 && import.Profile.RegistryKeys.Count == 0)
-            {
-                Tell("В этом ini нечего переносить — профиль не записан.");
-                return;
-            }
-
-            var saved = ExternalProfileStore.Save(import.Profile);
-            Log("✔ Профиль записан: " + saved);
-            Tell($"Профиль записан:\n{saved}\n\nСледующая сборка этой программы возьмёт его папки и ветки реестра.", "Из PortableApps", warning: false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
-        {
-            Log("✖ Не удалось прочитать ini: " + ex.Message);
-            Tell("Не удалось прочитать ini: " + ex.Message);
-        }
-    }
-
     // ───────────── общее ─────────────
 
     private void Log(string line) => Logged?.Invoke(line);
@@ -1208,7 +1176,7 @@ public sealed class MaintenanceView : UserControl
     {
         var b = new Button { Content = text, Style = Res<Style>("Ghost"), Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 8, 8), ToolTip = tip };
         b.Click += (_, _) => click();
-        if (text is "Разведать программу" or "Из PortableApps") _actions.Add(b);
+        if (text is "Разведать программу") _actions.Add(b);
         return b;
     }
 

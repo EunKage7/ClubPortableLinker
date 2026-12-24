@@ -195,6 +195,8 @@
 - `--serve` больше не проверяет каждый пакет второй раз ради отчёта смены.
 - Из схемы рецептов убраны поля, которые никто не читал (`Noise`; `Format`, `PathStyle`, `IfMissing`,
   `Subfolder` у `Library`). Рецепт со старыми полями по-прежнему грузится.
+- Убраны импорт из PortableApps (`--import-paf` и кнопка) и `--init` с образцом `profiles.json`: их
+  заменили мастер и рецепты. Старый пакет с `profiles.json` внутри открывается как раньше.
 - Тесты больше не копят метки в `HKLM\SOFTWARE\ClubPortableLinker\Up`.
 - По файлам остальных пакетов новых «линкер не нужен» не нашлось: EVE, Majestic, Rodina, Minecraft
   держат в AppData вход и путь к игре, Once Human нужна служба.
@@ -623,7 +625,6 @@
   roblox, discord, iccup, eveonline, gameloop, bfmeallinone, nextrp (все гипотезы, Verified.Mode null).
   Schema: Secrets[], узкие системные Owns (протокол, Uninstall\X, App Paths\X.exe).
 - Discord: сессия стирается при старте пакета (каждый гость входит сам).
-- PortableAppsImport.cs: --import-paf / «Из PortableApps» (launcher.ini → profiles\*.json).
 - Живой прогон --footprint на zakat (EVE, Discord, Telegram) поймал три бага, исправлены с тестами:
   главный exe EVE определялся как LogLite.exe (теперь имя exe = имя папки важнее размера);
   RocketDock\Icons попадал в пакет Discord (у чужих веток только значения Install*/Path/Dir);

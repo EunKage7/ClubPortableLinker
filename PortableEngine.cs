@@ -2295,7 +2295,7 @@ public static class PortableEngine
         {
             var expanded = Path.GetFullPath(PathTokens.Expand(registryFile, profile));
 
-            // Reg ВНЕ пакета (образец --init: {appDir}\Profiles\…) — копируем внутрь, иначе на
+            // Reg ВНЕ пакета (старые profiles.json: {appDir}\Profiles\…) — копируем внутрь, иначе на
             // клубном ПК его нет и ветки не восстанавливались никогда.
             if (!IsSameOrUnder(expanded, portableRoot) && File.Exists(expanded))
             {

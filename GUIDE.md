@@ -240,13 +240,6 @@ Program Files / ProgramData / AppData / LocalLow / Документах, вет�
     cpl.cmd --check-launcher "C:\папка лаунчера" --plan   (ничего не менять)
     cpl.cmd --check-launcher --undo   (вернуть всё, если ПК выключился)
 
-Профиль из PortableApps.com: «Из PortableApps» или --import-paf берёт
-App\AppInfo\Launcher\<имя>.ini (секции DirectoriesMove и RegistryKeys)
-и делает из него профиль profiles\<имя>.json. Папки вне профиля и
-ProgramData/Program Files, ветки Policies и системные — отбрасываются.
-
-    cpl.cmd --import-paf "D:\PortableApps\FooPortable" --installed "C:\Program Files\Foo"
-
 
 4. Игры и reg — самое важное
 --------------------------------------
@@ -444,7 +437,6 @@ Run.bat импортирует все .reg из папок .portable\Registry, R
     --reg-snapshot --snapshot <файл>                                    снимок reg до установки
     --learn-games --package <пакет>                                     вывести схему игр лаунчера из reg
     --footprint <папка> [--json] [--write-recipe]                       разведать незнакомую программу
-    --import-paf <ini|папка> [--installed <папка>]                      профиль из PortableApps.com
     --fs-snapshot --out <файл>                                          снимок папок до докачки
     --capture-delta --package <пакет> --snapshot <файл> [--apply]       дельта-захват
     --apply-package --package <пакет> [--safe] [--plan]                 применить пакет (--plan: только показать)
