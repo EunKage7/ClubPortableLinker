@@ -238,7 +238,7 @@ public sealed class WizardView : UserControl, IWizardHost
         ResetView();
         SetSummary("Работаю…", "Text");
         _cts = new CancellationTokenSource();
-        var wizard = new PortWizard(this, new WizardBackend()) { Cancellation = _cts.Token };
+        var wizard = new PortWizard(this, new WizardBackend { Cancellation = _cts.Token }) { Cancellation = _cts.Token };
         _worker = new Thread(() =>
         {
             WizardReport report;
@@ -436,7 +436,7 @@ public sealed class WizardView : UserControl, IWizardHost
 
             if (state is StageState.Running or StageState.WaitingOperator && Motion.On)
             {
-                _halo.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 0, TimeSpan.FromMilliseconds(1100)) { RepeatBehavior = RepeatBehavior.Forever });
+                _halo.BeginAnimation(OpacityProperty, Motion.Ambient(new DoubleAnimation(0.35, 0, TimeSpan.FromMilliseconds(1100)) { RepeatBehavior = RepeatBehavior.Forever }));
             }
             else
             {

@@ -110,6 +110,7 @@ public static class ServerMaintenance
                     log("  захват игр пропущен: сначала почините пакет");
                 }
 
+                LinkerSettings.MarkChecked(package, report);
                 if (!trusted)
                 {
                     notes.Add(new WatchNote(WatchKind.NeedsYou, "integrity_mismatch",

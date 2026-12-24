@@ -25,6 +25,12 @@ public sealed record DrillOptions
     public bool CleanPc { get; init; }
     public string? RegSnapshotPath { get; init; }
     public int LaunchTimeoutSeconds { get; init; } = 90;
+
+    // Отмена человеком: репетиция прерывается, снятые ссылки, ветки и службы возвращаются.
+    public CancellationToken Cancel { get; init; }
+
+    // Что происходит прямо сейчас, одной строкой для окна (с обратным отсчётом ожидания).
+    public Action<string>? Progress { get; init; }
 }
 
 public static partial class RollbackDrill
@@ -365,8 +371,23 @@ public static partial class RollbackDrill
     }
 
     private static LaunchProbe WaitForProgramWindow(
-        IReadOnlyCollection<string> roots, HashSet<int> pidsBefore, string drillDir, int timeoutSeconds, Action<string> log)
+        IReadOnlyCollection<string> roots, HashSet<int> pidsBefore, string drillDir, DrillOptions options, Action<string> log)
     {
+        var timeoutSeconds = options.LaunchTimeoutSeconds;
+        void Pause(int ms)
+        {
+            options.Cancel.WaitHandle.WaitOne(ms);
+            options.Cancel.ThrowIfCancellationRequested();
+        }
+
+        // Игра часто не открывается сама, а передаёт запуск лаунчеру (Ubisoft Connect, Steam) и
+        // выходит. Окно тогда принадлежит лаунчеру вне пакета, и ждать его среди «своих» бесполезно.
+        var launchers = LauncherProcessNames(RecipeStore.All);
+        string? handedTo = null;
+        var lastAlive = DateTime.UtcNow;
+        var nextLog = DateTime.UtcNow.AddSeconds(LogEverySeconds);
+        var gaveUp = false;
+        DateTime? launcherShown = null;
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         (IntPtr Handle, int Pid, string Title, string Path)? found = null;
         var ourProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -396,18 +417,68 @@ public static partial class RollbackDrill
                 break;
             }
 
-            Thread.Sleep(1000);
+            var launcher = NewLauncher(launchers, roots, pidsBefore);
+            if (launcher is not null && launcher != handedTo)
+            {
+                handedTo = launcher;
+                log($"  игра передала запуск лаунчеру: {launcher}");
+            }
+
+            if (launcher is not null || NewProcessesUnder(roots, pidsBefore).Count > 0)
+            {
+                lastAlive = DateTime.UtcNow;
+            }
+            else if ((DateTime.UtcNow - lastAlive).TotalSeconds >= NobodyAliveSeconds)
+            {
+                gaveUp = true;
+                break;
+            }
+
+            // Окно лаунчера держится — больше ждать нечего: вход и загрузка игры уже за человеком.
+            if (handedTo is not null && NewLauncher(launchers, roots, pidsBefore, withWindow: true) is not null)
+            {
+                launcherShown ??= DateTime.UtcNow;
+                if ((DateTime.UtcNow - launcherShown.Value).TotalSeconds >= NobodyAliveSeconds)
+                {
+                    break;
+                }
+            }
+            else
+            {
+                launcherShown = null;
+            }
+
+            var left = Math.Max(0, (int)(deadline - DateTime.UtcNow).TotalSeconds);
+            options.Progress?.Invoke(handedTo is null
+                ? $"Жду окно программы, ещё до {left} с"
+                : $"Игра открывается через {handedTo}, жду её окно ещё до {left} с");
+            if (DateTime.UtcNow >= nextLog)
+            {
+                log($"  окна пока нет, жду ещё до {left} с");
+                nextLog = DateTime.UtcNow.AddSeconds(LogEverySeconds);
+            }
+
+            Pause(1000);
         }
 
         if (found is null)
         {
             var started = NewProcessesUnder(roots, pidsBefore);
+            if (handedTo is not null && started.Count == 0)
+            {
+                // Лаунчер с открытым окном — пакет своё дело сделал: дальше вход и сама игра за лаунчером.
+                var shown = !gaveUp && NewLauncher(launchers, roots, pidsBefore, withWindow: true) is not null;
+                return new LaunchProbe(true, shown, "", handedTo, "", HandoffText(handedTo, shown));
+            }
+
             // Процесс без окна — не «открыла окно»: так выглядит и лаунчер, который завис или
             // молча ждёт недостающую службу. Раньше такая проверка проходила зелёной.
             return new LaunchProbe(started.Count > 0, false, "", string.Join(", ", started), "",
                 started.Count > 0
                     ? $"процессы есть ({string.Join(", ", started)}), но окна за {timeoutSeconds} с не появилось"
-                    : $"за {timeoutSeconds} с не запустился ни один процесс программы");
+                    : gaveUp
+                        ? $"программа закрылась сразу или не запустилась: {NobodyAliveSeconds} с нет ни одного её процесса. Запусти её через Run.bat и посмотри, что она пишет"
+                        : $"за {timeoutSeconds} с не запустился ни один процесс программы");
         }
 
         var (handle, pid, title, processPath) = found.Value;
@@ -422,7 +493,8 @@ public static partial class RollbackDrill
         var settleUntil = DateTime.UtcNow.AddSeconds(settleSeconds);
         while (DateTime.UtcNow < settleUntil)
         {
-            Thread.Sleep(2000);
+            options.Progress?.Invoke($"Окно открылось, смотрю, не упадёт ли: ещё {Math.Max(0, (int)(settleUntil - DateTime.UtcNow).TotalSeconds)} с");
+            Pause(2000);
             var current = VisibleWindows()
                 .Where(w => !pidsBefore.Contains(w.Pid))
                 .Select(w => (w.Handle, w.Pid, w.Title, Path: ProcessPath(w.Pid)))
@@ -519,6 +591,81 @@ public static partial class RollbackDrill
     private static long WindowArea(IntPtr handle)
     {
         return GetWindowRect(handle, out var rect) ? (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top) : 0;
+    }
+
+    // Столько ждём, когда живых процессов нет вовсе: Run.bat к этому времени уже отработал,
+    // запускать программу больше некому.
+    private const int NobodyAliveSeconds = 30;
+    private const int LogEverySeconds = 15;
+
+    internal static string HandoffText(string launcher, bool shown) => shown
+        ? $"игра открывается через {launcher}, окно лаунчера есть. На клиенте он тоже нужен: в образе или своим пакетом"
+        : $"игра передала запуск в {launcher}, но он закрылся, и окна игры нет. Открой {launcher}, войди в аккаунт и повтори репетицию";
+
+    // Имя процесса лаунчера → название. «Launcher» и подобные общие имена ничего не говорят о том,
+    // чей это процесс, поэтому по ним не судим.
+    internal static Dictionary<string, string> LauncherProcessNames(IEnumerable<LauncherRecipe> recipes)
+    {
+        string[] common = ["launcher", "update", "updater", "setup", "client", "game", "start"];
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var recipe in recipes)
+        {
+            foreach (var exe in recipe.Launcher?.Exe ?? [])
+            {
+                var name = Path.GetFileNameWithoutExtension(exe);
+                if (name.Length > 0 && !common.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    names.TryAdd(name, recipe.Name);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    private static string? NewLauncher(Dictionary<string, string> launchers, IReadOnlyCollection<string> roots, HashSet<int> pidsBefore, bool withWindow = false)
+    {
+        var windows = withWindow ? VisibleWindows().Select(w => w.Pid).ToHashSet() : null;
+        string? name = null;
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                if (name is not null || pidsBefore.Contains(process.Id) || windows?.Contains(process.Id) == false)
+                {
+                    continue;
+                }
+
+                if (launchers.TryGetValue(process.ProcessName, out var found)
+                    && ProcessPath(process.Id) is { Length: > 0 } path
+                    && !roots.Any(root => path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)))
+                {
+                    name = found;
+                }
+            }
+        }
+
+        return name;
+    }
+
+    // Только те, что появились за время репетиции: открытый до неё лаунчер — чужая работа.
+    private static void CloseNewLaunchers(IReadOnlyCollection<string> roots, HashSet<int> pidsBefore, Action<string> log)
+    {
+        var launchers = LauncherProcessNames(RecipeStore.All);
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                if (!pidsBefore.Contains(process.Id)
+                    && launchers.TryGetValue(process.ProcessName, out var name)
+                    && ProcessPath(process.Id) is { Length: > 0 } path
+                    && !roots.Any(root => path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)))
+                {
+                    KillTree(process);
+                    log($"Закрыл лаунчер, который открыла игра: {name}");
+                }
+            }
+        }
     }
 
     private static List<string> NewProcessesUnder(IReadOnlyCollection<string> roots, HashSet<int> pidsBefore)

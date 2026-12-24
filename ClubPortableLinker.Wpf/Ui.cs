@@ -19,14 +19,18 @@ public static class OperationGate
 
     public static string? What => _what ?? (MachineGate.WatchRunning ? "фоновый обход пакетов" : null);
 
+    // Отмена идущей операции. null — прервать её безопасно нельзя.
+    public static Action? Cancel { get; private set; }
+
     // Меняется только в UI-потоке.
     public static event Action? Changed;
 
-    public static bool TryEnter(string what)
+    public static bool TryEnter(string what, Action? cancel = null)
     {
         if (_what is not null || MachineGate.WatchRunning) return false;
         _hold = MachineGate.HoldWork();   // фоновый обход увидит отметку и подождёт следующего часа
         _what = what;
+        Cancel = cancel;
         Changed?.Invoke();
         return true;
     }
@@ -34,6 +38,7 @@ public static class OperationGate
     public static void Leave()
     {
         _what = null;
+        Cancel = null;
         _hold?.Dispose();
         _hold = null;
         Changed?.Invoke();
@@ -299,6 +304,6 @@ internal sealed class BusyBar : Grid
 
         _fill.Width = 0;
         _runner.Visibility = Visibility.Visible;
-        _shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-140, width, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = RepeatBehavior.Forever });
+        _shift.BeginAnimation(TranslateTransform.XProperty, Motion.Ambient(new DoubleAnimation(-140, width, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = RepeatBehavior.Forever }));
     }
 }

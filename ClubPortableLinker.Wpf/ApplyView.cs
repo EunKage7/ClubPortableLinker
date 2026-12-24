@@ -319,13 +319,7 @@ public sealed class ApplyView : UserControl
         try
         {
             var settings = LinkerSettings.Shared;
-            settings.CatalogMarks[Path.GetFullPath(input).TrimEnd('\\')] = new CatalogMark
-            {
-                CheckedUtc = DateTime.UtcNow.ToString("O"),
-                State = summary.Report.StateText,
-                Errors = summary.Report.ErrorCount
-            };
-            settings.Save();
+            settings.Mark(input, summary.Report);
         }
         catch
         {

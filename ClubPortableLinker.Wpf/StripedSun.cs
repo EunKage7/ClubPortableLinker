@@ -43,7 +43,7 @@ public sealed class StripedSun : FrameworkElement
     {
         if (_drift && Motion.On && IsVisible)
         {
-            BeginAnimation(PhaseProperty, new DoubleAnimation(0, 1, TimeSpan.FromSeconds(2.4)) { RepeatBehavior = RepeatBehavior.Forever });
+            BeginAnimation(PhaseProperty, Motion.Ambient(new DoubleAnimation(0, 1, TimeSpan.FromSeconds(2.4)) { RepeatBehavior = RepeatBehavior.Forever }));
         }
         else
         {
@@ -103,4 +103,12 @@ static class Motion
     // быстродействие» образах она выключена, и все эффекты молча пропадали. Теперь свой переключатель: визитка ZAKAT → «Эффекты», настройка Effects
     // в linker.settings.json. По умолчанию включены. Ставится до создания окна (WpfProgram).
     public static bool On { get; set; } = true;
+
+    // Бесконечный фон (звёзды, солнце, лучи). Без предела WPF рисует его с частотой монитора: на
+    // 144 Гц окно круглосуточно ело больше половины ядра и туго отзывалось на клики.
+    public static T Ambient<T>(T animation) where T : Timeline
+    {
+        Timeline.SetDesiredFrameRate(animation, 15);
+        return animation;
+    }
 }

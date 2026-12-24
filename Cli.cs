@@ -391,8 +391,20 @@ public static partial class Cli
                     RegSnapshotPath = ValueAfter(args, "--snapshot"),
                     LaunchTimeoutSeconds = int.TryParse(waitText, out var waitSeconds) && waitSeconds > 0 ? waitSeconds : 90
                 };
-                var drill = RollbackDrill.Run(drillFolder, drillApply, stopAfter, output.WriteLine, drillOptions);
-                return drill.Success ? 0 : 2;
+                // Ctrl+C — та же отмена, что кнопкой в окне: оборванная командой репетиция
+                // оставила бы C: без ссылок и веток.
+                using var stop = new CancellationTokenSource();
+                ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+                Console.CancelKeyPress += onCancel;
+                try
+                {
+                    var drill = RollbackDrill.Run(drillFolder, drillApply, stopAfter, output.WriteLine, drillOptions with { Cancel = stop.Token });
+                    return drill.Success ? 0 : 2;
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= onCancel;
+                }
             }
 
             // Переложить пакет в новую раскладку (Data\<путь как на C:>) и применить заново.
@@ -976,6 +988,7 @@ public static partial class Cli
                         ? configPath
                         : throw new InvalidOperationException("Не указан --package для --verify-package."));
                 var report = PackageVerifier.Verify(packageFolder, ValueAfter(args, "--profile"));
+                if (ValueAfter(args, "--profile") is null) LinkerSettings.MarkChecked(ConfigStore.ResolvePortableRoot(packageFolder), report);
                 if (args.Contains("--json", StringComparer.OrdinalIgnoreCase))
                 {
                     output.WriteLine(JsonSerializer.Serialize(report, JsonOptions()));
