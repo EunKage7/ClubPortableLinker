@@ -383,7 +383,7 @@ public sealed class PackageCard : UserControl
                 "pending" => ("…", Res<Brush>("Violet")),
                 _ => ("·", Res<Brush>("Muted"))
             };
-            _issues.Children.Add(Issue(glyph, issue.Message, brush));
+            _issues.Children.Add(Issue(glyph, PlainText.Of(issue.Message), brush));
         }
     }
 
@@ -1300,7 +1300,7 @@ public sealed class PackageCard : UserControl
             : line.StartsWith('⚠') || line.StartsWith('!') ? Res<Brush>("Amber")
             : line.StartsWith('✔') ? Res<Brush>("Text")
             : Res<Brush>("Soft");
-        _out.Add(new OutLine(line, brush));
+        _out.Add(new OutLine(PlainText.Of(line), brush));
         while (_out.Count > 400) _out.RemoveAt(0);
         if (_outList.Parent is ScrollViewer sv) sv.ScrollToEnd();
     }

@@ -647,7 +647,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         return report.State switch
         {
             PackageState.Ok => (StageState.Done, "пакет исправен"),
-            PackageState.NotApplied => (StageState.Warning, "пакет собран, но на этом ПК не применён — репетиция невозможна"),
+            PackageState.NotApplied => (StageState.Warning, "пакет собран, но к этому ПК не подключён — репетиция невозможна"),
             _ => throw Stop($"Проверка нашла проблемы: {report.ErrorCount}.",
                 string.Join("; ", report.Issues.Where(i => i.Severity == "error").Take(3).Select(i => i.Message)),
                 $"--verify-package --package \"{package}\"")

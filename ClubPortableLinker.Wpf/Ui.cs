@@ -271,7 +271,7 @@ internal sealed class LogPane : Border
         if (_stack.Children.Count > 4000) _stack.Children.RemoveRange(0, 500);
         _stack.Children.Add(new TextBlock
         {
-            Text = $"[{DateTime.Now:HH:mm:ss}] {line}", Foreground = brush, FontFamily = Ui.Res<FontFamily>("Mono"),
+            Text = $"[{DateTime.Now:HH:mm:ss}] {PlainText.Of(line)}", Foreground = brush, FontFamily = Ui.Res<FontFamily>("Mono"),
             FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1)
         });
         _scroll.ScrollToEnd();

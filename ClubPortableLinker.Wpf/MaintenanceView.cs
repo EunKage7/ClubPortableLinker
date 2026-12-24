@@ -636,8 +636,8 @@ public sealed class MaintenanceView : UserControl
         Grid.SetColumn(buttons, 4);
         grid.Children.Add(buttons);
 
-        var problems = item.Problems.Count > 0 ? string.Join(Environment.NewLine, item.Problems.Take(12)) : null;
-        var findings = FindingsFor(item, _ => true).Select(f => f.Issue.Message).Take(12).ToList();
+        var problems = item.Problems.Count > 0 ? string.Join(Environment.NewLine, item.Problems.Take(12).Select(PlainText.Of)) : null;
+        var findings = FindingsFor(item, _ => true).Select(f => PlainText.Of(f.Issue.Message)).Take(12).ToList();
         var tip = string.Join(Environment.NewLine, new[] { problems }.Concat(findings).Where(t => !string.IsNullOrWhiteSpace(t)));
         var row = new Border
         {
@@ -957,7 +957,7 @@ public sealed class MaintenanceView : UserControl
     {
         if (!NeedCheck()) return;
         var findings = _last!.Foreign.ToList();
-        var rows = findings.Select(f => (f.Package, f.Issue.Message, f.Issue.Code == "registry_forbidden_key" ? "Rose" : "Amber")).ToList();
+        var rows = findings.Select(f => (f.Package, PlainText.Of(f.Issue.Message), f.Issue.Code == "registry_forbidden_key" ? "Rose" : "Amber")).ToList();
         ShowDetails("Чужие программы в пакетах",
             findings.Count == 0
                 ? "Посторонних ссылок, веток реестра и служб в пакетах нет."
@@ -970,7 +970,7 @@ public sealed class MaintenanceView : UserControl
     {
         if (!NeedCheck()) return;
         var findings = _last!.Versioned.ToList();
-        var rows = findings.Select(f => (f.Package, f.Issue.Message, "Amber")).ToList();
+        var rows = findings.Select(f => (f.Package, PlainText.Of(f.Issue.Message), "Amber")).ToList();
         ShowDetails("Хрупкий запуск",
             findings.Count == 0
                 ? "Все пакеты запускают программу по постоянному пути."

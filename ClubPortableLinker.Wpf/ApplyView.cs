@@ -354,11 +354,11 @@ public sealed class ApplyView : UserControl
 
         var details = report.Issues
             .Where(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase))
-            .Take(6).Select(i => "✖ " + i.Message).ToList();
+            .Take(6).Select(i => "✖ " + PlainText.Of(i.Message)).ToList();
         // Предупреждения не делают пакет сломанным, но их стоит видеть в итоге, а не только в журнале.
         details.AddRange(report.Issues
             .Where(i => i.Severity.Equals("warning", StringComparison.OrdinalIgnoreCase))
-            .Take(4).Select(i => "⚠ " + i.Message));
+            .Take(4).Select(i => "⚠ " + PlainText.Of(i.Message)));
         var root = PackageOps.PackageRoot(profile);
         var linksOk = 0;
         foreach (var link in profile.AllLinks())

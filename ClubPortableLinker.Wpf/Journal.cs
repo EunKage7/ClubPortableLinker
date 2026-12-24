@@ -85,7 +85,7 @@ public sealed class Journal
         }
 
         WriteFile(time, line);
-        var entry = Parse(time, line);
+        var entry = Parse(time, PlainText.Of(line));
         if (entry is null) return;
         Entries.Add(entry);
         while (Entries.Count > ScreenLimit) Entries.RemoveAt(0);

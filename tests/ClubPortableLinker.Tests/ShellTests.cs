@@ -290,6 +290,17 @@ public class ShellTests
         Assert.Equal([(@"D:\A", PackageState.Ok), (@"D:\B", PackageState.Broken)], after.Select(r => (r.PackagePath, r.State)));
     }
 
+    [Theory]
+    [InlineData("Это план. Добавьте --apply, чтобы реально вернуть данные на исходные пути.", "Это план, ничего не изменено.")]
+    [InlineData("  Это ПЛАН, добавьте --apply.", "  Это план, ничего не изменено.")]
+    [InlineData("Будет переложено папок: 2. Чтобы выполнить — повторите с --apply.", "Будет переложено папок: 2. Это план, ничего не изменено.")]
+    [InlineData("  режим: только показать (добавьте --apply)", "  режим: только показать")]
+    [InlineData("Закройте программу и запустите Run.bat (или --apply-package): он заберёт новую версию.", "Закройте программу и запустите Run.bat: он заберёт новую версию.")]
+    [InlineData("Убрать регистрацию: --sync-games --prune", "Убрать регистрацию: «Обслуживание» → «Навести порядок в играх»")]
+    [InlineData("«Обслуживание» → «Исправить» или --clean-package --apply.", "«Обслуживание» → «Исправить».")]
+    [InlineData("Проверьте -- и всё", "Проверьте -- и всё")]
+    public void EngineHints_SpeakWindowLanguage(string engine, string window) => Assert.Equal(window, PlainText.Of(engine));
+
     // Окно читает не разработчик: ни служебных слов, ни того, для кого линкер задумывался.
     [Fact]
     public void WindowTexts_HaveNoJargon()

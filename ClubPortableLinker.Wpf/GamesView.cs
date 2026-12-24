@@ -513,7 +513,7 @@ public sealed class GamesView : UserControl
     {
         void Add()
         {
-            _out.Add($"[{DateTime.Now:HH:mm:ss}] {line}");
+            _out.Add($"[{DateTime.Now:HH:mm:ss}] {PlainText.Of(line)}");
             while (_out.Count > 400) _out.RemoveAt(0);
             _outList.ScrollIntoView(_out[^1]);
             Logged?.Invoke(line);
