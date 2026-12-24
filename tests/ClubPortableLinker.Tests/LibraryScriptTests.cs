@@ -151,6 +151,30 @@ public class LibraryScriptTests
         });
     }
 
+    // Настоящий файл нового лаунчера: путь по умолчанию на C:, выбранный клубом и null.
+    [Theory]
+    [InlineData("\"Q:\\\\Users\\\\club\\\\Epic Games\"", false)]
+    [InlineData("null", false)]
+    [InlineData("KEEP", true)]
+    public void New_Epic_json_gets_games_folder(string value, bool kept)
+    {
+        WithDrive(d =>
+        {
+            var lib = Path.Combine(d, "OnlineGames", "Epic Games");
+            var mine = Path.Combine(d, "Mine");
+            Directory.CreateDirectory(mine);
+            var f = "";
+            Spec("Epic", d, lib, env =>
+            {
+                f = Path.Combine(env, "Local", "com.epicgames.eglv2", "settings", "app-settings.json");
+                Write(f, "{\n  \"defaultInstallDir\": " + (kept ? System.Text.Json.JsonSerializer.Serialize(mine) : value) + ",\n  \"toolsInstallDir\": null\n}");
+            });
+            var text = File.ReadAllText(f);
+            Assert.Equal(kept ? mine : lib, System.Text.Json.JsonDocument.Parse(text).RootElement.GetProperty("defaultInstallDir").GetString());
+            Assert.EndsWith(",\n  \"toolsInstallDir\": null\n}", text);
+        });
+    }
+
     [Fact]
     public void EVE_shared_cache_moves_to_EVE_subfolder_of_games()
     {

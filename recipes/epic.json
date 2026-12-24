@@ -3,7 +3,7 @@
   "Id": "epic",
   "Name": "Epic",
   "Hint": "Epic Games Launcher",
-  "Aliases": ["EpicGames"],
+  "Aliases": ["EpicGames", "eglv2", "com.epicgames.eglv2"],
 
   "Mode": "full",
   "ModeReason": "Об установленных играх Epic знает по манифестам .item в ProgramData\\Epic, а не по реестру: в образе они откатываются вместе с C:, и reg их не вернёт. Нужны папки лаунчера на игровом диске.",
@@ -15,19 +15,22 @@
       { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat (через старый Run.cmd) запускает лаунчер, Stop.bat закрывает", "How": "живой прогон" },
       { "Date": "2026-12-22", "What": "папка игр одна на все: Launcher/DefaultAppInstallLocation. PreRun вписывает её, если она пустая, на C: или диска нет; выбранную клубом не трогает", "How": "скрипт на копии конфига, 4 случая" },
       { "Date": "2026-12-22", "What": "Epic пишет новые игры в Manifests и LauncherInstalled.dat уже через ссылку, то есть сразу в пакет: отдельный захват игры не нужен", "How": "записи Rocket League обновлены после применения пакета 19.08, --scan-games: видна на клиенте" },
-      { "Date": "2026-12-22", "What": "при каждом запуске лаунчер переписывает права папки Epic Games\\Launcher и стирает заданные явно: остаётся пустой список, не войти даже админу", "How": "запуск под юзером и под админом, права до и после" }
+      { "Date": "2026-12-22", "What": "при каждом запуске лаунчер переписывает права папки Epic Games\\Launcher и стирает заданные явно: остаётся пустой список, не войти даже админу", "How": "запуск под юзером и под админом, права до и после" },
+      { "Date": "2026-12-24", "What": "новый лаунчер (0.139.0, внутреннее имя eglv2) ставится в %LOCALAPPDATA%\\Epic Games\\Launcher, служб не заводит. Настройки: %LOCALAPPDATA%\\com.epicgames.eglv2, папка игр: settings\\app-settings.json, defaultInstallDir (по умолчанию %USERPROFILE%\\Epic Games)", "How": "чистая Windows 11 в виртуалке, до входа в аккаунт" },
+      { "Date": "2026-12-24", "What": "новый лаунчер: --port с установщика собирает full-пакет без ручных правок, репетиция чистого ПК 10 из 10, PreRun сам вписывает D:\\OnlineGames\\Epic Games", "How": "мастер в виртуалке, Run.bat через Проводник до экрана входа, --verify-package после запуска" }
     ],
-    "ToVerify": "Откат с full-пакетом: игры из Manifests видны без «Найти установленные»? Подхватывает ли Epic игру из общей папки, если записи .item о ней нет? Новый лаунчер Epic: где папка игр и записи об играх, какие exe и папки, снять живьём для Variants."
+    "ToVerify": "Откат с full-пакетом: игры из Manifests видны без «Найти установленные»? Подхватывает ли Epic игру из общей папки, если записи .item о ней нет? Новый лаунчер (eglv2): где он хранит записи об играх и вход, видит ли игру после отката (нужен вход в аккаунт)."
   },
 
   "Detect": {
     "Match": [
       { "On": "name", "Kind": "equals", "Any": ["Epic"] },
       { "On": "name", "Kind": "prefix", "Any": ["Epic Games"] },
-      { "On": "path", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher"] },
-      { "On": "link", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher"] }
+      { "On": "path", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher", "com.epicgames.eglv2"] },
+      { "On": "link", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher", "com.epicgames.eglv2"] }
     ],
     "Install": [
+      { "Dir": "%LOCALAPPDATA%\\Epic Games" },
       { "Dir": "%ProgramFiles%\\Epic Games" },
       { "Dir": "%ProgramFiles(x86)%\\Epic Games" }
     ]
@@ -43,6 +46,7 @@
     { "Path": "{root}", "Why": "папка лаунчера с играми" },
     { "Path": "%ProgramData%\\Epic", "Why": "манифесты установленных игр" },
     { "Path": "%LOCALAPPDATA%\\EpicGamesLauncher", "Why": "вход и настройки" },
+    { "Path": "%LOCALAPPDATA%\\com.epicgames.eglv2", "Why": "настройки нового лаунчера" },
     { "Path": "%LOCALAPPDATA%\\UnrealEngine", "Why": "общие данные Unreal" },
     { "Path": "%CommonProgramFiles%\\Epic Online Services", "Why": "Epic Online Services (иначе EOS-игры ставят его на каждом старте)" },
     { "Path": "%CommonProgramFiles(x86)%\\Epic Online Services", "Why": "Epic Online Services x86" },
@@ -52,10 +56,11 @@
   "Registry": {
     "Export": [
       "HKEY_CURRENT_USER\\SOFTWARE\\Epic Games",
+      "HKEY_CURRENT_USER\\SOFTWARE\\EpicGames",
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\Epic Games",
       "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Epic Games"
     ],
-    "Owns": { "Prefixes": ["SOFTWARE\\Epic Games"], "Markers": ["Epic"], "Folders": ["%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config"] }
+    "Owns": { "Prefixes": ["SOFTWARE\\Epic Games", "SOFTWARE\\EpicGames"], "Markers": ["Epic"], "Folders": ["%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config"] }
   },
 
   "Library": {

@@ -177,6 +177,9 @@ public sealed class WizardState
     public string? LocalInstaller { get; set; }
     public string? FsSnapshotPath { get; set; }
     public string? RegSnapshotPath { get; set; }
+
+    // Программы, которые установщик запустил сам: их папка точно наша, как бы она ни звалась.
+    public List<string> StartedExes { get; set; } = [];
     public string? PackageFolder { get; set; }
 
     // Куда программа писала на первом запуске (ProgramTrace) — для самопочинки.
