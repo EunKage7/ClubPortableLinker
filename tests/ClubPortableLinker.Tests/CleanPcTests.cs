@@ -133,6 +133,32 @@ public class CleanPcTests
         }
     }
 
+    // Epic, запущенный с D:, не узнаёт свою службу обновления (она записана на C:) и просит
+    // обновиться при каждом запуске, а обычный пользователь без админа обновить не может.
+    [Fact]
+    public void Epic_starts_from_the_path_its_update_service_knows()
+    {
+        var root = Directory.CreateTempSubdirectory("cpl-epicpath-").FullName;
+        try
+        {
+            var target = Path.Combine(root, "Data", "Program Files", "Epic Games");
+            var profile = new AppProfile
+            {
+                Name = "Epic",
+                PortableRoot = root,
+                Links = [new LinkRule { Name = "l", Source = @"C:\Program Files\Epic Games", Target = target }],
+                Batches = [new BatchRule { Name = "Epic", Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(target, @"Launcher\Engine\Binaries\Win64\EpicGamesLauncher.exe") }]
+            };
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            Assert.Equal(@"call :exe ""%ProgramFiles%\Epic Games\Launcher\Engine\Binaries\Win64\EpicGamesLauncher.exe"" || goto :end",
+                File.ReadLines(Path.Combine(root, "Run.bat")).First(l => l.StartsWith("call :exe ")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("#32770", 592, 185, true)]
     [InlineData("#32770", 1000, 700, false)]
