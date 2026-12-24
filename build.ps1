@@ -12,6 +12,7 @@ dotnet publish "$PSScriptRoot\ClubPortableLinker.csproj" `
     -p:PublishSingleFile=true `
     -p:EnableCompressionInSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:DebugType=none `
     -o $Output
 
 $pdb = Join-Path $Output "ClubPortableLinker.pdb"
