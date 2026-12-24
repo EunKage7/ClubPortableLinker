@@ -68,10 +68,7 @@
       "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\Windows\\GameUserSettings.ini",
       "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\WindowsEditor\\GameUserSettings.ini"
     ],
-    "Format": "ini",
     "Key": "Launcher/DefaultAppInstallLocation",
-    "PathStyle": { "Slash": "\\", "Trailing": false },
-    "IfMissing": "insert-under-parent",
     "Folders": ["Epic Games"],
     "Script": "Library-Epic.ps1"
   },

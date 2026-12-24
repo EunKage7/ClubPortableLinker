@@ -190,13 +190,7 @@
     "Files": [
       "%ProgramData%\\Lesta\\GameCenter\\preferences.xml"
     ],
-    "Format": "xml",
     "Key": "/protocol/application/games_manager/default_install_path",
-    "PathStyle": {
-      "Slash": "\\",
-      "Trailing": false
-    },
-    "IfMissing": "insert-under-parent",
     "Folders": [
       "Lesta",
       "Tanks_Blitz"

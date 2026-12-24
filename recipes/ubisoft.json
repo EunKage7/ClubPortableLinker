@@ -54,10 +54,7 @@
 
   "Library": {
     "Files": ["%LOCALAPPDATA%\\Ubisoft Game Launcher\\settings.yaml"],
-    "Format": "yaml-line",
     "Key": "misc.game_installation_path",
-    "PathStyle": { "Slash": "/", "Trailing": true },
-    "IfMissing": "insert-under-parent",
     "Folders": ["Ubisoft", "Ubisoft Games"],
     "Script": "Library-Ubisoft.ps1"
   },
