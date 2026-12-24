@@ -107,7 +107,7 @@ public static partial class AutoPortableBuilder
         "agent", "monitor", "driver", "drivers", "plugin", "plugins", "addon", "addons",
         "beta", "alpha", "release", "portable", "data", "cache", "temp", "logs", "docs",
         "pro", "plus", "lite", "free", "premium", "ultimate", "edition", "version",
-        "windows", "microsoft", "common", "shared", "default", "user", "users", "system",
+        "windows", "window", "microsoft", "common", "shared", "default", "user", "users", "system",
         "main", "core", "base", "home", "test", "demo", "trial", "full",
         "start", "launch", "play", "apps", "software", "programs", "file", "folder",
         "install", "resources", "assets", "content", "engine", "runtime", "framework",

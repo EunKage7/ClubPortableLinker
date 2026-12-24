@@ -148,7 +148,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
         }
         catch (OperationCanceledException)
         {
-            Fail(new StageFailure("Мастер остановлен оператором.",
+            Fail(new StageFailure("Остановлен по твоей просьбе, сделанное сохранено.",
                 "Продолжить с того же места: --port --resume (или «Продолжить прерванное» в окне)."));
         }
         catch (Exception ex)

@@ -48,6 +48,10 @@ public class ForeignFolderCaptureTests
 
         Assert.False(AutoPortableBuilder.MatchesTokens("Epic Games", tokens));
         Assert.False(AutoPortableBuilder.MatchesTokens("Riot Games", tokens));
+
+        // «window» в имени программы собирал в пакет записи всех «… Windows Desktop Runtime …».
+        var window = AutoPortableBuilder.BuildTokens("Demo Window", @"C:\Program Files\demo-window");
+        Assert.False(AutoPortableBuilder.MatchesTokens("Microsoft Windows Desktop Runtime - 8.0.34 (x64)", window));
         Assert.True(AutoPortableBuilder.MatchesTokens("Rockstar Games", tokens));
     }
 }

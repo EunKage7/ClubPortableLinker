@@ -201,7 +201,7 @@ public partial class MainWindow : Window
         (_operation, _operationError, _operationEnded) = (null, null, DateTime.UtcNow);
         if (_section == "journal") return;
         if (error is not null) ShowErrorToast(error);
-        else if (isLong) Toast.Show("Закончил: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); });
+        else if (isLong) Toast.Show("Завершено: " + what, "Итог записан в журнал.", "Line", "Открыть журнал", () => { if (CloseDrawer()) ShowSection("journal"); });
     }
 
     // Полоса «что сейчас идёт». Короткие операции её не показывают: мелькала бы на каждое нажатие.

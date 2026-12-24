@@ -298,6 +298,7 @@ public class ShellTests
     [InlineData("Закройте программу и запустите Run.bat (или --apply-package): он заберёт новую версию.", "Закройте программу и запустите Run.bat: он заберёт новую версию.")]
     [InlineData("Убрать регистрацию: --sync-games --prune", "Убрать регистрацию: «Обслуживание» → «Навести порядок в играх»")]
     [InlineData("«Обслуживание» → «Исправить» или --clean-package --apply.", "«Обслуживание» → «Исправить».")]
+    [InlineData("Продолжить с того же места: --port --resume (или «Продолжить прерванное» в окне).", "Продолжить с того же места: «Продолжить прерванное».")]
     [InlineData("Проверьте -- и всё", "Проверьте -- и всё")]
     public void EngineHints_SpeakWindowLanguage(string engine, string window) => Assert.Equal(window, PlainText.Of(engine));
 

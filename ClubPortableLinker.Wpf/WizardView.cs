@@ -276,7 +276,7 @@ public sealed class WizardView : UserControl, IWizardHost
         Report = report;
         _go.IsEnabled = true;
         var failed = report.Stages.Any(s => s.State == StageState.Failed);
-        SetSummary(report.Summary, report.Success ? "Green" : failed ? "Rose" : "Amber");
+        SetSummary(report.Summary, report.Success ? "Green" : failed && !IsStopping ? "Rose" : "Amber");
         _openPackage.Visibility = report.PackageFolder is not null && Directory.Exists(report.PackageFolder) ? Visibility.Visible : Visibility.Collapsed;
         _openShot.Visibility = report.DrillScreenshotPath is not null && File.Exists(report.DrillScreenshotPath) ? Visibility.Visible : Visibility.Collapsed;
         foreach (var todo in report.OperatorTodo.Distinct())
@@ -350,7 +350,7 @@ public sealed class WizardView : UserControl, IWizardHost
     private void AddLine(string line, string? brush)
     {
         brush ??= line.Contains("ОШИБКА", StringComparison.OrdinalIgnoreCase) || line.StartsWith('✖') ? "Rose" : "Soft";
-        _log.Add(new LogLine(line, Res<Brush>(brush)));
+        _log.Add(new LogLine(PlainText.Of(line), Res<Brush>(brush)));
         _logScroll.ScrollToEnd();
         Logged?.Invoke(line);
     }
