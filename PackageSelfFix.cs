@@ -27,7 +27,7 @@ public static class PackageSelfFix
 
     // Находки, которые FixVerify лечит сам. По этому же списку кнопка «Починить» решает, звать ли его.
     public static bool CanFix(string code) => code is "link_orphan" or "link_foreign_program" or "registry_foreign_key"
-        or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated";
+        or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated" or "protocol_missing";
 
     // detachForeign: чужая папка уезжает из пакета обратно на C:, а там её может стереть откат. Поэтому
     // только после явного «да» оператора (кнопка «Починить»), мастер сам этого не делает.
@@ -66,12 +66,27 @@ public static class PackageSelfFix
                 () => PackageCleaner.RefreshLaunchers(context.PackageFolder, true, log) > 0);
         }
 
+        if (Has("protocol_missing"))
+        {
+            Try(context, "protocols", fixes, log, "добавил в пакет ссылки программы (протоколы)", () => Edit(context, log, (root, profile) =>
+                AutoPortableBuilder.MissingProtocols(profile, root, WindowsRegistryView.Instance)
+                    .Count(key => AutoPortableBuilder.AddOwnRegistryKey(profile, root, key, log)) > 0));
+        }
+
         if (Has("batch_missing", "batch_outdated"))
         {
             Try(context, "batch", fixes, log, "пересобрал Run.bat", () => RebuildBatches(context.PackageFolder, log));
         }
 
         return fixes;
+    }
+
+    // Что именно допишет лечение protocol_missing: ветка и команда, которую она запускает.
+    public static IReadOnlyList<string> ProtocolPreview(string packageFolder)
+    {
+        var root = ConfigStore.ResolvePortableRoot(packageFolder);
+        return AutoPortableBuilder.MissingProtocols(ConfigStore.Load(root).Profiles[0], root, WindowsRegistryView.Instance)
+            .Select(key => $"{key} → {WindowsRegistryView.Instance.Value(key + @"\shell\open\command", "")}").ToList();
     }
 
     // ---------- репетиция не прошла ----------
@@ -321,6 +336,13 @@ public static class PackageSelfFix
     public static IReadOnlyList<string> Explain(DrillResult drill)
     {
         var advice = new List<string>();
+        // Run.bat сам назвал причину — антивирус тут ни при чём, и повтор не поможет.
+        if (drill.Checks.Any(c => !c.Ok && c.Code == "complaints" && c.Detail.Contains("НЕ импортирован", StringComparison.Ordinal)))
+        {
+            advice.Add(@"Run.bat не пропустил ветку реестра программы: посчитал её опасной. Какую — видно в файле .portable\Logs\run.log в папке пакета. Открой «Обслуживание» и проверь этот пакет.");
+            return advice;
+        }
+
         foreach (var code in drill.Checks.Where(c => !c.Ok).Select(c => c.Code).Distinct())
         {
             advice.Add(code switch

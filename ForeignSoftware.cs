@@ -49,7 +49,7 @@ internal static partial class ForeignSoftware
             return null;
         }
 
-        return OwnerOfRegistryText(packageName, text);
+        return OwnerOfRegistryText(packageName, RegistryExportFix.DecodeHexStrings(text));
     }
 
     internal static string? OwnerOfRegistryText(string packageName, string text)

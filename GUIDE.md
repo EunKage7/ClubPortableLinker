@@ -462,6 +462,7 @@ Run.bat импортирует все .reg из папок .portable\Registry, R
     --clean-package --package <пакет> [--apply]                         убрать чужое и запрещённое, починить reg
     --harden-package --package <пакет> [--apply]                        закрыть пакет от записи юзерами
     --client-up-install [--roots <папки>] / --client-up-remove          автоподключение пакетов при загрузке ПК
+    --fix-package --package <пакет> [--apply]                           то же, что кнопка «Починить»
     --refresh-launcher --package <пакет> [--apply]                      починить путь запускателя
     --rollback-drill --package <пакет> [--apply]                        репетиция отката образа C:
     --register-games --package <пакет> [--roots <папки>] [--apply]      прописать игры в лаунчер

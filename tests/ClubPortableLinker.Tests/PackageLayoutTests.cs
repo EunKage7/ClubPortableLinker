@@ -512,7 +512,17 @@ public class PackageLayoutTests
             // Так удаляет обновлятор: файлы через ссылку, потом саму ссылку.
             void Wipe()
             {
-                foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories)) File.Delete(file);
+                // Run.bat запускает app.exe и не ждёт: пока тот жив (или его проверяет антивирус), файл занят.
+                // Настоящий обновлятор тоже сперва дожидается закрытия программы.
+                foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    for (var deadline = DateTime.UtcNow.AddSeconds(20); ;)
+                    {
+                        try { File.Delete(file); break; }
+                        catch (UnauthorizedAccessException) when (DateTime.UtcNow < deadline) { Thread.Sleep(200); }
+                    }
+                }
+
                 foreach (var folder in Directory.GetDirectories(source)) Directory.Delete(folder, true);
                 Directory.Delete(source);
                 Assert.Empty(Directory.GetFileSystemEntries(target));

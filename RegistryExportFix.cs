@@ -118,6 +118,42 @@ public static class RegistryExportFix
         return fixedCount;
     }
 
+    // Команда запуска и иконка с путём в профиль сборщика (C:\Users\Админ\…) у пользователя с другим
+    // именем вели бы в пустоту. Проводник раскрывает в них %USERPROFILE%, если тип REG_EXPAND_SZ.
+    // Остальные значения не трогаем: их читает сама программа и раскрывать не обязана.
+    internal static string ShareUserPaths(string regText, string userProfile)
+    {
+        var profile = userProfile.TrimEnd('\\') + "\\";
+        var lines = regText.Split('\n');
+        var inCommand = false;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].TrimEnd('\r');
+            if (line.StartsWith('['))
+            {
+                inCommand = line.EndsWith(@"\command]", StringComparison.OrdinalIgnoreCase) && line.Contains(@"\shell\", StringComparison.OrdinalIgnoreCase)
+                            || line.EndsWith(@"\DefaultIcon]", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (inCommand && line.StartsWith("@=\"", StringComparison.Ordinal) && line.Length > 4 && line.EndsWith('"') && !IsIncompleteString(line))
+            {
+                var value = Unescape(line[3..^1]);
+                if (value.Contains(profile, StringComparison.OrdinalIgnoreCase))
+                {
+                    var shared = value.Replace(profile, @"%USERPROFILE%\", StringComparison.OrdinalIgnoreCase);
+                    lines[i] = "@=hex(2):" + ToHexBytes(shared).Replace("\n", "\r\n") + (lines[i].EndsWith('\r') ? "\r" : "");
+                }
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    // hex(1)/hex(2) обратно в читаемую строку: проверка на чужую программу смотрит на пути в тексте.
+    internal static string DecodeHexStrings(string regText) =>
+        System.Text.RegularExpressions.Regex.Replace(regText, @"=(hex\([12]\):(?:[0-9a-fA-F]{2},?(?:\\\r?\n\s*)?)*)",
+            m => RollbackDrill.CanonicalValue(m.Groups[1].Value) is var text && !text.StartsWith("hex(", StringComparison.OrdinalIgnoreCase)
+                ? "=\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"" : m.Value);
+
     // Есть ли в файле строковое значение с переводом строки внутри. Проверка для verify:
     // такие .reg лежат в уже собранных пакетах, и оператору нужно знать, что значение
     // не восстановится.

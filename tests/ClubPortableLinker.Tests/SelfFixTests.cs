@@ -114,6 +114,143 @@ public sealed class SelfFixTests : IDisposable
         Assert.Empty(found.Ask);
     }
 
+    // Живые случаи с настоящих пакетов (24.12.2026).
+    [Theory]
+    [InlineData("Call Of Duty Black Ops Cold War", "War Thunder", false)]
+    [InlineData("WarThunder", "War Thunder", true)]
+    [InlineData("Assassin's Creed Valhalla", "Assassin's Creed Syndicate", false)]
+    [InlineData("rsilauncher", "RSI Launcher", true)]
+    [InlineData("EpicGames", "Epic", true)]
+    [InlineData("Ubisoft Game Launcher", "Ubisoft Connect", true)]
+    [InlineData("Telegram Desktop", "EA Desktop", false)]
+    [InlineData("EADesktop", "EA Desktop", true)]
+    [InlineData("OnceHuman", "Once Human Launcher", true)]
+    [InlineData("GOG.com", "GOG Galaxy", true)]
+    [InlineData("Battlestate Games", "BattleState (Tarkov)", true)]
+    [InlineData("Call of Duty", "Call of Duty Black Ops", false)]
+    [InlineData("War", "War Thunder", false)]
+    public void One_shared_word_is_not_a_name(string folder, string program, bool own)
+    {
+        Assert.Equal(own, AutoPortableBuilder.IsNamedAs(folder, program));
+    }
+
+    [Fact]
+    public void Linker_own_backup_folder_is_not_program_data()
+    {
+        var found = Find([Local + @"\Zorblax.bak.13647"], existed: true);
+
+        Assert.Empty(found.Take);
+        Assert.Empty(found.Ask);
+    }
+
+    [Fact]
+    public void Shared_classes_shelf_is_never_exported_whole()
+    {
+        const string typeLib = @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Classes\TypeLib";
+        var registry = new FakeRegistryView()
+            .Set(typeLib + @"\{1}\1.0", "", Main + @"\z.dll")
+            .Set(typeLib + @"\{2}\1.0", "", @"C:\Other\o.dll");
+
+        Assert.Equal([typeLib + @"\{1}"], AutoPortableBuilder.OwnRegistryKeysWithin("Zorblax", Main, typeLib, [Main], registry));
+    }
+
+    [Fact]
+    public void System_branch_needs_a_path_into_the_program_not_a_similar_name()
+    {
+        const string classes = @"HKEY_CURRENT_USER\SOFTWARE\Classes\";
+        var registry = new FakeRegistryView()
+            .Set(classes + @"ms-notepad\shell\open\command", "", @"C:\Windows\notepad.exe")
+            .Set(classes + @"zorblax\shell\open\command", "", "\"" + Main + "\\z.exe\" \"%1\"");
+
+        const string machine = @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\";
+        registry.Set(classes + ".zbx", "", "zorblax").Set(classes + ".txt", "", "ms-notepad")
+            .Set(machine + @"Zorblax.Loader\CurVer", "", "Zorblax.Loader.1").Set(machine + @"Zorblax.Loader.1\CLSID", "", "{1}")
+            .Set(machine + @"WOW6432Node\CLSID\{1}\InprocServer32", "", Main + @"\p.dll");
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(classes + ".zbx", [Main], registry));
+        Assert.False(AutoPortableBuilder.IsOwnedInSystemBranch(classes + ".txt", [Main], registry));
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(machine + "Zorblax.Loader", [Main], registry));
+
+        Assert.False(AutoPortableBuilder.IsOwnedInSystemBranch(classes + "ms-notepad", [Main], registry));
+        Assert.False(AutoPortableBuilder.IsOwnedInSystemBranch(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Notepad", [Main], registry));
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(classes + "zorblax", [Main], registry));
+        Assert.True(AutoPortableBuilder.IsOwnedInSystemBranch(@"HKEY_LOCAL_MACHINE\SOFTWARE\Notepad++", [Main], registry));
+    }
+
+    [Fact]
+    public void Protocol_is_found_by_its_command_not_by_its_name()
+    {
+        const string classes = @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\";
+        var registry = new FakeRegistryView()
+            .Set(classes + "link2zbx", "URL Protocol", "").Set(classes + @"link2zbx\shell\open\command", "", "\"" + Main + "\\z.exe\" \"%1\"")
+            .Set(classes + "other", "URL Protocol", "").Set(classes + @"other\shell\open\command", "", @"C:\Other\o.exe %1")
+            .Set(classes + @"notproto\shell\open\command", "", Main + @"\z.exe %1");
+
+        Assert.Equal([classes + "link2zbx"], ProgramFootprint.ProtocolKeys(registry, [Main]));
+        Assert.Empty(ProgramFootprint.ProtocolKeys(registry, []));
+
+        // Обработчик http — выбор пользователя: с пакетом он не ездит, даже если это наш exe.
+        registry.Set(classes + "http", "URL Protocol", "").Set(classes + @"http\shell\open\command", "", Main + @"\z.exe %1");
+        Assert.Equal([classes + "link2zbx"], ProgramFootprint.ProtocolKeys(registry, [Main]));
+        Assert.False(AutoPortableBuilder.IsOwnRegistryKey("Zorblax", Main, classes + "http", [Main], registry));
+    }
+
+    [Fact]
+    public void Missing_protocols_know_the_package_path_and_promise_only_what_can_be_added()
+    {
+        const string classes = @"HKEY_CURRENT_USER\SOFTWARE\Classes\";
+        const string root = @"D:\Programs\Zorblax";
+        var registry = new FakeRegistryView();
+        void Protocol(string name, string exe) => registry.Set(classes + name, "URL Protocol", "").Set(classes + name + @"\shell\open\command", "", exe + " %1");
+        Protocol("zbxlink", root + @"\Data\Program Files\Zorblax\z.exe");
+        Protocol("vscode", root + @"\Data\Program Files\Zorblax\Microsoft VS Code\Code.exe");
+        var profile = new AppProfile { Name = "Zorblax", PortableRoot = root, Links = [new LinkRule { Name = "broken", Source = "", Target = "" }] };
+
+        Assert.Equal([classes + "zbxlink"], AutoPortableBuilder.MissingProtocols(profile, root, registry));
+    }
+
+    // Проверка Run.bat (findstr) и проверка линкера обязаны совпадать: каждый запрет ловится, GOG.com — нет.
+    [Fact]
+    public void Run_bat_filter_matches_exactly_what_the_linker_forbids()
+    {
+        var dir = Directory.CreateTempSubdirectory("cpl-findstr-").FullName;
+        try
+        {
+            bool Caught(string line)
+            {
+                var file = Path.Combine(dir, "x.txt");
+                File.WriteAllText(file, line + "\r\n");
+                var bat = Path.Combine(dir, "t.bat");
+                File.WriteAllText(bat, $"@type \"%~dp0x.txt\" | findstr /i /l {PackageTrust.FindstrArguments()} >nul\r\n@exit /b %errorlevel%\r\n");
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"{bat}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+                process.WaitForExit();
+                return process.ExitCode == 0;
+            }
+
+            foreach (var fragment in PackageTrust.ForbiddenRegistryFragments)
+            {
+                Assert.True(Caught(@"[HKEY_LOCAL_MACHINE\SOFTWARE" + (fragment.StartsWith('\\') ? "" : "\\") + fragment), fragment);
+            }
+
+            foreach (var key in new[] { @"[HKEY_LOCAL_MACHINE\SOFTWARE\GOG.com]", @"[HKEY_CURRENT_USER\SOFTWARE\Vendor\Tool.exe]" })
+            {
+                Assert.False(Caught(key), key);
+                Assert.Empty(PackageTrust.FindForbiddenInText(key));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Long_form_service_path_is_the_same_path()
+    {
+        const string raw = "\"\\\\?\\C:\\Program Files\\Zorblax\\s.exe\"";
+        Assert.Equal(Main + @"\s.exe", ProgramFootprint.ExtractPath(raw));
+        Assert.Equal(Main + @"\s.exe", RollbackDrill.NormalizeImagePath(raw));
+    }
+
     // ---------- какие ветки брать ----------
 
     [Theory]
@@ -249,5 +386,53 @@ public sealed class SelfFixTests : IDisposable
 
         Assert.False(AutoPortableBuilder.RecipeDetects(recipe, new AppProfile { Name = "Другая" }, [report.MainFolder]));
         Assert.True(AutoPortableBuilder.RecipeDetects(recipe, profile, []));
+    }
+
+    [Fact]
+    public void Exported_registry_points_to_windows_paths_not_into_the_package()
+    {
+        var profile = new AppProfile
+        {
+            Name = "M",
+            PortableRoot = @"D:\Programs\M",
+            Links = [new LinkRule { Name = "app", Source = @"C:\Users\u\AppData\Local\App", Target = @"{portableRoot}\Data\AppData\Local\App" }]
+        };
+        string Convert(string value) => AutoPortableBuilder.ToWindowsPaths($"@=\"{value}\"", profile);
+        Assert.Equal(@"@=""\""C:\\Users\\u\\AppData\\Local\\App\\a.exe\"" \""%1\""""", Convert(@"\""D:\\Programs\\M\\Data\\AppData\\Local\\App\\a.exe\"" \""%1\"""));
+        Assert.Equal(@"@=""D:\\Programs\\M\\Data\\AppData\\Local\\App2\\a.exe""", Convert(@"D:\\Programs\\M\\Data\\AppData\\Local\\App2\\a.exe"));
+        Assert.Equal(@"@=""D:\\Games\\X""", Convert(@"D:\\Games\\X"));
+    }
+
+    [Fact]
+    public void Launch_command_in_the_user_folder_works_for_any_user_name()
+    {
+        const string head = "Windows Registry Editor Version 5.00\r\n\r\n";
+        const string value = @"""\""C:\\Users\\Админ\\AppData\\App\\a.exe\"" \""%1\""""";
+        var text = head + "[HKEY_CURRENT_USER\\Software\\Classes\\app\\shell\\open\\command]\r\n@=" + value
+                        + "\r\n\r\n[HKEY_CURRENT_USER\\Software\\App]\r\n@=" + value + "\r\n";
+        var shared = RegistryExportFix.ShareUserPaths(text, @"C:\Users\Админ");
+        Assert.Contains("@=hex(2):22,00,25,00,55,00", shared);
+        // Настройку самой программы не трогаем, и обратно файл читается.
+        Assert.Contains("[HKEY_CURRENT_USER\\Software\\App]\r\n@=" + value, shared);
+        Assert.Contains(@"@=""\""%USERPROFILE%\\AppData\\App\\a.exe\"" \""%1\""""", RegistryExportFix.DecodeHexStrings(shared));
+        Assert.Equal(text, RegistryExportFix.ShareUserPaths(text, @"C:\Users\Другой"));
+
+        // Настоящий reg import и чтение так, как его видит Проводник.
+        var test = @"Software\cpl-share-" + Guid.NewGuid().ToString("N");
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, shared.Replace(@"Software\Classes\app", test).Replace(@"Software\App]", test + "\\plain]"), System.Text.Encoding.Unicode);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("reg.exe", $"import \"{file}\"") { CreateNoWindow = true, UseShellExecute = false })!;
+            process.WaitForExit();
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(test + @"\shell\open\command")!;
+            Assert.Equal(Microsoft.Win32.RegistryValueKind.ExpandString, key.GetValueKind(""));
+            Assert.Equal($"\"{Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}\\AppData\\App\\a.exe\" \"%1\"", key.GetValue(""));
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(test, false);
+            File.Delete(file);
+        }
     }
 }

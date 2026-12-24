@@ -192,6 +192,7 @@
     },
     "OnDisk": {
       "Marker": "game_info.xml",
+      "MarkerContains": "wgc_publisher_id=\"wargaming\"",
       "Id": "xml:/protocol/game/id"
     },
     "Write": [

@@ -1195,8 +1195,10 @@ public static partial class AutoPortableBuilder
         log("");
         log("=== Какие ветки реестра будут захвачены (предпросмотр, ничего не пишется) ===");
         var enriched = EnrichTokens(tokens, paths);
+        var previewFolders = paths.Concat(paths.Select(p => new DirectoryInfo(p).LinkTarget).OfType<string>()).ToList();
         var previewKeys = RegistryCandidateKeys(enriched)
-            .Concat(SearchRegistryKeys(enriched, log))
+            .Concat(SearchRegistryKeys(enriched, log).Where(key => IsOwnedInSystemBranch(key, previewFolders, WindowsRegistryView.Instance)))
+            .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, previewFolders))
             .Concat(UninstallRegistryKeys(enriched))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -1677,7 +1679,7 @@ public static partial class AutoPortableBuilder
         if (IsGog(profile, paths) && AddGogRules(profile, paths, log)) { confirmed.Add("GOG"); }
         if (IsRockstar(profile, paths) && AddRockstarRules(profile, paths, log)) { confirmed.Add("Rockstar"); }
         if (IsWargaming(profile, paths) && AddWargamingRules(profile, paths, log)) { confirmed.Add("Wargaming"); }
-        if (IsLesta(profile, paths) && AddLestaRules(profile, paths, log)) { confirmed.Add("Lesta"); }
+        ApplyRecipe("lesta", profile, paths, confirmed, log);
         if (IsBattleState(profile, paths) && AddBattleStateRules(profile, paths, log)) { confirmed.Add("BattleState"); }
         if (IsVkPlay(profile, paths) && AddVkPlayRules(profile, paths, log)) { confirmed.Add("VKPlay"); }
         if (IsFourGame(profile, paths) && AddFourGameRules(profile, paths, log)) { confirmed.Add("4game"); }
@@ -1836,41 +1838,6 @@ public static partial class AutoPortableBuilder
         });
 
         log("Wargaming Game Center: ссылки (лаунчер + ProgramData/AppData Wargaming.net) и запуск через Run.bat.");
-        return true;
-    }
-
-    // Lesta Game Center (Мир танков/кораблей/Blitz) — RU-форк Wargaming GC. Запуск lgc.exe.
-    private static bool AddLestaRules(AppProfile profile, IReadOnlyCollection<string> paths, Action<string> log)
-    {
-        var lgcExe = FindNamedExe(profile, paths, "lgc.exe",
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Lesta", "GameCenter"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Lesta", "GameCenter"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Lesta Games", "GameCenter"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Lesta Games", "GameCenter")
-        ]);
-
-        if (string.IsNullOrWhiteSpace(lgcExe))
-        {
-            return false;
-        }
-
-        var lgcRoot = Path.GetDirectoryName(lgcExe) ?? "";
-        AddKnownDirectoryLink(profile, lgcRoot, log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lesta"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lesta Games"), log);
-        AddKnownDirectoryLink(profile, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Lesta"), log);
-
-        profile.Batches.Add(new BatchRule
-        {
-            Name = "Lesta Game Center",
-            Path = @"{portableRoot}\Run.bat",
-            TargetExe = lgcExe,
-            Arguments = "%*",
-            WorkingDirectory = lgcRoot
-        });
-
-        log("Lesta Game Center: ссылки (лаунчер + ProgramData/AppData Lesta) и запуск через Run.bat.");
         return true;
     }
 
@@ -3410,16 +3377,6 @@ exit /b 0
                                          link.Target.Contains("Wargaming.net", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsLesta(AppProfile profile, IEnumerable<string> paths)
-    {
-        return profile.Name.Contains("Lesta", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Мир танков", StringComparison.OrdinalIgnoreCase)
-            || profile.Name.Contains("Мир кораблей", StringComparison.OrdinalIgnoreCase)
-            || paths.Any(path => path.Contains("Lesta", StringComparison.OrdinalIgnoreCase))
-            || profile.Links.Any(link => link.Source.Contains("Lesta", StringComparison.OrdinalIgnoreCase) ||
-                                         link.Target.Contains("Lesta", StringComparison.OrdinalIgnoreCase));
-    }
-
     private static bool IsBattleState(AppProfile profile, IEnumerable<string> paths)
     {
         return profile.Name.Contains("Battlestate", StringComparison.OrdinalIgnoreCase)
@@ -3616,13 +3573,37 @@ exit /b 0
     // «reg export» пишет многострочные строковые значения так, что «reg import» их не
     // читает: ветка восстанавливается, а значение становится пустым — молча, с кодом 0.
     // Переписываем такие значения в hex(1) сразу после экспорта, пока файл ещё наш.
-    private static void NormalizeExport(string regFilePath, Action<string> log)
+    private static void NormalizeExport(string regFilePath, AppProfile profile, Action<string> log)
     {
+        // Программа, запущенная из папки пакета, записала в реестр её (Majestic: протокол majesticrp://
+        // на D:\…). На ПК с другой буквой диска это вело бы в пустоту, а путь Windows работает везде.
+        var text = File.ReadAllText(regFilePath);
+        var windows = RegistryExportFix.ShareUserPaths(ToWindowsPaths(text, profile), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        if (!string.Equals(text, windows, StringComparison.Ordinal))
+        {
+            File.WriteAllText(regFilePath, windows, System.Text.Encoding.Unicode);
+        }
+
         var fixedValues = RegistryExportFix.NormalizeMultilineValues(regFilePath);
         if (fixedValues > 0)
         {
             log($"  многострочных значений переписано в hex: {fixedValues} (иначе не восстановились бы)");
         }
+    }
+
+    // Пути внутри пакета → пути Windows, на которых стоят ссылки. В .reg косая черта удвоена.
+    internal static string ToWindowsPaths(string regText, AppProfile profile)
+    {
+        foreach (var link in profile.AllLinks().OrderByDescending(l => l.Target.Length))
+        {
+            var target = Path.GetFullPath(PathTokens.Expand(link.Target, profile)).TrimEnd('\\').Replace("\\", "\\\\");
+            var source = Path.GetFullPath(PathTokens.Expand(link.Source, profile)).TrimEnd('\\').Replace("\\", "\\\\");
+            // Дальше — черта или конец значения: «…\App» не должно задеть «…\App2».
+            regText = System.Text.RegularExpressions.Regex.Replace(regText, System.Text.RegularExpressions.Regex.Escape(target) + @"(?=\\|""|,)",
+                _ => source, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
+        return regText;
     }
 
     // Папки, которые лаунчер создаёт и наполняет при первом запуске; правила берут их в пакет
@@ -3967,20 +3948,7 @@ exit /b 0
             }
         }
 
-        if (confirmed.Contains("Lesta"))
-        {
-            foreach (var key in new[]
-            {
-                @"HKEY_CURRENT_USER\SOFTWARE\Lesta",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Lesta",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Lesta",
-                @"HKEY_CURRENT_USER\SOFTWARE\Lesta.ru",
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Lesta.ru"
-            })
-            {
-                ExportRegistryKey(profile, portableRoot, key, log);
-            }
-        }
+        ExportRecipeRegistry("lesta", profile, confirmed, portableRoot, log);
 
         if (confirmed.Contains("BattleState"))
         {
@@ -4040,7 +4008,7 @@ exit /b 0
         var filePath = Path.Combine(registryRoot, fileName);
         if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
         {
-            NormalizeExport(filePath, log);
+            NormalizeExport(filePath, profile, log);
             if (!PackageTrust.KeepExport(filePath, key, log))
             {
                 return;
@@ -5191,11 +5159,19 @@ exit /b 0
     internal static string? FindBestLauncher(IEnumerable<string> roots, IReadOnlyCollection<string> tokens, Action<string> log)
     {
         var candidates = new List<(string Path, int Score)>();
+        // Ярлык в меню «Пуск» — слова самой программы о том, что запускать. Живой случай: у GOG Galaxy
+        // имя «GOG Galaxy Notifications Renderer.exe» похоже на программу больше, чем GalaxyClient.exe.
+        var shortcuts = StartMenuTargets();
         foreach (var root in roots.Where(Directory.Exists))
         {
             foreach (var exe in SafeEnumerateExe(root).Take(5000))
             {
                 var score = ScoreLauncher(exe, tokens, root);
+                if (score > 0 && shortcuts.Contains(exe))
+                {
+                    score += 200;
+                }
+
                 if (score > 0)
                 {
                     candidates.Add((exe, score));
@@ -5214,6 +5190,46 @@ exit /b 0
         }
 
         return best.Path;
+    }
+
+    // Каждый раз заново: мастер спрашивает сразу после установки, вчерашний список не годится.
+    private static HashSet<string> StartMenuTargets()
+    {
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (Type.GetTypeFromProgID("WScript.Shell") is not { } type || Activator.CreateInstance(type) is not { } instance)
+            {
+                return targets;
+            }
+
+            dynamic shell = instance;
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+            foreach (var menu in new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs }
+                         .Select(Environment.GetFolderPath).Where(Directory.Exists))
+            {
+                foreach (var file in Directory.EnumerateFiles(menu, "*.lnk", options).Take(2000))
+                {
+                    try
+                    {
+                        if (shell.CreateShortcut(file).TargetPath is string { Length: > 0 } target)
+                        {
+                            targets.Add(target);
+                        }
+                    }
+                    catch
+                    {
+                        // битый ярлык — подсказкой меньше
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // нет COM или меню — остаётся счёт по имени и размеру
+        }
+
+        return targets;
     }
 
     internal static IEnumerable<string> SafeEnumerateExe(string root)
@@ -5499,8 +5515,11 @@ exit /b 0
         // Засеваем уже записанным: ветки из профиля-файла экспортируются раньше, и чистка
         // устаревших удаляла их сразу после создания.
         var writtenFiles = profile.RegistryFiles.Select(f => Path.GetFileName(f)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Вместе с физическими путями пакета: EVE и Majestic, запущенные через ссылку, пишут в реестр D:\…\Data\….
+        var folders = RollbackDrill.ProgramRoots(profile, portableRoot);
         var keys = RegistryCandidateKeys(tokens)
-            .Concat(SearchRegistryKeys(tokens, log))
+            .Concat(SearchRegistryKeys(tokens, log).Where(key => IsOwnedInSystemBranch(key, folders, WindowsRegistryView.Instance)))
+            .Concat(ProgramFootprint.ProtocolKeys(WindowsRegistryView.Instance, folders))
             .Concat(UninstallRegistryKeys(tokens))
             .GroupBy(NormalizeRegistryKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -5520,7 +5539,7 @@ exit /b 0
             var filePath = Path.Combine(registryRoot, fileName);
             if (ProcessReturnsZero(RegExePath, $"export \"{key}\" \"{filePath}\" /y"))
             {
-                NormalizeExport(filePath, log);
+                NormalizeExport(filePath, profile, log);
                 if (!PackageTrust.KeepExport(filePath, key, log))
                 {
                     continue;
@@ -5667,6 +5686,52 @@ exit /b 0
 
             start = idx + 1;
         }
+    }
+
+    // Software\Microsoft и Software\Classes — ветки Windows: похожего имени там мало, ключ должен
+    // вести в папку программы. Живой случай: Notepad++ по слову «Notepad» забирал настройки
+    // виндового Блокнота (Microsoft\Notepad, Classes\ms-notepad).
+    internal static bool IsOwnedInSystemBranch(string key, IReadOnlyList<string> programFolders, IRegistryView registry)
+    {
+        var parts = NormalizeRegistryKey(key).Split('\\').SkipWhile(p => !p.Equals("SOFTWARE", StringComparison.OrdinalIgnoreCase)).Skip(1)
+            .SkipWhile(p => p.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (parts.Count < 2 || !(parts[0].Equals("Microsoft", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("Classes", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return ProgramFootprint.PointsInto(registry, key, programFolders, depth: 4) is not null
+               || parts[0].Equals("Classes", StringComparison.OrdinalIgnoreCase) && ClassLeadsToProgram(parts[1], programFolders, registry, hops: 3);
+    }
+
+    // Класс может вести в программу через другой класс: расширение .WinMerge → WinMerge.Project.File,
+    // Loader → CurVer → Loader.1 → CLSID {…} → InprocServer32. Сам по себе он пути не содержит.
+    private static bool ClassLeadsToProgram(string name, IReadOnlyList<string> programFolders, IRegistryView registry, int hops)
+    {
+        if (hops == 0 || name.Length == 0 || name.Contains('\\'))
+        {
+            return false;
+        }
+
+        string[] roots = [@"HKEY_CURRENT_USER\SOFTWARE\Classes\", @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\"];
+        foreach (var root in roots)
+        {
+            var next = new[] { registry.Value(root + name, ""), registry.Value(root + name + @"\CurVer", "") }.OfType<string>().Where(n => n.Length > 0 && !n.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (next.Any(n => roots.Any(r => ProgramFootprint.PointsInto(registry, r + n, programFolders, depth: 4) is not null)
+                              || ClassLeadsToProgram(n, programFolders, registry, hops - 1)))
+            {
+                return true;
+            }
+
+            if (registry.Value(root + name + @"\CLSID", "") is string clsid && clsid.StartsWith('{')
+                && roots.SelectMany(r => new[] { r + @"CLSID\" + clsid, r + @"WOW6432Node\CLSID\" + clsid })
+                    .Any(k => ProgramFootprint.PointsInto(registry, k, programFolders, depth: 2) is not null))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> SearchRegistryKeys(IReadOnlyCollection<string> tokens, Action<string> log)

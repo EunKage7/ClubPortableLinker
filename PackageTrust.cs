@@ -263,7 +263,9 @@ public static class PackageTrust
                 builder.Append(' ');
             }
 
-            builder.Append("/c:\"").Append(fragment).Append('"');
+            // «\.» findstr даже с /l читает как просто «.»: «\.com]» ловил [HKLM\SOFTWARE\GOG.com],
+            // и GOG Galaxy на чистом ПК оставался без своих веток. Удвоенная черта — это одна черта.
+            builder.Append("/c:\"").Append(fragment.Replace("\\", "\\\\")).Append('"');
         }
 
         return builder.ToString();

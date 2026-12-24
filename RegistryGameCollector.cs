@@ -1002,7 +1002,6 @@ public static partial class RegistryGameCollector
         (["SOFTWARE\\GOG.com"], ["GOG"]),
         (["SOFTWARE\\Rockstar Games"], ["Rockstar"]),
         (["SOFTWARE\\Wargaming.net"], ["Wargaming"]),
-        (["SOFTWARE\\Lesta"], ["Lesta"]),
         (["SOFTWARE\\Battlestate Games"], ["Battlestate", "BattleState", "Tarkov"]),
         (["SOFTWARE\\Mail.Ru", "SOFTWARE\\VK Play", "SOFTWARE\\VKPlay"], ["VK Play", "VKPlay"]),
         (["SOFTWARE\\Innova", "SOFTWARE\\4game"], ["4game", "Innova"]),

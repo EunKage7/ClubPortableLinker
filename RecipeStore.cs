@@ -372,11 +372,11 @@ public static class RecipeStore
     // свой протокол (Classes\<схема>: roblox-player, discord), своя запись «Установка и удаление»
     // и свой App Paths\<exe>. Обработчики типов файлов (exefile, *, Directory…) — никогда: это
     // перехват запуска чего угодно (PackageTrust их тоже режет при экспорте).
-    private static readonly string[] SystemClasses =
+    internal static readonly string[] SystemClasses =
     [
         "*", "CLSID", "Interface", "TypeLib", "AppID", "Directory", "Folder", "Drive", "AllFilesystemObjects",
         "DesktopBackground", "exefile", "batfile", "cmdfile", "comfile", "piffile", "scrfile", "htafile", "lnkfile",
-        "http", "https", "ftp", "file", "mailto", "ms-settings", "Applications", "SystemFileAssociations", "Unknown"
+        "http", "https", "ftp", "file", "mailto", "magnet", "ms-settings", "Applications", "SystemFileAssociations", "Unknown"
     ];
 
     internal static bool IsNarrowSystemEntry(string[] parts)

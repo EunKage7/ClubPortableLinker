@@ -496,7 +496,9 @@ public static class ProgramFootprint
                 foreach (var product in products)
                 {
                     var productKey = vendorKey + "\\" + product;
-                    if (AutoPortableBuilder.MatchesTokens(product, tokens))
+                    // У чужого издателя одного слова из имени мало: War Thunder и Activision\…Cold War.
+                    if (AutoPortableBuilder.MatchesTokens(product, tokens)
+                        && (isVendor || AutoPortableBuilder.IsNamedAs(product, report.Product, Path.GetFileName(report.MainFolder))))
                     {
                         AddKey(report, productKey, isVendor ? $"ветка издателя «{vendor}» → «{product}»" : "ветка названа по программе");
                         matched = true;
@@ -589,27 +591,41 @@ public static class ProgramFootprint
 
     private static void FindProtocols(FootprintReport report, IReadOnlyList<string> needles, IFootprintHost host)
     {
+        foreach (var key in ProtocolKeys(host.Registry, needles))
+        {
+            report.Protocols.Add(new FootprintFinding("protocol", key, $"ссылки {Path.GetFileName(key)}:// открывают программу"));
+        }
+    }
+
+    // Протоколы, команда которых запускает exe из папок программы. По имени их искать нельзя:
+    // у EA это link2ea, origin2, epic2ea — и пакет EA уходил без них, игры EA из Steam и Epic не открывались бы.
+    internal static IEnumerable<string> ProtocolKeys(IRegistryView registry, IReadOnlyList<string> needles)
+    {
+        if (needles.Count == 0)
+        {
+            yield break;
+        }
+
         foreach (var classes in new[] { @"HKEY_CURRENT_USER\SOFTWARE\Classes", @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes" })
         {
-            foreach (var scheme in host.Registry.SubKeyNames(classes))
+            foreach (var scheme in registry.SubKeyNames(classes))
             {
                 // Расширения (.txt), CLSID, интерфейсы — не протоколы; отсекаем дёшево, до чтения значений.
-                if (scheme.StartsWith('.') || scheme.StartsWith('{') || scheme.Contains('.') ||
-                    scheme.Equals("CLSID", StringComparison.OrdinalIgnoreCase) || scheme.Length > 40)
+                // discord-<число> — статус в Discord: игра регистрирует его сама при каждом запуске.
+                if (scheme.StartsWith('.') || scheme.StartsWith('{') || scheme.Equals("CLSID", StringComparison.OrdinalIgnoreCase) || scheme.Length > 40
+                    || scheme.StartsWith("discord-", StringComparison.OrdinalIgnoreCase)
+                    // http, mailto, magnet — выбор пользователя, а не свойство программы.
+                    || RecipeStore.SystemClasses.Contains(scheme, StringComparer.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
                 var key = classes + "\\" + scheme;
-                if (host.Registry.Value(key, "URL Protocol") is null)
+                if (registry.Value(key, "URL Protocol") is not null
+                    && registry.Value(key + @"\shell\open\command", "") is string command
+                    && ExtractPath(command) is { } exe && needles.Any(n => IsUnder(exe, n)))
                 {
-                    continue;
-                }
-
-                if (host.Registry.Value(key + @"\shell\open\command", "") is string command &&
-                    ExtractPath(command) is { } exe && needles.Any(n => IsUnder(exe, n)))
-                {
-                    report.Protocols.Add(new FootprintFinding("protocol", key, $"ссылки {scheme}:// открывают программу"));
+                    yield return key;
                 }
             }
         }
@@ -1153,6 +1169,12 @@ public static class ProgramFootprint
         }
 
         candidate = candidate.Replace('/', '\\').Trim();
+        // «\\?\C:\…» — тот же путь в длинной записи: так заводит службу GOG Galaxy (GalaxyClientService).
+        if (candidate.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            candidate = candidate[4..];
+        }
+
         return Regex.IsMatch(candidate, @"^[A-Za-z]:\\") ? Norm(candidate) : null;
     }
 

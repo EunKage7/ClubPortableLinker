@@ -392,6 +392,53 @@ public static partial class Cli
                 return OrphanLinks.Adopt(orphanFolder, args.Contains("--apply", StringComparer.OrdinalIgnoreCase), output.WriteLine) == 2 ? 2 : 0;
             }
 
+            // Кнопка «Починить» из окна: без --apply показывает, что вылечит; код 2 = осталось что чинить.
+            // Чужую папку из пакета сама не выселяет: на C: её может стереть откат.
+            if (args.Contains("--fix-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var fixFolder = ValueAfter(args, "--package")
+                    ?? throw new InvalidOperationException("Не указан --package для --fix-package.");
+                var fixRoot = ConfigStore.ResolvePortableRoot(fixFolder);
+                var found = PackageVerifier.Verify(fixRoot);
+                if (found.Issues.Any(i => i.Code == "integrity_mismatch"))
+                {
+                    output.WriteLine("Файлы пакета меняли мимо линкера. Сначала проверь их и подтверди (--reseal), потом чини.");
+                    return 2;
+                }
+
+                var fixable = found.Issues.Where(i => PackageSelfFix.CanFix(i.Code)).ToList();
+                foreach (var issue in fixable)
+                {
+                    output.WriteLine($"  {issue.Code}: {issue.Message}");
+                }
+
+                foreach (var line in PackageSelfFix.ProtocolPreview(fixRoot))
+                {
+                    output.WriteLine("  добавлю " + line);
+                }
+
+                if (fixable.Count == 0)
+                {
+                    output.WriteLine("Чинить нечего.");
+                    return 0;
+                }
+
+                if (!args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+                {
+                    output.WriteLine("Это просмотр. Починить: добавь --apply.");
+                    return 2;
+                }
+
+                foreach (var fix in PackageSelfFix.FixVerify(new SelfFixContext(fixRoot, "", null), found, output.WriteLine))
+                {
+                    output.WriteLine("Починил: " + fix);
+                }
+
+                var left = PackageVerifier.Verify(fixRoot).Issues.Where(i => PackageSelfFix.CanFix(i.Code)).ToList();
+                output.WriteLine(left.Count == 0 ? "Готово, находок больше нет." : "Осталось: " + string.Join(", ", left.Select(i => i.Code).Distinct()));
+                return left.Count == 0 ? 0 : 2;
+            }
+
             // Починить запускатели, указывающие в версионную папку (patch\13225, 1.2.3).
             // Без --apply только показывает; код 2 = есть что чинить.
             if (args.Contains("--refresh-launcher", StringComparer.OrdinalIgnoreCase))
@@ -1333,7 +1380,7 @@ public static partial class Cli
     private static readonly HashSet<string> KnownFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--help", "--init", "--auto-folder", "--apply-package", "--verify-package",
-        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
+        "--export-zip", "--restore-package", "--diff-package", "--clean-package", "--harden-package", "--fix-package", "--client-up-install", "--client-up-remove", "--refresh-launcher", "--relayout", "--refresh-profile", "--adopt-orphans",
         "--profiles", "--check-recipes", "--accept-launcher", "--prune", "--export-profile", "--audit-ready", "--history", "--reg-snapshot", "--reg-capture", "--fs-snapshot", "--capture-delta", "--build-from-snapshot",
         "--scan-games", "--sync-games", "--list-games", "--serve", "--watch", "--watch-install", "--watch-remove", "--unharden-package", "--harden", "--roots", "--no-capture", "--report", "--reseal",
         "--preview", "--plan",
@@ -1665,6 +1712,7 @@ public static partial class Cli
         output.WriteLine("  ClubPortableLinker.exe --serve --harden             (заодно закрыть открытые пакеты от записи; иначе решает переключатель в «Обслуживании»)");
         output.WriteLine("  ClubPortableLinker.exe --watch                      (быстрый обход: заметить и поправить; его зовёт задача планировщика)");
         output.WriteLine("  ClubPortableLinker.exe --watch-install              (следить в фоне раз в час; выключить: --watch-remove)");
+        output.WriteLine(@"  ClubPortableLinker.exe --fix-package --package ""D:\Programs\EA"" --apply   (то же, что кнопка «Починить»; без --apply только показывает)");
         output.WriteLine(@"  ClubPortableLinker.exe --unharden-package --package ""D:\Programs\Steam""   (вернуть права, какими были до закрытия)");
         output.WriteLine("  код 2 = есть проблемы, конфликты путей или игры, которых клиент не увидит");
         output.WriteLine();
