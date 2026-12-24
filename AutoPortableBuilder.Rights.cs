@@ -241,9 +241,12 @@ public static partial class AutoPortableBuilder
 
         var script = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, ServicesPreRunFile);
         var text = File.Exists(script) ? File.ReadAllText(script) : "";
+        // Пакет здесь может быть не подключён: тогда живой службы нет, но в его скрипте она записана.
+        var services = FindProgramServices(profile);
+        AddFromPreviousScript(profile, script, services);
         return
         [
-            .. FindProgramServices(profile)
+            .. services
                 .Where(s => UserRightsFor(profile, s).Length > 0
                             && ForeignSoftware.OwnerOfService(profile.Name, s.Name, s.DisplayName, s.ImagePath) is null
                             && !text.Contains($"sc sdset \"{s.Name}\"", StringComparison.OrdinalIgnoreCase))

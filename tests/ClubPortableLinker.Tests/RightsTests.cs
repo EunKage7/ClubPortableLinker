@@ -206,6 +206,30 @@ public class RightsTests
         }
     }
 
+    // Старый пакет Epic на ПК, где он не подключён: живой службы нет, но она записана в скрипте пакета без прав.
+    // «Починить» говорило «Готово», а Epic у игрока дальше обновлялся по кругу.
+    [Fact]
+    public void Missing_service_rights_are_seen_even_when_the_package_is_not_linked_here()
+    {
+        var dir = Directory.CreateTempSubdirectory("cpl-unlinked-").FullName;
+        try
+        {
+            var (profile, script, windows) = Unlinked(dir);
+            profile.Name = "Epic";
+            File.WriteAllLines(script, [AutoPortableBuilder.ServiceCreateLine(Service("EpicGamesUpdater", "\"" + Path.Combine(windows, "s.exe") + "\""))]);
+
+            Assert.Equal(["служба EpicGamesUpdater"], AutoPortableBuilder.MissingRights(profile, dir));
+            AutoPortableBuilder.WriteServicesPreRun(profile, dir, _ => { });
+
+            Assert.Contains("sc sdset \"EpicGamesUpdater\"", File.ReadAllText(script));
+            Assert.Empty(AutoPortableBuilder.MissingRights(profile, dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     // Скрипт лежит на игровом диске и исполняется под админом: подправленное в нём не должно закрепиться.
     [Fact]
     public void Tampered_script_does_not_survive_the_rebuild()
