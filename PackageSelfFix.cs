@@ -328,6 +328,13 @@ public static class PackageSelfFix
     public static IReadOnlyList<string> Explain(DrillResult drill)
     {
         var advice = new List<string>();
+        // Run.bat сам назвал причину — антивирус тут ни при чём, и повтор не поможет.
+        if (drill.Checks.Any(c => !c.Ok && c.Code == "complaints" && c.Detail.Contains("НЕ импортирован", StringComparison.Ordinal)))
+        {
+            advice.Add(@"Run.bat не пропустил ветку реестра программы: посчитал её опасной. Какую — видно в файле .portable\Logs\run.log в папке пакета. Открой «Обслуживание» и проверь этот пакет.");
+            return advice;
+        }
+
         foreach (var code in drill.Checks.Where(c => !c.Ok).Select(c => c.Code).Distinct())
         {
             advice.Add(code switch

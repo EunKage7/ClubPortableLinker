@@ -1594,7 +1594,7 @@ public static class PortableEngine
             // отдельные программы («'Where-Object{$ip.StartsWith' is not recognized»),
             // а Stop.bat при этом продолжает работать и рапортует «Готово». Кавычки вокруг
             // ImagePath снимаем через [char]34. Тот же запрет на «%», что и ниже.
-            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip){ $ip=$ip.Trim([char]34); $svc=$_.PSChildName; if(@($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue } } }\"")
+            .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip){ $ip=$ip.Trim([char]34).Replace('\\\\?\\',''); $svc=$_.PSChildName; if(@($m | Where-Object{$ip.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0){ Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue } } }\"")
             // StartsWith вместо -like: в -like символы «[» и «]» — метасимволы wildcard, и
             // пакет в папке вида «D:\Games\Fallout [GOTY]» не матчил НИ ОДИН процесс —
             // Stop.bat писал «Готово», не закрыв ничего, а следующий apply падал на

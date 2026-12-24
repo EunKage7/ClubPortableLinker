@@ -1169,6 +1169,12 @@ public static class ProgramFootprint
         }
 
         candidate = candidate.Replace('/', '\\').Trim();
+        // «\\?\C:\…» — тот же путь в длинной записи: так заводит службу GOG Galaxy (GalaxyClientService).
+        if (candidate.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            candidate = candidate[4..];
+        }
+
         return Regex.IsMatch(candidate, @"^[A-Za-z]:\\") ? Norm(candidate) : null;
     }
 

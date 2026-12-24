@@ -243,6 +243,14 @@ public sealed class SelfFixTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Long_form_service_path_is_the_same_path()
+    {
+        const string raw = "\"\\\\?\\C:\\Program Files\\Zorblax\\s.exe\"";
+        Assert.Equal(Main + @"\s.exe", ProgramFootprint.ExtractPath(raw));
+        Assert.Equal(Main + @"\s.exe", RollbackDrill.NormalizeImagePath(raw));
+    }
+
     // ---------- какие ветки брать ----------
 
     [Theory]

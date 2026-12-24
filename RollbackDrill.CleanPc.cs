@@ -112,10 +112,8 @@ public static partial class RollbackDrill
     internal static string NormalizeImagePath(string raw)
     {
         var value = Environment.ExpandEnvironmentVariables(raw.Trim());
-        if (value.StartsWith(@"\??\", StringComparison.Ordinal))
-        {
-            value = value[4..];
-        }
+        // \??\C:\… и "\\?\C:\…" (GOG Galaxy) — тот же путь в служебной записи.
+        value = Regex.Replace(value, """^("?)\\(?:\\\?|\?\?)\\""", "$1");
 
         if (value.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase))
         {
