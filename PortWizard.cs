@@ -319,6 +319,12 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             }
 
             text = $"установленная программа «{_state.Name}»: {_state.MainFolder}";
+            // Указали папку глубже — в пакет уедет вся программа, и об этом надо сказать до переноса.
+            if (Directory.Exists(source) && !string.Equals(Path.GetFullPath(source).TrimEnd('\\'), _state.MainFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                text += $" (беру её целиком, а не только «{Path.GetFileName(source.TrimEnd('\\'))}»)";
+            }
+
             if (backend.ExistingPackageFor(_state.MainFolder) is { } existing)
             {
                 _state.PackageFolder = existing;
