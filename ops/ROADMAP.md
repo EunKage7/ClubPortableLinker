@@ -2255,5 +2255,7 @@ autotest запускать с -WorkRoot в ProgramData или TEMP: с рабо
 - С D: `lgc.exe` даёт ту же ошибку 8015, поэтому `FromWindowsPath`.
 - `game_info.xml` общий у Lesta и Wargaming: игры Lesta считались играми WGC. Различает издатель
   внутри файла (`Games.OnDisk.MarkerContains`).
+- Полный пакет собран в `D:\Programs\Lesta` и прошёл `--verify-package` и `--rollback-drill --clean-pc`:
+  окно открылось, Tanks Blitz видна, кнопка «Играть» есть. Потом возвращено `--restore-package`.
 - Не закрыто: запись игры в preferences.xml линкер ещё не делает (Games.Write с File), поэтому пока
   обоим лаунчерам нужен полный пакет.

@@ -51,9 +51,14 @@
         "Date": "2026-12-24",
         "What": "lgc.exe, запущенный по пути D:, показывает ошибку 8015; тот же exe через ссылку C:\\ProgramData\\Lesta открывается",
         "How": "junction на копию на D:, с ветками Classes\\lgc и Uninstall и без них"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "полный пакет переживает репетицию чистого ПК: Tanks Blitz видна, кнопка «Играть» есть",
+        "How": "--auto-folder в D:\\Programs\\Lesta, --verify-package до и после запуска, --rollback-drill --clean-pc, снимок окна, потом --restore-package"
       }
     ],
-    "ToVerify": "Полный пакет: сборка и --rollback-drill --clean-pc. Вписывание working_dir самим линкером: Games.Write с File пока не исполняется."
+    "ToVerify": "Вписывание working_dir самим линкером: Games.Write с File пока не исполняется."
   },
   "Detect": {
     "Match": [
