@@ -295,7 +295,7 @@ public sealed class MaintenanceView : UserControl
     // путь с резолвером в Run.bat проверка помечает info, он уже переживает обновление.
     private static readonly HashSet<string> CountedCodes =
     [
-        "link_foreign_program", "registry_foreign_key", "service_foreign", "registry_forbidden_key", "package_acl_weak",
+        "link_foreign_program", "registry_foreign_key", "service_foreign", "registry_forbidden_key", "package_acl_weak", "package_kept_open",
         "launcher_versioned_path", "layout_legacy", "launcher_updated", "game_files_missing", "game_path_wrong_drive"
     ];
 
@@ -495,7 +495,7 @@ public sealed class MaintenanceView : UserControl
         if (IsSuperseded(item)) return Fix.RetireStub;
         if (IsEmptyPackage(item)) return Fix.None;
         if (FindingsFor(item, IsForeign).Count > 0) return Fix.CleanForeign;
-        if (FindingsFor(item, f => f.Issue.Code == "package_acl_weak").Count > 0) return Fix.Harden;
+        if (FindingsFor(item, f => f.Issue.Code is "package_acl_weak" or "package_kept_open").Count > 0) return Fix.Harden;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_versioned_path").Count > 0) return Fix.RefreshLaunchers;
         if (FindingsFor(item, IsGame).Count > 0) return Fix.TidyGames;
         if (FindingsFor(item, f => f.Issue.Code == "launcher_updated").Count > 0) return Fix.AcceptLauncher;

@@ -475,7 +475,13 @@ public static partial class Cli
 
                 if (fixable.Count == 0)
                 {
-                    output.WriteLine("Чинить нечего.");
+                    var rest = found.Issues.Where(i => i.Severity is "error" or "warning").ToList();
+                    output.WriteLine(rest.Count == 0 ? "Чинить нечего." : "Сам починить это не могу:");
+                    foreach (var issue in rest)
+                    {
+                        output.WriteLine($"  {issue.Code}: {issue.Message}");
+                    }
+
                     return 0;
                 }
 

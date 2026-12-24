@@ -568,10 +568,14 @@ public static class PackageVerifier
             if (weak.Count > 0)
             {
                 var first = weak[0];
-                issues.Add(Warning(
+                // Человек сам нажал «Открыть обратно»: говорим об этом, но «Починить» не перечит ему.
+                issues.Add(PackageWatchState.Load(portableRoot).KeepOpen ? Warning(
+                    "package_kept_open",
+                    "Пакет открыт на запись обычным пользователям: его открыли вручную («Открыть обратно»). Закрыть снова: --harden-package --apply или «Исправить» в «Обслуживании».",
+                    first.Path) : Warning(
                     "package_acl_weak",
                     first.What == PackageAcl.WipedText ? $"Права: {first.What}. Починить: --harden-package --apply или «Исправить» в «Обслуживании»." :
-                    $"Обычные пользователи могут менять пакет: {first.What} открыта на запись ({first.Who})" +
+                    $"Обычные пользователи могут менять пакет. Открыто на запись: {first.What} ({first.Who})" +
                     (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
                     ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",
                     first.Path));

@@ -288,6 +288,28 @@ public sealed class PackageWatchTests : IDisposable
         Assert.NotEmpty(PackageAcl.FindWeakSpots(_root, Load()));
     }
 
+    // 25.12.2026: проверка предупреждала об открытой папке служб, а «Починить» писала «Чинить нечего».
+    [Fact]
+    public void Repair_closes_an_open_package_but_not_the_one_a_human_opened()
+    {
+        if (!IsAdmin()) return;
+        BuildPackage();
+        Open(_root);
+        IReadOnlyList<string> Repair() => PackageSelfFix.FixVerify(new SelfFixContext(_root, "", null), PackageVerifier.Verify(_root), _ => { });
+        Assert.Contains(PackageVerifier.Verify(_root).Issues, i => i.Code == "package_acl_weak");
+
+        Assert.Contains("закрыл служебные файлы пакета от записи", Repair());
+        Assert.Empty(PackageAcl.FindWeakSpots(_root, Load()));
+        Assert.DoesNotContain(PackageVerifier.Verify(_root).Issues, i => i.Code == "package_acl_weak");
+
+        Assert.True(PackageAcl.Reopen(_root, _ => { }));
+        var kept = Assert.Single(PackageVerifier.Verify(_root).Issues, i => i.Code.StartsWith("package_", StringComparison.Ordinal));
+        Assert.Equal("package_kept_open", kept.Code);
+        Assert.False(PackageSelfFix.CanFix(kept.Code));
+        Repair();
+        Assert.NotEmpty(PackageAcl.FindWeakSpots(_root, Load()));
+    }
+
     [Fact]
     public void Reopen_does_not_follow_a_planted_link()
     {

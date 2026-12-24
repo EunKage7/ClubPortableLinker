@@ -103,7 +103,10 @@ public class ShellTests
 
     [Theory]
     [InlineData("", PackageState.Ok, "none")]
-    [InlineData("warning:link_orphan", PackageState.Ok, "none")]
+    [InlineData("warning:link_orphan", PackageState.Ok, "heal")]
+    [InlineData("warning:package_acl_weak", PackageState.Ok, "heal")]            // Epic открыл папку служб, а кнопка писала «пакет исправен»
+    [InlineData("warning:rights_missing warning:batch_outdated", PackageState.Ok, "heal")]
+    [InlineData("warning:package_kept_open", PackageState.Ok, "none")]          // открыл сам человек
     [InlineData("warning:batch_outdated", PackageState.Ok, "batches")]
     [InlineData("pending:link_not_applied warning:batch_outdated", PackageState.NotApplied, "links")]   // после отката
     [InlineData("pending:package_empty pending:link_not_applied", PackageState.NotApplied, "manual")]        // подключать нечего

@@ -28,7 +28,7 @@ public static class PackageSelfFix
     // Находки, которые FixVerify лечит сам. По этому же списку кнопка «Починить» решает, звать ли его.
     public static bool CanFix(string code) => code is "link_orphan" or "link_foreign_program" or "registry_foreign_key"
         or "registry_forbidden_key" or "registry_multiline_value" or "service_foreign" or "launcher_missing" or "batch_missing" or "batch_outdated" or "batch_user_paths" or "protocol_missing"
-        or "com_missing" or "rights_missing" or "settings_outside";
+        or "com_missing" or "rights_missing" or "settings_outside" or "package_acl_weak";
 
     // detachForeign: чужая папка уезжает из пакета обратно на C:, а там её может стереть откат. Поэтому
     // только после явного «да» оператора (кнопка «Починить»), мастер сам этого не делает.
@@ -90,8 +90,16 @@ public static class PackageSelfFix
             }
         }
 
+        // До прав служб: служба, чей файл открыт всем, своих прав не получит. Спрашивать настройку
+        // «Закрывать пакеты от записи» не надо: она про фоновое слежение, а здесь человек уже сказал «да».
+        var closed = false;
+        if (Has("package_acl_weak"))
+        {
+            Try(context, "acl", fixes, log, "закрыл служебные файлы пакета от записи", () => closed = Close(context.PackageFolder, log));
+        }
+
         // После веток реестра: права раздаются тем, что уже в пакете.
-        if (Has("rights_missing", "com_missing"))
+        if (Has("rights_missing", "com_missing") || (closed && RightsMissing(context.PackageFolder)))
         {
             Try(context, "rights", fixes, log, "пакет теперь возвращает права служб и веток реестра",
                 () => Edit(context, log, (root, profile) => AutoPortableBuilder.WriteServicesPreRun(profile, root, log) > 0));
@@ -317,6 +325,24 @@ public static class PackageSelfFix
             // Лечение не должно ронять мастер: пакет собран, итог всё равно честно покажет репетиция.
             log($"Починка «{key}» не удалась: {ex.Message}");
         }
+    }
+
+    private static bool Close(string packageFolder, Action<string> log)
+    {
+        if (!PortableEngine.IsAdministrator())
+        {
+            log("Закрыть пакет от записи может только администратор: запусти линкер от имени администратора.");
+            return false;
+        }
+
+        var root = ConfigStore.ResolvePortableRoot(packageFolder);
+        return PackageAcl.Harden(root, ConfigStore.Load(root).Profiles[0], log);
+    }
+
+    private static bool RightsMissing(string packageFolder)
+    {
+        var root = ConfigStore.ResolvePortableRoot(packageFolder);
+        return AutoPortableBuilder.MissingRights(ConfigStore.Load(root).Profiles[0], root).Count > 0;
     }
 
     // Правка манифеста и его .reg: сохранить, пересобрать Run.bat, обновить контрольные суммы.

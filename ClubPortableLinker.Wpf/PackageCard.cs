@@ -513,6 +513,8 @@ public sealed class PackageCard : UserControl
             case "links" when !IsAdmin: Say(NeedAdmin); break;
             case "links": await ExecuteAsync(OperationMode.Links); break;
             case "batches": await ExecuteAsync(OperationMode.Batches); break;
+            case "none" when report.Issues.Any(i => i.Severity.Equals("warning", StringComparison.OrdinalIgnoreCase)):
+                Say("⚠ Сам чинить нечего, но предупреждения остались: что с ними делать, написано в «Результате проверки»."); break;
             case "none": Say("✔ Чинить нечего: пакет исправен."); break;
             default: Say("⚠ Одной кнопкой это не чинится. Причины — в «Результате проверки», остальные починки — на вкладке «Все действия»."); break;
         }
@@ -554,7 +556,9 @@ public sealed class PackageCard : UserControl
 
         if (Has("integrity_mismatch")) return "reseal";
         if (Has("link_target_mismatch") || state == PackageState.NotApplied) return "links";
-        return Has("batch_missing") || Has("batch_outdated") || Has("batch_user_paths") ? "batches" : Has("protocol_missing") ? "heal" : "none";
+        // Лечение пересобирает и Run.bat, поэтому «batches» — только когда больше лечить нечего.
+        var fixable = issues.Where(i => PackageSelfFix.CanFix(i.Code)).ToList();
+        return fixable.Count == 0 ? "none" : fixable.All(i => i.Code.StartsWith("batch_", StringComparison.Ordinal)) ? "batches" : "heal";
     }
 
     // Проверка только читает: операция над одним пакетом не мешает проверить другой.
