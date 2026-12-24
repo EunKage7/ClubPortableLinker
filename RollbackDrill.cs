@@ -639,7 +639,7 @@ public static partial class RollbackDrill
         return key;
     }
 
-    private static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir, ISet<string>? managed = null)
+    internal static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir, ISet<string>? managed = null)
     {
         var expected = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
@@ -687,6 +687,9 @@ public static partial class RollbackDrill
         }
 
         var actual = ParseReg(actualFile);
+        // Пакет собран под другим пользователем: Run.bat подставил папку этого, так и должно быть.
+        var userPaths = PortableEngine.PackageUserFolders(profile).Count > 0;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         foreach (var (expectedKey, expectedValues) in expected)
         {
@@ -707,7 +710,8 @@ public static partial class RollbackDrill
                     return (false, $"нет значения «{name}» в {expectedKey}");
                 }
 
-                if (!string.Equals(CanonicalValue(current), CanonicalValue(value), StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(CanonicalValue(current), CanonicalValue(value), StringComparison.OrdinalIgnoreCase)
+                    && !(userPaths && string.Equals(CanonicalValue(current), CanonicalValue(RegistryExportFix.RebaseUserPaths(value, home)), StringComparison.OrdinalIgnoreCase)))
                 {
                     return (false, $"значение «{name}» разошлось: в пакете {Shorten(value)}, в реестре {Shorten(current)}");
                 }

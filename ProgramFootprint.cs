@@ -353,7 +353,8 @@ public static class ProgramFootprint
             foreach (var dir in host.Directories(root))
             {
                 var name = Path.GetFileName(dir);
-                var byName = AutoPortableBuilder.MatchesTokens(name, tokens);
+                var byName = AutoPortableBuilder.StartsWithOwnWord(name, tokens)
+                             && AutoPortableBuilder.IsNamedAs(name, appName, report.Product, Path.GetFileName(main));
                 // Чужие папки, не похожие на программу, в отчёт не тащим: «пропущено» — только то,
                 // что могло быть её, но взять нельзя (уже ссылка, чужой софт).
                 if (!byName && !vendorKeys.Contains(Compact(name), StringComparer.OrdinalIgnoreCase))

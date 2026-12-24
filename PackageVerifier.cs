@@ -772,6 +772,12 @@ public static class PackageVerifier
                     "Пересоберите: «Проверить сервер» (--serve) сделает сам, или --apply-package --mode Batches.",
                     batchPath));
             }
+            else if (PortableEngine.RunBatKeepsBuilderPaths(profile, batchPath))
+            {
+                issues.Add(Warning("batch_user_paths",
+                    $"В реестре пакета записана папка {string.Join(", ", PortableEngine.PackageUserFolders(profile))}. На ПК с другим именем пользователя "
+                    + "программа или её ссылки могут не найтись. «Починить» научит Run.bat подставлять папку того, кто его запустил.", batchPath));
+            }
 
             // Путь запускателя, который протухнет при следующем обновлении программы.
             // Живой случай: пакет Ubisoft запускал

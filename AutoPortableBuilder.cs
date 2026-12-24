@@ -176,7 +176,7 @@ public static partial class AutoPortableBuilder
         var tokens = BuildTokens(appName, request.MainFolder);
         log($"Автосборка: {appName}");
 
-        var paths = DiscoverRelatedDirectories(request.MainFolder, tokens, log);
+        var paths = DiscoverRelatedDirectories(request.MainFolder, appName, tokens, log);
         return BuildFromPaths(appName, portableRoot, paths, tokens, request.ApplyAfterBuild, request.ApplyMode, log);
     }
 
@@ -375,7 +375,7 @@ public static partial class AutoPortableBuilder
     {
         var found = new List<string>();
 
-        foreach (var candidate in DiscoverRelatedDirectories(gameFolder, tokens, log))
+        foreach (var candidate in DiscoverRelatedDirectories(gameFolder, appName, tokens, log))
         {
             if (!SamePath(candidate, gameFolder))
             {
@@ -1112,7 +1112,7 @@ public static partial class AutoPortableBuilder
             foreach (var directory in EnumerateTopDirectories(root))
             {
                 var full = Path.GetFullPath(directory).TrimEnd('\\');
-                if (!MatchesTokens(Path.GetFileName(full), enriched))
+                if (!StartsWithOwnWord(Path.GetFileName(full), enriched))
                 {
                     continue;
                 }
@@ -1159,7 +1159,7 @@ public static partial class AutoPortableBuilder
         var tokens = BuildTokens(appName, request.MainFolder);
         log($"Предпросмотр сборки: {appName} (файлы не переносятся)");
         log($"Самообновление приложения: {DescribeSelfUpdate(request.MainFolder)}");
-        var paths = DiscoverRelatedDirectories(request.MainFolder, tokens, log);
+        var paths = DiscoverRelatedDirectories(request.MainFolder, appName, tokens, log);
 
         log("");
         log("=== Что попадёт в портабл ===");
@@ -4064,8 +4064,9 @@ exit /b 0
         "Uninstall Information", "Windows Sidebar", "Windows Mail", "Windows Media Player"
     ];
 
-    private static List<string> DiscoverRelatedDirectories(string mainFolder, IReadOnlyCollection<string> tokens, Action<string> log)
+    private static List<string> DiscoverRelatedDirectories(string mainFolder, string appName, IReadOnlyCollection<string> tokens, Action<string> log)
     {
+        var mainName = Path.GetFileName(mainFolder.TrimEnd('\\'));
         var result = new List<string> { Path.GetFullPath(mainFolder) };
 
         foreach (var root in WatchRoots())
@@ -4080,9 +4081,25 @@ exit /b 0
                 var name = Path.GetFileName(directory);
                 // Junction/symlink — уже портабл-изированная папка другого пакета, не
                 // источник для новой сборки (иначе тянем чужой reg/данные по ложному токену).
-                if (MatchesTokens(name, tokens) && !IsReparsePoint(directory) && !IsSystemComponentFolder(name))
+                if (!MatchesTokens(name, tokens) || IsReparsePoint(directory) || IsSystemComponentFolder(name))
+                {
+                    continue;
+                }
+
+                // Снимка «до» нет, судим только по имени, поэтому одного общего слова мало.
+                if (StartsWithOwnWord(name, tokens) && IsNamedAs(name, appName, mainName) && !IsOtherLaunchers(directory, tokens))
                 {
                     result.Add(directory);
+                }
+                else if (StartsWithOwnWord(name, tokens) && EnumerateTopDirectories(directory)
+                             .Where(d => IsProductInside(name, Path.GetFileName(d), tokens, appName, mainName) && !IsReparsePoint(d) && !IsOtherLaunchers(d, tokens))
+                             .ToList() is { Count: > 0 } inside)
+                {
+                    result.AddRange(inside);
+                }
+                else if (!SamePath(directory, mainFolder))
+                {
+                    log($"  не беру: {directory} (похожа только одним словом). Если это папка программы, добавьте её в пакет вручную.");
                 }
             }
         }
@@ -4944,7 +4961,7 @@ exit /b 0
             // Уже существовавшая папка лишь изменена по времени: берём только если имя
             // совпадает с приложением — чтобы не тащить чужие папки, которые ОС или
             // другой софт случайно задели между снимками.
-            if (entry.LastWriteUtc > old.LastWriteUtc.AddSeconds(2) && MatchesTokens(name, tokens))
+            if (entry.LastWriteUtc > old.LastWriteUtc.AddSeconds(2) && StartsWithOwnWord(name, tokens))
             {
                 changed.Add(entry.Path);
             }

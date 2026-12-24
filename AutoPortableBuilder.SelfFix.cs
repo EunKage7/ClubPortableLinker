@@ -56,7 +56,7 @@ public static partial class AutoPortableBuilder
 
             // Внутри уже есть наша ссылка (Вендор\Продукт): верх целиком брать нельзя — ссылка в ссылке.
             var wholeAllowed = !covered.Any(c => ProgramFootprint.IsUnder(c, top));
-            if (wholeAllowed && (IsNamedAs(parts[0], packageName, mainName) || existedBefore(top) == false))
+            if (wholeAllowed && (StartsWithOwnWord(parts[0], tokens) && IsNamedAs(parts[0], packageName, mainName) || existedBefore(top) == false))
             {
                 take.Add(top);
             }
@@ -127,6 +127,41 @@ public static partial class AutoPortableBuilder
 
         return false;
     }
+
+    // Имя папки начинается со слова программы: перед ним только родовые слова и обрывки короче трёх букв
+    // («7-Zip», «Launcher Zorblax»). Живой случай 24.12: «cpl-lesta-test» уехала в пакет Lesta.
+    internal static bool StartsWithOwnWord(string value, IReadOnlyCollection<string> tokens)
+    {
+        var first = true;
+        foreach (System.Text.RegularExpressions.Match word in WordRegex().Matches(value))
+        {
+            // com.vendor.app: обратный домен впереди имени.
+            var domain = first && value.AsSpan(word.Index + word.Length).StartsWith(".") && ReverseDomains.Contains(word.Value);
+            first = false;
+            if (domain)
+            {
+                continue;
+            }
+
+            if (tokens.Any(t => value.AsSpan(word.Index).StartsWith(t, StringComparison.OrdinalIgnoreCase) && IsTokenWordEnd(value, word.Index + t.Length)))
+            {
+                return true;
+            }
+
+            if (word.Length >= 3 && !TokenStopWords.Contains(word.Value, StringComparer.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly HashSet<string> ReverseDomains = new(StringComparer.OrdinalIgnoreCase) { "com", "org", "net", "dev", "app", "io", "ru", "gg", "me" };
+
+    // Папка названа по издателю, программа внутри: «Mozilla Firefox» и Mozilla\Firefox. Издателя целиком не берём.
+    internal static bool IsProductInside(string vendor, string child, IReadOnlyCollection<string> tokens, params string?[] names) =>
+        StartsWithOwnWord(child, tokens) && IsNamedAs(vendor + " " + child, names);
 
     // «GOG Galaxy» и GOG.com, «BattleState (Tarkov)» и Battlestate Games: первое слово имени и дальше только
     // хвост компании. Просто «Call of Duty» без хвоста — серия, её не берём.

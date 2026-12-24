@@ -549,7 +549,7 @@ public sealed class PackageCard : UserControl
 
         if (Has("integrity_mismatch")) return "reseal";
         if (Has("link_target_mismatch") || state == PackageState.NotApplied) return "links";
-        return Has("batch_missing") || Has("batch_outdated") ? "batches" : Has("protocol_missing") ? "heal" : "none";
+        return Has("batch_missing") || Has("batch_outdated") || Has("batch_user_paths") ? "batches" : Has("protocol_missing") ? "heal" : "none";
     }
 
     // false — проверки не было или она упала: решать по прошлому отчёту нельзя.
