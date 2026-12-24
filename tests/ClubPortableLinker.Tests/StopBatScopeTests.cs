@@ -93,9 +93,11 @@ public class StopBatScopeTests
     }
 
     // Живой прогон: PING.EXE под именем app.exe в своём пакете и в чужом. Stop.bat закрывает
-    // свой, чужой остаётся жить. Нужен админ — Stop.bat без прав поднимает их через UAC.
-    [Fact]
-    public void Stop_bat_closes_own_app_and_leaves_same_named_foreign_app_alive()
+    // свой, чужой остаётся жить — и у админа, и у игрока без прав (тогда ещё и без вопроса UAC).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Stop_bat_closes_own_app_and_leaves_same_named_foreign_app_alive(bool admin)
     {
         if (!OperatingSystem.IsWindows() || !IsAdmin())
         {
@@ -119,6 +121,16 @@ public class StopBatScopeTests
 
             var profile = Profile(package);
             PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+
+            if (!admin)
+            {
+                // Прав нет, а повысить их некому: попытка попросить UAC кончится ошибкой.
+                var script = Path.Combine(package, "Stop.bat");
+                var text = File.ReadAllText(script);
+                var player = text.Replace("net session >nul 2>nul &&", "cmd /c exit 1 &&").Replace("-Verb RunAs", "-Verb NoSuchVerb");
+                Assert.NotEqual(text, player);
+                File.WriteAllText(script, player);
+            }
 
             own = Start(ownExe);
             foreign = Start(foreignExe);

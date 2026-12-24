@@ -1588,9 +1588,13 @@ public static class PortableEngine
             .AppendLine("net session >nul 2>nul && goto :stop_admin")
             .AppendLine("powershell -NoProfile -Command \"$m=@($env:CPL_STOPPATHS -split ';' | ForEach-Object{$_.TrimEnd('*')} | Where-Object{$_.Length -gt 3}); $n=@($env:CPL_STOPEXES -split ';' | Where-Object{$_}); $own={param($p) @($m | Where-Object{$p.StartsWith($_,[System.StringComparison]::OrdinalIgnoreCase)}).Count -gt 0}; foreach($i in 1..4){ $run=@(Get-Process | Where-Object{$_.Path -and (& $own $_.Path)}); if($i -gt 1 -and $run.Count -eq 0){ break }; $run | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800 }; $left=@(Get-Process | Where-Object{ if($_.Path){ & $own $_.Path } else { $n -contains ($_.Name + '.exe') } } | ForEach-Object{$_.Name}); $left+=@(Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services' -ErrorAction SilentlyContinue | ForEach-Object{ $ip=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ImagePath; if($ip -and (& $own $ip.Trim([char]34).Replace('\\\\?\\',''))){ $_.PSChildName } } | Where-Object{ (Get-Service -Name $_ -ErrorAction SilentlyContinue).Status -notin @($null,'Stopped') }); if($left.Count -gt 0){ Write-Host ('         Ещё работают: ' + (($left | Sort-Object -Unique) -join ', ')); exit 1 }\"")
             .AppendLine("if not errorlevel 1 goto :stop_done")
+            // Просить есть смысл, только если этот человек сам админ (группа видна и у урезанного токена):
+            // на окно с паролем чужой учётки игроку ответить нечем, оно просто повиснет.
+            .AppendLine("whoami /groups 2>nul | findstr /l /c:\"S-1-5-32-544\" >nul 2>nul || goto :stop_player")
             .AppendLine("echo   Их закроет только администратор - сейчас Windows спросит разрешение...")
             .AppendLine("powershell -NoProfile -Command \"try { Start-Process -Verb RunAs -FilePath $env:CPL_SELF -ErrorAction Stop } catch { exit 1 }\" >nul 2>nul")
             .AppendLine("if not errorlevel 1 exit /b 0")
+            .AppendLine(":stop_player")
             .AppendLine("echo.")
             .AppendLine("echo   Остальное закрыто. Чтобы перенести или удалить папку, запустите Stop.bat от администратора.")
             .AppendLine("echo.")
