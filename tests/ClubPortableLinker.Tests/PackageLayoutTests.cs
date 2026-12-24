@@ -469,7 +469,19 @@ public class PackageLayoutTests
                 }
             }
 
-            Directory.Delete(root, recursive: true);
+            // hostname.exe, который запустил Run.bat, мог ещё не закрыться.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    Directory.Delete(root, recursive: true);
+                    break;
+                }
+                catch (UnauthorizedAccessException) when (attempt < 20)
+                {
+                    Thread.Sleep(100);
+                }
+            }
         }
     }
 

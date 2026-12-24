@@ -1307,12 +1307,7 @@ public static class PortableEngine
             .ToString();
     }
 
-    internal static List<string> CollectRegistryFilesForDrill(AppProfile profile)
-    {
-        return CollectRegistryFilesForApply(profile);
-    }
-
-    private static List<string> CollectRegistryFilesForApply(AppProfile profile)
+    internal static List<string> CollectRegistryFilesForApply(AppProfile profile)
     {
         var result = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2124,24 +2119,31 @@ public static class PortableEngine
             .AppendLine("if /i \"%~3\"==\"absorb\" call :absorb")
             .AppendLine("if not exist \"%T%\\\" goto :link_missing")
             // Любую reparse-точку (живую или висячую) снимаем: rmdir убирает только ссылку.
-            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && rmdir \"%W%\" >nul 2>nul")
+            .AppendLine("call :is_link && rmdir \"%W%\" >nul 2>nul")
             .AppendLine("if exist \"%W%\\\" move \"%W%\" \"%W%.bak.%RANDOM%\" >nul 2>nul")
             .AppendLine("if not exist \"%~dp1\" mkdir \"%~dp1\" >nul 2>nul")
             .AppendLine("mklink /J \"%W%\" \"%T%\" >nul 2>nul")
-            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && exit /b 0")
+            .AppendLine("call :is_link && exit /b 0")
             .AppendLine("call :fail \"Папка не подключилась - программа ещё открыта? Закройте её через Stop.bat\" \"%W%\"")
             .AppendLine("exit /b 0")
             .AppendLine(":link_missing")
             .AppendLine("call :fail \"В пакете нет папки - диск не подключён или пакет скопирован не целиком. Ничего не трогал\" \"%T%\"")
             .AppendLine("exit /b 0")
-            // Проверка без прав: стоит ли ссылка (атрибут l = точка повторного разбора).
+            // Проверка без прав: стоит ли ссылка.
             .AppendLine(":link_check")
             .AppendLine("if defined CPL_U exit /b 0")
-            .AppendLine("for %%A in (\"%W%\") do set \"A=-%%~aA\"")
-            .AppendLine("if \"%A:l=%\"==\"%A%\" set \"CPL_NEED=1\"")
+            .AppendLine("call :is_link || set \"CPL_NEED=1\"")
             // Ссылка стоит, но ведёт в пустоту (пакет переехал, сменилась буква диска). Именно
             // «\*»: у мёртвой ссылки «if exist X\» отвечает «есть».
             .AppendLine("if not exist \"%W%\\*\" set \"CPL_NEED=1\"")
+            .AppendLine("exit /b 0")
+            .AppendLine()
+            // Атрибут l = точка повторного разбора, живая или висячая. Раньше спрашивали fsutil:
+            // это отдельный процесс, два на ссылку, а атрибуты cmd читает сам.
+            .AppendLine("rem :is_link - код 0, если путь W сейчас ссылка (хоть бы и в пустоту).")
+            .AppendLine(":is_link")
+            .AppendLine("for %%A in (\"%W%\") do set \"A=-%%~aA\"")
+            .AppendLine("if \"%A:l=%\"==\"%A%\" exit /b 1")
             .AppendLine("exit /b 0")
             .AppendLine()
             .AppendLine("rem Папка в пакете = Data\\ + путь Windows без папки пользователя и без C:\\")
@@ -2155,7 +2157,7 @@ public static class PortableEngine
             .AppendLine("rem Программа обновилась сама и поставилась мимо пакета - забираем её обратно.")
             .AppendLine(":absorb")
             .AppendLine("dir /b /a \"%T%\" 2>nul | findstr /r /c:\".\" >nul && exit /b 0")
-            .AppendLine("fsutil reparsepoint query \"%W%\" >nul 2>nul && goto :absorb_spare")
+            .AppendLine("call :is_link && goto :absorb_spare")
             .AppendLine("if not exist \"%W%\\\" goto :absorb_spare")
             .AppendLine("echo   Программа обновилась сама - забираю её обратно в пакет...")
             // /XJ обязателен: без него robocopy заходит ВНУТРЬ вложенных junction (соседний пакет,
@@ -2188,12 +2190,27 @@ public static class PortableEngine
             // ПОСЛЕ сборки — игровой диск доступен на запись юзерам клуба, — поэтому проверка
             // здесь, на клиенте, а не только на сервере. type переводит UTF-16 из reg export
             // в текст, который понимает findstr.
+            //
+            // :regscan смотрит все файлы папки разом: по две проверки на файл — это четыре
+            // процесса на каждый .reg, у EA на них уходила секунда. Чисто — :regimport файлы по
+            // одному не перечитывает. Нашлось хоть что-то или файл не прочитался (тогда вместо
+            // него идёт заведомо кривая строка) — каждый файл проверяется сам, как раньше.
+            .AppendLine("rem :regscan \"папка\" - проверить все .reg папки одним проходом (CPL_CLEAN=1 - чисто).")
+            .AppendLine(":regscan")
+            .AppendLine("set \"CPL_CLEAN=\"")
+            .AppendLine($"{RegScanSource} | findstr /i /l {PackageTrust.FindstrArguments()} >nul 2>nul && exit /b 0")
+            .AppendLine($"{RegScanSource} | findstr /i /r {PackageTrust.MalformedKeyFindstrArguments()} >nul 2>nul && exit /b 0")
+            .AppendLine("set \"CPL_CLEAN=1\"")
+            .AppendLine("exit /b 0")
+            .AppendLine()
             .AppendLine("rem :regimport \"файл.reg\" - импорт, если в файле нет автозапуска и системных веток.")
             .AppendLine(":regimport")
+            .AppendLine("if defined CPL_CLEAN goto :regimport_part")
             .AppendLine($"type \"%~1\" 2>nul | findstr /i /l {PackageTrust.FindstrArguments()} >nul 2>nul && (call :fail \"Опасная ветка реестра (автозапуск/системная) - файл НЕ импортирован, покажите администратору\" \"%~1\" & exit /b 0)")
             .AppendLine($"type \"%~1\" 2>nul | findstr /i /r {PackageTrust.MalformedKeyFindstrArguments()} >nul 2>nul && (call :fail \"Кривая запись ключа реестра - файл НЕ импортирован, покажите администратору\" \"%~1\" & exit /b 0)")
             // Чей файл: есть ветки машины (HKLM, HKCR, HKU) — машинная часть, иначе (только
             // HKCU) — пользовательская: в куст того, кто запустил, а не повысившего админа.
+            .AppendLine(":regimport_part")
             .AppendLine("if \"%CPL_PHASE%\"==\"all\" goto :regimport_do")
             .AppendLine("set \"CPL_M=\"")
             .AppendLine("type \"%~1\" 2>nul | findstr /i /b /l /c:\"[HKEY_LOCAL_MACHINE\" /c:\"[HKEY_CLASSES_ROOT\" /c:\"[HKEY_USERS\" /c:\"[HKEY_CURRENT_CONFIG\" /c:\"[-HKEY_LOCAL_MACHINE\" /c:\"[-HKEY_CLASSES_ROOT\" /c:\"[-HKEY_USERS\" >nul 2>nul && set \"CPL_M=1\"")
@@ -2259,6 +2276,12 @@ public static class PortableEngine
             .AppendLine();
     }
 
+    // Содержимое всех .reg папки подряд. Файл не прочитался — вместо него строка, на которую
+    // срабатывает фильтр кривых ключей: непроверенный файл не должен сойти за чистый.
+    // «echo(» между файлами: без перевода строки в конце файла следующий приклеился бы к нему.
+    private const string RegScanSource =
+        "(for /r \"%~1\" %%r in (*.reg) do @((type \"%%r\" 2>nul || echo [HKEY_\\\\x) & echo())";
+
     private static IReadOnlyList<string> AppendRunBatRegistry(StringBuilder content, AppProfile profile)
     {
         var serviceRegistry = ConfigStore.PortableDirectoryName + "\\Registry";
@@ -2310,13 +2333,17 @@ public static class PortableEngine
                     .AppendLine($"set \"CPL_REG=%PORTABLE_ROOT%{folder}\"")
                     .AppendLine("set \"CPL_REGTMP=\"")
                     .AppendLine($"call {UserPathsRoutine}")
+                    .AppendLine("if exist \"%CPL_REG%\" call :regscan \"%CPL_REG%\"")
                     .AppendLine("if exist \"%CPL_REG%\" for /r \"%CPL_REG%\" %%r in (*.reg) do call :regimport \"%%r\"")
+                    .AppendLine("set \"CPL_CLEAN=\"")
                     .AppendLine("if defined CPL_REGTMP rd /s /q \"%CPL_REGTMP%\" >nul 2>nul");
                 continue;
             }
 
-            content.AppendLine(
-                $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do call :regimport \"%%r\"");
+            content
+                .AppendLine($"if exist \"%PORTABLE_ROOT%{folder}\" call :regscan \"%PORTABLE_ROOT%{folder}\"")
+                .AppendLine($"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do call :regimport \"%%r\"")
+                .AppendLine("set \"CPL_CLEAN=\"");
         }
 
         return userFolders;
