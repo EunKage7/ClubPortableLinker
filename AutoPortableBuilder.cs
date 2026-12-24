@@ -5942,27 +5942,6 @@ exit /b 0
             string.Equals(normalized, root + container, StringComparison.OrdinalIgnoreCase)));
     }
 
-    private static IEnumerable<string> ParseRegQueryKeys(string output, string token)
-    {
-        string? currentKey = null;
-        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var rawLine in SplitLines(output))
-        {
-            var line = rawLine.Trim();
-            if (line.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
-            {
-                currentKey = line;
-            }
-
-            if (currentKey is not null &&
-                line.Contains(token, StringComparison.OrdinalIgnoreCase) &&
-                emitted.Add(currentKey))
-            {
-                yield return currentKey;
-            }
-        }
-    }
-
     private static bool ProcessReturnsZero(string fileName, string arguments)
     {
         using var process = Process.Start(new ProcessStartInfo
@@ -5995,34 +5974,6 @@ exit /b 0
         return process.ExitCode == 0;
     }
 
-    private static string CaptureProcessOutput(string fileName, string arguments)
-    {
-        using var process = Process.Start(new ProcessStartInfo
-        {
-            FileName = fileName,
-            Arguments = arguments,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true,
-            RedirectStandardOutput = true
-        });
-
-        if (process is null)
-        {
-            return "";
-        }
-
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(ExternalProcessTimeoutMs))
-        {
-            TryKill(process);
-            return "";
-        }
-
-        return outputTask.GetAwaiter().GetResult() + Environment.NewLine + errorTask.GetAwaiter().GetResult();
-    }
-
     private static void TryKill(Process process)
     {
         try
@@ -6033,11 +5984,6 @@ exit /b 0
         {
             // The process may have exited between timeout detection and kill.
         }
-    }
-
-    private static IEnumerable<string> SplitLines(string text)
-    {
-        return text.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
     }
 
     internal static IReadOnlyCollection<string> BuildTokens(string appName, string mainFolder)

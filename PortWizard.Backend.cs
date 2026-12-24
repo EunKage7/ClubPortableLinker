@@ -968,18 +968,16 @@ internal sealed class InstallerRun : IInstallerRun
     private readonly IntPtr _job;
     private readonly Process _root;
     private readonly string _installerPath;
-    private readonly Action<string> _log;
     private readonly List<string> _leftovers = [];
 
     public int? ExitCode { get; private set; }
     public IReadOnlyList<string> LeftoverExes => _leftovers;
 
-    private InstallerRun(IntPtr job, Process root, string installerPath, Action<string> log)
+    private InstallerRun(IntPtr job, Process root, string installerPath)
     {
         _job = job;
         _root = root;
         _installerPath = installerPath;
-        _log = log;
     }
 
     public static InstallerRun Start(string file, string args, string installerPath, Action<string> log)
@@ -1012,7 +1010,7 @@ internal sealed class InstallerRun : IInstallerRun
             log("  (не удалось следить за дочерними процессами установщика — жду только основной)");
         }
 
-        return new InstallerRun(job, process, installerPath, log);
+        return new InstallerRun(job, process, installerPath);
     }
 
     public bool WaitForExit(TimeSpan timeout)

@@ -740,22 +740,12 @@ public static partial class Cli
                 var foreignCount = 0;
                 var versionedCount = 0;
                 var staleCount = 0;
-                foreach (var item in results)
+                foreach (var issue in results.SelectMany(item => item.VerifyIssues))
                 {
-                    try
-                    {
-                        foreach (var issue in PackageVerifier.Verify(item.PackagePath).Issues)
-                        {
-                            if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
-                            if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
-                            else if (issue.Code == "launcher_versioned_path") versionedCount++;
-                            else if (issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive") staleCount++;
-                        }
-                    }
-                    catch
-                    {
-                        // недоступный пакет уже посчитан как проблемный
-                    }
+                    if (issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (issue.Code is "link_foreign_program" or "registry_foreign_key" or "service_foreign") foreignCount++;
+                    else if (issue.Code == "launcher_versioned_path") versionedCount++;
+                    else if (issue.Code is "launcher_updated" or "game_files_missing" or "game_path_wrong_drive") staleCount++;
                 }
 
                 var shiftInput = new ShiftInput(results, dangling, conflicts.Count, foreignCount, versionedCount, staleCount);
@@ -1426,7 +1416,7 @@ public static partial class Cli
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
-        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--launcher", "--light-package", "--portable-game", "--in-place", "--game-id",
+        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--launcher", "--light-package", "--portable-game", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
         "--decide", "--all", "--in-image", "--strict", "--check-launcher", "--undo",
         "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full",

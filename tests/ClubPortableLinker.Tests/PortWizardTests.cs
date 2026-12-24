@@ -625,8 +625,7 @@ public class PortWizardTests : IDisposable
         }
 
         public void SaveJson<T>(string path, T value) { }
-        public T? LoadJson<T>(string path) where T : class => null;
-        public void KeepRegSnapshot(string regSnapshotPath, string packageFolder) { }
+            public void KeepRegSnapshot(string regSnapshotPath, string packageFolder) { }
         public void DeleteFolder(string folder) => Calls.Add("DeleteFolder");
     }
 

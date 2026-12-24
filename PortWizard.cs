@@ -47,7 +47,6 @@ public interface IWizardBackend
     (DrillResult Result, string? Screenshot) Drill(string packageFolder, string? regSnapshotPath, Action<string> log);
 
     void SaveJson<T>(string path, T value);
-    T? LoadJson<T>(string path) where T : class;
     void KeepRegSnapshot(string regSnapshotPath, string packageFolder);
     void DeleteFolder(string folder);
 }
