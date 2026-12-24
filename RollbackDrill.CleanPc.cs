@@ -651,6 +651,16 @@ public static partial class RollbackDrill
     // Только те, что появились за время репетиции: открытый до неё лаунчер — чужая работа.
     private static void CloseNewLaunchers(IReadOnlyCollection<string> roots, HashSet<int> pidsBefore, Action<string> log)
     {
+        // Лаунчер из нескольких процессов поднимает закрытую часть заново: проходим, пока не останется ни одного.
+        for (var round = 0; round < 4 && CloseNewLaunchersOnce(roots, pidsBefore, log); round++)
+        {
+            Thread.Sleep(1500);
+        }
+    }
+
+    private static bool CloseNewLaunchersOnce(IReadOnlyCollection<string> roots, HashSet<int> pidsBefore, Action<string> log)
+    {
+        var closed = false;
         var launchers = LauncherProcessNames(RecipeStore.All);
         foreach (var process in Process.GetProcesses())
         {
@@ -662,10 +672,13 @@ public static partial class RollbackDrill
                     && !roots.Any(root => path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)))
                 {
                     KillTree(process);
+                    closed = true;
                     log($"Закрыл лаунчер, который открыла игра: {name}");
                 }
             }
         }
+
+        return closed;
     }
 
     private static List<string> NewProcessesUnder(IReadOnlyCollection<string> roots, HashSet<int> pidsBefore)
