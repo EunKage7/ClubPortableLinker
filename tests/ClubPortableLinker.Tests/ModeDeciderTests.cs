@@ -199,6 +199,38 @@ public class ModeDeciderTests
         }
     }
 
+    // War Thunder и Delta Force целиком живут в своей папке: пакет не нужен, что бы ни стояло в образе.
+    [Theory]
+    [InlineData("gaijinnet", "launcher.exe")]
+    [InlineData("deltaforce", "df_launcher_global.exe")]
+    public void Self_contained_program_needs_no_package(string id, string exe)
+    {
+        var recipes = ModeDecider.LoadRecipes(null, Path.Combine(Path.GetTempPath(), "cpl-no-such-folder"));
+        var launcher = LauncherCatalog.All.Single(l => l.Id == id);
+        foreach (var inImage in Enum.GetValues<InImageAnswer>())
+        {
+            foreach (var place in new[] { LauncherPlacement.SystemDrive, LauncherPlacement.NotFound, LauncherPlacement.GameDisk })
+            {
+                var v = ModeDecider.Decide(launcher, inImage, recipes, Folder, At(place));
+                Assert.Equal(LauncherMode.None, v.Effective);
+                Assert.False(v.NeedsConfirm);
+                Assert.Empty(v.Warnings);
+                Assert.Contains(v.Advice, a => a.Contains("Пакет не нужен") && a.Contains(exe));
+            }
+        }
+
+        var packed = ModeDecider.Decide(launcher, InImageAnswer.No, recipes, Folder, At(LauncherPlacement.PortableLink));
+        Assert.Contains(packed.Warnings, w => w.Contains("он не нужен"));
+    }
+
+    [Fact]
+    public void Unverified_recipe_cannot_claim_no_package()
+    {
+        var recipe = Parse(Recipe("wargaming", "none", "\"none\", \"full\"", extra: "\"WithoutPackage\": \"ярлык\","), "wargaming");
+        var v = ModeDecider.Decide(Wgc, InImageAnswer.No, [recipe], Folder, At(LauncherPlacement.SystemDrive));
+        Assert.Equal(LauncherMode.Full, v.Effective);
+    }
+
     [Fact]
     public void Embedded_recipes_are_valid_v2()
     {

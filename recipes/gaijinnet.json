@@ -1,0 +1,87 @@
+{
+  "SchemaVersion": 2,
+  "Id": "gaijinnet",
+  "Name": "Gaijin.net",
+  "Hint": "War Thunder (launcher.exe, Gaijin)",
+  "Aliases": [
+    "War Thunder",
+    "WarThunder"
+  ],
+  "Mode": "none",
+  "ModeReason": "War Thunder целиком лежит в одной папке: лаунчер, игра и загрузчик. Если папка на игровом диске, откат C: ей не страшен.",
+  "WithoutPackage": "Держите папку War Thunder на игровом диске (например, D:\\OnlineGames\\War Thunder): выберите её при установке или перенесите готовую. На клиенте нужен только ярлык на launcher.exe из этой папки. Вход и настройки управления лежат в Документах и после отката сбрасываются.",
+  "AllowedModes": [
+    "none",
+    "full"
+  ],
+  "Verified": {
+    "Mode": "none",
+    "Facts": [
+      {
+        "Date": "2026-12-24",
+        "What": "launcher.exe с игрового диска открывается и готовит загрузку в свою же папку, когда на C: и в реестре от Gaijin нет ничего",
+        "How": "копия папки на D:, убраны ссылки WarThunder и Gaijin, ветки HKCU\\Software\\Gaijin и Uninstall; два запуска подряд, каждый раз с чистого C:"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "NetAgent (загрузчик) лаунчер сам ставит в %LOCALAPPDATA%\\Gaijin, около 6 МБ",
+        "How": "тот же прогон"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "настройки и последний вход лежат в Documents\\My Games\\WarThunder\\Saves",
+        "How": "просмотр файлов. Вход в аккаунт и сам бой не проверялись"
+      }
+    ],
+    "ToVerify": null
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "War Thunder",
+          "WarThunder",
+          "Gaijin"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "WarThunder",
+          "War Thunder"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%LOCALAPPDATA%\\WarThunder",
+        "Marker": "gaijin_downloader.exe"
+      }
+    ]
+  },
+  "Launcher": {
+    "Exe": [
+      "launcher.exe"
+    ],
+    "Root": {
+      "ExeDir": true
+    }
+  },
+  "Folders": [],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [],
+      "Markers": []
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Установщик по умолчанию ставит игру на C: в %LOCALAPPDATA%\\WarThunder. Меняйте папку на игровой диск сразу."
+}

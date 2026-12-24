@@ -4,16 +4,27 @@
   "Name": "Delta Force",
   "Hint": "Delta Force (TiMi/Garena)",
   "Mode": "none",
-  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Похоже на схему Arena Breakout: маленький загрузчик ставит клиент на выбранный диск, своего на C: почти не держит. Античит ACE игра ставит сама на запуске.",
+  "ModeReason": "Лаунчер Delta Force ставится в выбранную папку вместе с игрой. С игрового диска он открывается и без своих записей на C: и в реестре.",
+  "WithoutPackage": "Маленький загрузчик ставит лаунчер на выбранный диск, сам он потом не нужен. Выберите папку на игровом диске (например, D:\\Delta Force) и сделайте ярлык на df_launcher_global.exe из неё.",
   "AllowedModes": [
     "none",
-    "reg",
     "full"
   ],
   "Verified": {
-    "Mode": null,
-    "Facts": [],
-    "ToVerify": "Клиент на D:, откат C: — открывается ли игра ярлыком без переустановки? Если просит вход/реестр — режим reg/full."
+    "Mode": "none",
+    "Facts": [
+      {
+        "Date": "2026-12-24",
+        "What": "df_launcher_global.exe с D: открывается без веток App Paths, Uninstall и Classes\\dflauncherglobal и без папки %APPDATA%\\df_launcher_global_*",
+        "How": "ветки и папка убраны, запуск, снимок окна, всё возвращено"
+      },
+      {
+        "Date": "2026-12-24",
+        "What": "загрузчик DeltaForceMiniloader тоже открывается из любой папки",
+        "How": "ссылка на C: убрана, два запуска с D:. Вход, сама игра и античит ACE не проверялись"
+      }
+    ],
+    "ToVerify": null
   },
   "Detect": {
     "Match": [
@@ -42,8 +53,19 @@
       },
       {
         "Dir": "%ProgramFiles(x86)%\\Delta Force"
+      },
+      {
+        "Dir": "%LOCALAPPDATA%\\DeltaForceMiniloader"
       }
     ]
+  },
+  "Launcher": {
+    "Exe": [
+      "df_launcher_global.exe"
+    ],
+    "Root": {
+      "ExeDir": true
+    }
   },
   "Folders": [],
   "Registry": {
@@ -57,5 +79,5 @@
   "Games": {
     "Discovery": "none"
   },
-  "Notes": "Античит ACE — драйвер в System32\\drivers и ProgramData\\AntiCheatExpert, ставится из папки игры (AntiCheatExpert\\ACE-Setup64.exe) под админом. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+  "Notes": "Античит ACE — драйвер в System32\\drivers и ProgramData\\AntiCheatExpert, игра ставит его сама из папки AntiCheatExpert под админом."
 }

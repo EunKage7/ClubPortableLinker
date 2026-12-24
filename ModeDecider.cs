@@ -48,7 +48,10 @@ public sealed record LauncherRecipeInfo(
     IReadOnlyList<VerdictVariant> Variants,
     string? LibraryKey,
     string? DiscoveryFallback,
-    string Origin);
+    string Origin,
+    // Программа целиком живёт в своей папке: пакет не нужен и без лаунчеров в образе, если папка
+    // на игровом диске. Текст — что сделать вместо пакета. Пишется только после живой проверки.
+    string? WithoutPackage = null);
 
 public sealed class LauncherVerdict
 {
@@ -78,7 +81,11 @@ public sealed class LauncherVerdict
     public bool IsPortableNow => Placement == LauncherPlacement.PortableLink;
 
     public string IfInImage => $"в образе — {ModeDecider.Label(Recommended)}" + (Verified ? "" : " (гипотеза, не проверено на откате)");
-    public string IfNotInImage => Recommended == LauncherMode.Full || AllowedModes.Contains(LauncherMode.Full)
+    // Программа живёт в одной папке: от образа ничего не зависит.
+    public bool SelfContained { get; init; }
+    public string IfNotInImage => SelfContained
+        ? "не в образе — не нужен (программа целиком в своей папке на игровом диске)"
+        : Recommended == LauncherMode.Full || AllowedModes.Contains(LauncherMode.Full)
         ? $"не в образе — {ModeDecider.Label(LauncherMode.Full)} (лаунчер живёт на C: и гибнет при откате — нужен портабл)"
         : $"не в образе — {ModeDecider.Label(Recommended)} (рецепт не разрешает full)";
 
@@ -346,7 +353,7 @@ public static class ModeDecider
 
             return new LauncherRecipeInfo(id, Str(root, "Name") ?? id, Strings(root, "Aliases").ToList(), mode.Value,
                 Str(root, "ModeReason") ?? "", allowed, verified, toVerify, exe, installDirs, variants, libraryKey, fallback,
-                origin);
+                origin, mode == LauncherMode.None && verified ? Str(root, "WithoutPackage") : null);
         }
     }
 
@@ -675,9 +682,11 @@ public static class ModeDecider
             allowed = allowed.Append(mode).Append(LauncherMode.Full).Distinct().ToList();
         }
 
+        var selfContained = mode == LauncherMode.None && verified && recipe?.WithoutPackage is { Length: > 0 };
         var effective = placement switch
         {
             LauncherPlacement.PortableLink => LauncherMode.Full,
+            _ when selfContained => LauncherMode.None,
             // Проверка оставляла на месте ветки установщика, то есть мерила «установлен в образе».
             LauncherPlacement.GameDisk => check is null || inImage == InImageAnswer.Yes ? mode : LauncherMode.Full,
             _ => inImage switch
@@ -704,7 +713,8 @@ public static class ModeDecider
             Verified = verified,
             ToVerify = toVerify,
             VariantLabel = variantLabel,
-            UnknownVersion = unknownVersion
+            UnknownVersion = unknownVersion,
+            SelfContained = selfContained
         };
 
         if (unknownVersion)
@@ -714,12 +724,16 @@ public static class ModeDecider
 
         if (mode != LauncherMode.Full)
         {
-            if (placement == LauncherPlacement.PortableLink)
+            if (placement == LauncherPlacement.PortableLink && selfContained)
+            {
+                verdict.Warnings.Add($"Пакет уже собран, но он не нужен. {recipe!.WithoutPackage} Линкер сам ничего не меняет.");
+            }
+            else if (placement == LauncherPlacement.PortableLink)
             {
                 verdict.Warnings.Add($"Сейчас лаунчер — портабл (папка на C: — ссылка в пакет). Если лаунчер в образе, хватит режима «{Label(mode)}»: " +
                                      "переход возможен, но линкер сам ничего не меняет.");
             }
-            else if (placement != LauncherPlacement.GameDisk && inImage == InImageAnswer.Unknown)
+            else if (placement != LauncherPlacement.GameDisk && !selfContained && inImage == InImageAnswer.Unknown)
             {
                 verdict.Warnings.Add("Неизвестно, стоят ли лаунчеры в образе C:. Собираю полный — он работает в обоих случаях, " +
                                      $"а «{Label(mode)}» без образа молча сломается. Ответ: --in-image yes|no (в окне спросит само).");
@@ -740,6 +754,10 @@ public static class ModeDecider
     {
         switch (v.Effective)
         {
+            case LauncherMode.None when recipe?.WithoutPackage is { Length: > 0 } instead && v.Placement != LauncherPlacement.GameDisk:
+                v.Advice.Add($"Пакет не нужен. {instead}");
+                break;
+
             case LauncherMode.None:
             {
                 var exe = recipe?.Exe.FirstOrDefault();
