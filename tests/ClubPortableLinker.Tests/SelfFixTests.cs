@@ -134,6 +134,122 @@ public sealed class SelfFixTests : IDisposable
         Assert.Equal(own, AutoPortableBuilder.IsNamedAs(folder, program));
     }
 
+    // Живой случай 24.12: «cpl-lesta-test» (папка скриптов) уехала в пакет Lesta по одному слову.
+    [Theory]
+    [InlineData("cpl-lesta-test", "Lesta Game Center", false)]
+    [InlineData("Lesta", "Lesta Game Center", true)]
+    [InlineData("Launcher Zorblax", "Zorblax", true)]
+    [InlineData("BlueStacks_nxt", "BlueStacks", true)]
+    [InlineData("7-Zip", "7-Zip", true)]
+    [InlineData("sirus-launcher-v2-updater", "Sirus", true)]
+    [InlineData("Backup of Zorblax", "Zorblax", false)]
+    [InlineData("com.zorblax.app", "Zorblax", true)]
+    [InlineData("com.other.zorblax", "Zorblax", false)]
+    public void Folder_name_starts_with_the_programs_word(string folder, string program, bool own)
+    {
+        Assert.Equal(own, AutoPortableBuilder.StartsWithOwnWord(folder, AutoPortableBuilder.BuildTokens(program, "")));
+    }
+
+    [Theory]
+    [InlineData("Mozilla", "Firefox", "Mozilla Firefox", true)]
+    [InlineData("Google", "Chrome", "Google Chrome", true)]
+    [InlineData("Google", "DriveFS", "Google Chrome", false)]
+    [InlineData("War", "Cold War", "War Thunder", false)]
+    public void Product_is_taken_from_the_vendors_folder(string vendor, string child, string program, bool own)
+    {
+        Assert.Equal(own, AutoPortableBuilder.IsProductInside(vendor, child, AutoPortableBuilder.BuildTokens(program, ""), program));
+    }
+
+    // ---------- пакет собран под другим пользователем ----------
+
+    private const string Builder = @"C:\\Users\\Сборщик-cpl";
+
+    [Fact]
+    public void Builders_folder_becomes_the_players_and_shared_folders_stay()
+    {
+        var text = "\"a\"=\"\\\"" + Builder + @"\\App\\x.exe\"" --run""" + "\r\n\"b\"=\"" + Builder + "\"\r\n"
+                   + @"""c""=""C:\\Users\\Public\\Docs""" + "\r\n" + @"""d""=""C:\\Users\\836D~1\\Temp""" + "\r\n";
+
+        Assert.Equal([@"C:\Users\Сборщик-cpl"], RegistryExportFix.UserFolders(text, ["App"]));
+        // Не папки программы и сведения об удалении на запуск не влияют: из-за них не предупреждаем.
+        Assert.Empty(RegistryExportFix.UserFolders(text, ["Ap", "Other"]));
+        Assert.Empty(RegistryExportFix.UserFolders(@"[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\X]" + "\r\n" + text, ["App"]));
+        var mine = RegistryExportFix.RebaseUserPaths(text, @"D:\Home\Pl$1yer");
+        Assert.Equal(text.Replace(Builder, @"D:\\Home\\Pl$1yer"), mine);
+    }
+
+    // НАСТОЯЩИЙ прогон Run.bat: пакет собран под «Сборщик-cpl», запускает другой пользователь.
+    [Fact]
+    public void Run_bat_rewrites_the_builders_folder_for_whoever_runs_it()
+    {
+        if (!new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+        {
+            return;
+        }
+
+        var root = Directory.CreateTempSubdirectory("cpl-user-run-").FullName;
+        var tag = "cpl-user-" + Guid.NewGuid().ToString("N")[..8];
+        var key = @"Software\" + tag;
+        var link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), tag);
+        try
+        {
+            var registry = Path.Combine(root, ConfigStore.PortableDirectoryName, "Registry");
+            Directory.CreateDirectory(registry);
+            Directory.CreateDirectory(Path.Combine(root, "Data", "AppData", "Local", tag));
+            var file = Path.Combine(registry, "настройки игры.reg");
+            var source = "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\" + key + "]\r\n\"Path\"=\"" + Builder + @"\\AppData\\Local\\" + tag + "\\\\x.exe\"\r\n\"Имя\"=\"как есть\"\r\n";
+            File.WriteAllText(file, source, System.Text.Encoding.Unicode);
+            var profile = new AppProfile
+            {
+                Name = "UserTest", PortableRoot = root,
+                Links = [new LinkRule { Name = "app", Source = link, Target = @"{portableRoot}\Data\AppData\Local\" + tag }],
+                Batches = [new BatchRule { Name = "UserTest", Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(Environment.SystemDirectory, "hostname.exe") }]
+            };
+            PortableEngine.WriteBatch(profile, profile.Batches[0], apply: true, _ => { });
+            var bat = Path.Combine(root, "Run.bat");
+            Assert.False(PortableEngine.RunBatKeepsBuilderPaths(profile, bat));
+
+            string Run()
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"\"{bat}\"\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                psi.Environment["CPL_NOPAUSE"] = "1";
+                using var process = System.Diagnostics.Process.Start(psi)!;
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit(60_000);
+                Assert.True(process.ExitCode == 0, output);
+                return output;
+            }
+
+            var said = Run();
+            using (var saved = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key))
+            {
+                Assert.True(link + @"\x.exe" == saved?.GetValue("Path") as string, said + saved?.GetValue("Path"));
+                Assert.Equal("как есть", saved?.GetValue("Имя"));
+            }
+
+            Assert.Equal(source, File.ReadAllText(file));
+            // Репетиция отката сверяет с тем, что Run.bat подставил, а не с файлом сборщика.
+            var drill = RollbackDrill.VerifyKeyMatchesPackage(@"HKEY_CURRENT_USER\" + key, profile, root);
+            Assert.True(drill.Ok, drill.Detail);
+            Assert.Empty(Directory.GetDirectories(Path.GetTempPath(), "cpl-reg-*"));
+
+            // Старый Run.bat без подстановки: проверка это видит.
+            File.WriteAllLines(bat, File.ReadAllLines(bat).Where(l => l != PortableEngine.UserPathsRoutine));
+            Assert.True(PortableEngine.RunBatKeepsBuilderPaths(profile, bat));
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+            if (Directory.Exists(link))
+            {
+                Directory.Delete(link);
+            }
+
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void Linker_own_backup_folder_is_not_program_data()
     {

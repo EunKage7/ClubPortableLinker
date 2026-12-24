@@ -41,7 +41,7 @@ public sealed record RegistryValue(string Key, string Name, string Value, string
 public static class DiskGameScanner
 {
     // Папки, которые игрой не являются никогда: сюда лезть бессмысленно и долго.
-    private static readonly string[] SkipFolders =
+    internal static readonly string[] SkipFolders =
     [
         "windows", "program files", "program files (x86)", "programdata", "$recycle.bin",
         "system volume information", "recovery", "perflogs", "appdata", "temp", "tmp",
@@ -65,7 +65,8 @@ public static class DiskGameScanner
             string full;
             try
             {
-                full = Path.GetFullPath(root).TrimEnd('\\');
+                // Не TrimEnd: «D:\» превращался в «D:», и путь игры выходил «D:Games\Игра».
+                full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
             }
             catch
             {

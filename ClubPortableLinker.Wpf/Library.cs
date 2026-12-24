@@ -92,13 +92,14 @@ public sealed class Library
                 var links = profile?.AllLinks().Count() ?? 0;
                 var reg = profile?.AllRegistryFiles().Count() ?? 0;
                 var games = profile?.Games?.Count ?? 0;
+                var light = links == 0 && reg == 0 && GameFileWriter.RecipesOfPackage(ConfigStore.ResolvePortableRoot(item.Path)).Count > 0;
                 _ui.BeginInvoke(() =>
                 {
                     item.Profile = profile;
                     item.LinkCount = links;
                     item.RegCount = reg;
                     item.GameCount = games;
-                    item.ModeLabel = links == 0 && reg > 0 ? "Только реестр" : "Полный портабл";
+                    item.ModeLabel = light ? "Лёгкий пакет" : links == 0 && reg > 0 ? "Только реестр" : "Полный портабл";
                 });
             }
             catch (Exception ex)

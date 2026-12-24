@@ -140,8 +140,9 @@ public static class RecipeGameScanner
             return found;
         }
 
-        // Пока понимаем только JSON-манифесты (Epic .item). Другой формат — не выдумываем.
-        if (!string.Equals(spec.Format ?? "json", "json", StringComparison.OrdinalIgnoreCase))
+        // JSON-манифесты (Epic .item) и xml-настройки со списком игр (Wargaming, Lesta). Другой формат — не выдумываем.
+        var xml = string.Equals(spec.Format, "xml", StringComparison.OrdinalIgnoreCase);
+        if (!xml && !string.Equals(spec.Format ?? "json", "json", StringComparison.OrdinalIgnoreCase))
         {
             return found;
         }
@@ -160,6 +161,21 @@ public static class RecipeGameScanner
         {
             try
             {
+                if (xml)
+                {
+                    var settings = new System.Xml.XmlDocument { XmlResolver = null };
+                    settings.LoadXml(File.ReadAllText(file));
+                    foreach (System.Xml.XmlNode node in settings.SelectNodes(spec.InstallDirKey ?? "/none")!)
+                    {
+                        if (NormalizeDir(node.InnerText.Trim()) is { } dirInFile)
+                        {
+                            found.Add(new InstalledGame(recipe.Name, FolderName(dirInFile, dirInFile), dirInFile, [], Path.GetFileName(file), recipe.Id));
+                        }
+                    }
+
+                    continue;
+                }
+
                 using var doc = JsonDocument.Parse(File.ReadAllText(file));
                 var root = doc.RootElement;
                 var name = spec.NameKey is { Length: > 0 } nk && root.TryGetProperty(nk, out var n) ? n.GetString() : null;
@@ -278,7 +294,8 @@ public static class RecipeGameScanner
         }
 
         var dir = StyledDir(folder, games.Registry?.PathStyle);
-        foreach (var write in games.Write)
+        // Запись в файл лаунчера (File) — не реестр, её делает GameFileWriter.
+        foreach (var write in games.Write.Where(w => string.IsNullOrWhiteSpace(w.File)))
         {
             if (id is null && (write.Key + write.Value + write.Data).Contains("{id}", StringComparison.OrdinalIgnoreCase))
             {

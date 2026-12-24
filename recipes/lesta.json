@@ -49,6 +49,11 @@
       },
       {
         "Date": "2026-12-24",
+        "What": "лёгкий пакет без ссылок: после отката Run.bat вписал игру сам, LGC показал «Установлено»",
+        "How": "стёрты preferences.xml, apps\\, Uninstall и AppData, запуск Run.bat; --rollback-drill --clean-pc --apply зелёный"
+      },
+      {
+        "Date": "2026-12-24",
         "What": "lgc.exe, запущенный по пути D:, показывает ошибку 8015; тот же exe через ссылку C:\\ProgramData\\Lesta открывается",
         "How": "junction на копию на D:, с ветками Classes\\lgc и Uninstall и без них"
       },
@@ -58,7 +63,7 @@
         "How": "--auto-folder в D:\\Programs\\Lesta, --verify-package до и после запуска, --rollback-drill --clean-pc, снимок окна, потом --restore-package"
       }
     ],
-    "ToVerify": "Вписывание working_dir самим линкером: Games.Write с File пока не исполняется."
+    "ToVerify": null
   },
   "Detect": {
     "Match": [
@@ -215,7 +220,8 @@
         "Format": "xml",
         "AppendUnder": "/protocol/application/games_manager/games",
         "Element": "<game><working_dir>{dir}</working_dir></game>",
-        "UniqueBy": "working_dir"
+        "UniqueBy": "working_dir",
+        "Create": "<?xml version=\"1.0\" encoding=\"utf-8\"?><protocol name=\"preferences\" version=\"3.26\"/>"
       }
     ]
   },

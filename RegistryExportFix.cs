@@ -148,6 +148,55 @@ public static class RegistryExportFix
         return string.Join('\n', lines);
     }
 
+    // C:\\Users\\<имя> в значении .reg (черта удвоена). Общие профили и короткие имена (836D~1 — временные
+    // папки установщика) не в счёт. Кавычка записана как \x22: выражение уходит и в Run.bat, в PowerShell.
+    internal const string UserFolderPattern =
+        @"[A-Za-z]:\\\\Users\\\\(?!(?:Public|Default|Default User|All Users)(?:\\|\x22))([^\\/:*?<>|~\x22\r\n]+)(?=\\\\|\x22)";
+
+    // Под какими пользователями записаны пути в папки программы (inProfile — эти папки без C:\Users\<имя>\).
+    // Остальное на запуск не влияет: откуда ставили (InstallSource), ярлык на столе. Сведения для
+    // «Установка и удаление программ» — тоже: пакет удаляют не оттуда.
+    internal static IReadOnlyList<string> UserFolders(string regText, IReadOnlyCollection<string> inProfile)
+    {
+        var found = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Файл в старой кодировке подстановка не трогает, значит, и обещать её нельзя.
+        if (regText.StartsWith("REGEDIT4", StringComparison.Ordinal) || regText.Contains('\uFFFD'))
+        {
+            return [];
+        }
+
+        var uninstall = false;
+        foreach (var line in regText.Split('\n'))
+        {
+            if (line.StartsWith('['))
+            {
+                uninstall = line.Contains(@"\CurrentVersion\Uninstall\", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (uninstall)
+            {
+                continue;
+            }
+
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(line, UserFolderPattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                var rest = line[(m.Index + m.Length)..].Replace(@"\\", @"\").TrimStart('\\');
+                if (inProfile.Any(f => rest.StartsWith(f, StringComparison.OrdinalIgnoreCase) && (rest.Length == f.Length || rest[f.Length] is '\\' or '"')))
+                {
+                    found.Add(m.Value.Replace(@"\\", @"\"));
+                }
+            }
+        }
+
+        return [.. found];
+    }
+
+    // Пути сборщика → пути того, кто сейчас за этим ПК. То же самое Run.bat делает на клиенте.
+    internal static string RebaseUserPaths(string regText, string userProfile) =>
+        System.Text.RegularExpressions.Regex.Replace(regText, UserFolderPattern, _ => userProfile.TrimEnd('\\').Replace(@"\", @"\\"),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     // hex(1)/hex(2) обратно в читаемую строку: проверка на чужую программу смотрит на пути в тексте.
     internal static string DecodeHexStrings(string regText) =>
         System.Text.RegularExpressions.Regex.Replace(regText, @"=(hex\([12]\):(?:[0-9a-fA-F]{2},?(?:\\\r?\n\s*)?)*)",

@@ -768,6 +768,13 @@ public static class ModeDecider
 
             case LauncherMode.Reg:
                 v.Advice.Add("Ссылки на сам лаунчер не нужны — нужна регистрация игр (ветки реестра или файл лаунчера на C:) и путь библиотеки.");
+                if (RecipeStore.Get(v.Id ?? "") is { } writable && GameFileWriter.Supports(writable))
+                {
+                    v.Advice.Add($"Соберите лёгкий пакет: «Лаунчеры на ПК» → «Лёгкий пакет» или --light-package --launcher {writable.Id} --destination \"D:\\Programs\\{writable.Name}\". " +
+                                 "Его Run.bat вписывает игры с игрового диска и запускает лаунчер.");
+                    break;
+                }
+
                 v.Advice.Add("Отдельного reg-пакета линкер пока не собирает: регистрация игр — --register-games / --sync-games " +
                              "на пакете (или полный пакет, как раньше).");
                 break;

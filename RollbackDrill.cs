@@ -75,6 +75,16 @@ public static partial class RollbackDrill
             log($"  {link.Source}  ->  {link.Target}");
         }
 
+        var fileGames = CollectFileGames(portableRoot);
+        foreach (var file in fileGames)
+        {
+            log($"Записей об играх будет убрано из {file.Path}: {file.Games.Count}");
+            foreach (var game in file.Games)
+            {
+                log($"  {game}");
+            }
+        }
+
         log($"Веток реестра будет удалено: {registryKeys.Count}");
         foreach (var key in registryKeys)
         {
@@ -141,15 +151,16 @@ public static partial class RollbackDrill
             return new DrillResult(false, [new DrillCheck("Run.bat на месте", false, runBat) { Code = "run_bat_missing" }], 0, 0);
         }
 
-        if (links.Count == 0 && registryKeys.Count == 0 && services.Count == 0 && installerKeys.Count == 0)
+        if (links.Count == 0 && registryKeys.Count == 0 && services.Count == 0 && installerKeys.Count == 0 && fileGames.Count == 0)
         {
-            log("ОТКАЗ: сносить нечего — ни применённых ссылок, ни несистемных веток реестра.");
+            log("ОТКАЗ: сносить нечего — ни применённых ссылок, ни несистемных веток реестра, ни игр в файле лаунчера.");
             return new DrillResult(false, [new DrillCheck("Есть что откатывать", false, "пусто")], 0, 0);
         }
 
         // 3. Занятые папки. Если лаунчер запущен, Run.bat не сможет пересоздать junction
         // (папка занята) — и репетиция покажет отказ пакета там, где виноват живой процесс.
-        var busy = PortableEngine.FindProcessesHoldingSources(profile, includeTargets: true);
+        var busy = PortableEngine.FindProcessesHoldingSources(profile, includeTargets: true)
+            .Concat(fileGames.Where(f => GameFileWriter.LauncherRunning(f.Recipe)).Select(f => f.Recipe.Name)).ToList();
         if (busy.Count > 0)
         {
             log("ОТКАЗ: папки пакета держат живые процессы — сначала Stop.bat:");
@@ -223,6 +234,14 @@ public static partial class RollbackDrill
             {
                 log($"  НЕ СНЯТА: {link.Source} — {ex.Message}");
             }
+        }
+
+        foreach (var file in fileGames)
+        {
+            File.Copy(file.Path, file.Backup(drillDir), overwrite: true);
+            var text = GameFileWriter.ReadText(file.Path, out var encoding);
+            GameFileWriter.WriteText(file.Path, GameFileWriter.RemoveAll(text, file.Write), encoding);
+            log($"  игры убраны из файла: {file.Path}");
         }
 
         var removedKeys = 0;
@@ -328,6 +347,15 @@ public static partial class RollbackDrill
             checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail) { Code = "registry" });
         }
 
+        foreach (var file in fileGames)
+        {
+            var back = file.CurrentGames();
+            foreach (var game in file.Games)
+            {
+                checks.Add(new DrillCheck($"Игра вписана снова: {Path.GetFileName(game)}", back.Contains(game, StringComparer.OrdinalIgnoreCase), $"{game} в {file.Path}") { Code = "games" });
+            }
+        }
+
         // Главный смысл всей программы: после отката клиент должен ВИДЕТЬ игры платформы.
         var invisible = CountInvisibleGames(profile, log);
         if (invisible >= 0)
@@ -369,6 +397,14 @@ public static partial class RollbackDrill
             }
         }
 
+        // Файл лаунчера — тоже состояние этой машины: возвращаем, как был. Лаунчер ещё открыт
+        // (--no-stop) — не трогаем: он всё равно перепишет файл при выходе.
+        foreach (var file in fileGames.Where(f => !GameFileWriter.LauncherRunning(f.Recipe)))
+        {
+            File.Copy(file.Backup(drillDir), file.Path, overwrite: true);
+            log($"Файл лаунчера возвращён, как был: {file.Path}");
+        }
+
         // Следы установщика и службы возвращаем ВСЕГДА, и при успехе тоже: это состояние
         // сборочной машины, а не пакета, — после проверки она должна остаться как была.
         if (installerBackups.Count > 0 || removedServices.Count > 0)
@@ -404,6 +440,40 @@ public static partial class RollbackDrill
             : "Пакет НЕ переживает откат образа. Смотрите провалы выше — на рабочем ПК это случится после перезагрузки.");
 
         return new DrillResult(success, checks, removedLinks, removedKeys) { InstallerKeys = installerKeys };
+    }
+
+    private sealed record FileGames(LauncherRecipe Recipe, RecipeRegistryWrite Write, string Path, List<string> Games)
+    {
+        public string Backup(string drillDir) => System.IO.Path.Combine(drillDir, $"{Recipe.Id}-{System.IO.Path.GetFileName(Path)}");
+
+        public List<string> CurrentGames()
+        {
+            try
+            {
+                return File.Exists(Path) ? GameFileWriter.Read(GameFileWriter.ReadText(Path, out _), Write) : [];
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+            {
+                return [];
+            }
+        }
+    }
+
+    // Игры, которые пакет вписывает в файл лаунчера на C:. Файл за ссылкой живёт в пакете и отката
+    // не боится. Игру на C: или без папки пакет вписать и не должен — её не ждём.
+    private static List<FileGames> CollectFileGames(string portableRoot)
+    {
+        var system = Path.GetPathRoot(Environment.SystemDirectory)!;
+        return GameFileWriter.RecipesOfPackage(portableRoot)
+            .Select(recipe =>
+            {
+                var write = GameFileWriter.FileWrite(recipe)!;
+                var file = new FileGames(recipe, write, GameFileWriter.FilePath(write), []);
+                file.Games.AddRange(file.CurrentGames().Where(g => Directory.Exists(g) && !g.StartsWith(system, StringComparison.OrdinalIgnoreCase)));
+                return file;
+            })
+            .Where(f => f.Games.Count > 0 && string.Equals(PlatformGameScanner.ResolveThroughLinks(f.Path), f.Path, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     // Ссылки, которые реально применены и ведут в этот пакет. Манифест может описывать
@@ -639,7 +709,7 @@ public static partial class RollbackDrill
         return key;
     }
 
-    private static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir, ISet<string>? managed = null)
+    internal static (bool Ok, string Detail) VerifyKeyMatchesPackage(string key, AppProfile profile, string drillDir, ISet<string>? managed = null)
     {
         var expected = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in PortableEngine.CollectRegistryFilesForDrill(profile))
@@ -687,6 +757,9 @@ public static partial class RollbackDrill
         }
 
         var actual = ParseReg(actualFile);
+        // Пакет собран под другим пользователем: Run.bat подставил папку этого, так и должно быть.
+        var userPaths = PortableEngine.PackageUserFolders(profile).Count > 0;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         foreach (var (expectedKey, expectedValues) in expected)
         {
@@ -707,7 +780,8 @@ public static partial class RollbackDrill
                     return (false, $"нет значения «{name}» в {expectedKey}");
                 }
 
-                if (!string.Equals(CanonicalValue(current), CanonicalValue(value), StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(CanonicalValue(current), CanonicalValue(value), StringComparison.OrdinalIgnoreCase)
+                    && !(userPaths && string.Equals(CanonicalValue(current), CanonicalValue(RegistryExportFix.RebaseUserPaths(value, home)), StringComparison.OrdinalIgnoreCase)))
                 {
                     return (false, $"значение «{name}» разошлось: в пакете {Shorten(value)}, в реестре {Shorten(current)}");
                 }

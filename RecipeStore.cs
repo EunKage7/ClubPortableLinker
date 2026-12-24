@@ -298,6 +298,15 @@ public static class RecipeStore
             yield return "Games.Discovery = files, но нет Games.Files.Dir/Pattern";
         }
 
+        // json и ini в схеме есть, но не исполняются: такой рецепт годен, просто вписывать не умеем.
+        foreach (var write in games.Write.Where(w => w.File is { Length: > 0 } && string.Equals(w.Format, "xml", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (GameFileWriter.Problem(write) is { } problem)
+            {
+                yield return "Games.Write: " + problem;
+            }
+        }
+
         foreach (var key in games.Registry?.ConfirmKeys ?? [])
         {
             if (GameWriteGuard.CheckCapture(recipe, key.Replace("{id}", "0", StringComparison.OrdinalIgnoreCase)) is not null)

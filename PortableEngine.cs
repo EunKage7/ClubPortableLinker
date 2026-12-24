@@ -1394,7 +1394,7 @@ public static class PortableEngine
 
         if (apply)
         {
-            RunProcess(RegExePath, $"import \"{path}\"");
+            ImportForThisUser(path, log);
             log("  импортировано");
             // Что именно импортировали — единственный след: сам импорт реестра необратим,
             // прежние значения ключей пакету неизвестны (см. комментарий к Restore).
@@ -1402,6 +1402,72 @@ public static class PortableEngine
                 note: "ветки реестра импортированы (откату не подлежат)");
         }
     }
+
+    // Пакет собран под другим пользователем: в значениях его C:\Users\<имя>. Сам файл не меняем.
+    private static void ImportForThisUser(string path, Action<string> log)
+    {
+        var text = File.ReadAllText(path);
+        var mine = RegistryExportFix.RebaseUserPaths(text, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        if (text.Contains('\uFFFD') || text.StartsWith("REGEDIT4", StringComparison.Ordinal) || string.Equals(text, mine, StringComparison.OrdinalIgnoreCase))
+        {
+            RunProcess(RegExePath, $"import \"{path}\"");
+            return;
+        }
+
+        var folder = Directory.CreateTempSubdirectory("cpl-reg-");
+        try
+        {
+            var copy = Path.Combine(folder.FullName, Path.GetFileName(path));
+            File.WriteAllText(copy, mine, Encoding.Unicode);
+            RunProcess(RegExePath, $"import \"{copy}\"");
+            log("  пути пользователя подставлены под этот ПК");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    // Под какими пользователями записаны пути к программе в .reg пакета.
+    internal static IReadOnlyList<string> PackageUserFolders(AppProfile profile)
+    {
+        var root = SafeFullPath(PathTokens.Expand(profile.PortableRoot, profile));
+        if (string.IsNullOrEmpty(root))
+        {
+            return [];
+        }
+
+        // Те же папки, что импортирует Run.bat.
+        var folders = new[] { Path.Combine(ConfigStore.PortableDirectoryName, "Registry"), "Registry", "Reg" }
+            .Select(f => Path.Combine(root, f)).Where(Directory.Exists);
+
+        // Папки программы в профиле; сам профиль отрезаем: пакет мог быть собран под другим именем.
+        var inProfile = profile.AllLinks().Select(l => RunBatSourceInProfile(SafeFullPath(PathTokens.Expand(l.Source, profile))))
+            .Where(rest => rest.Length > 0).ToList();
+        return [.. folders.SelectMany(f => Directory.EnumerateFiles(f, "*.reg", SearchOption.AllDirectories))
+            .SelectMany(f => RegistryExportFix.UserFolders(File.ReadAllText(f), inProfile))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static string RunBatSourceInProfile(string source)
+    {
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') + "\\";
+        if (source.StartsWith(profile, StringComparison.OrdinalIgnoreCase))
+        {
+            return source[profile.Length..].TrimEnd('\\');
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(source, @"^[A-Za-z]:\\Users\\(?!Public\\|Default\\|All Users\\)[^\\]+\\(.+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value.TrimEnd('\\') : "";
+    }
+
+    internal const string UserPathsRoutine = ":reguser";
+
+    // Run.bat, собранный до этой правки, импортирует пути сборщика как есть.
+    internal static bool RunBatKeepsBuilderPaths(AppProfile profile, string batchPath) =>
+        File.Exists(batchPath) && PackageUserFolders(profile).Count > 0
+        && !File.ReadLines(batchPath).Any(line => line.Trim().Equals(UserPathsRoutine, StringComparison.OrdinalIgnoreCase));
 
     // Кодировка командных файлов.
     //
@@ -2108,11 +2174,15 @@ public static class PortableEngine
             .AppendLine("rem Реестр программы: пути в нём на C:, как при обычной установке.")
             .AppendLine(":reg");
 
-        AppendRunBatRegistry(content, profile);
+        var userFolders = AppendRunBatRegistry(content, profile);
 
         content
             .AppendLine("exit /b 0")
-            .AppendLine()
+            .AppendLine();
+
+        AppendRunBatUserPaths(content, userFolders);
+
+        content
             // Импорт одного .reg под админом — только если в нём нет запрещённых веток
             // (автозапуск, перехват exe, политики: PackageTrust). Файл мог появиться в пакете
             // ПОСЛЕ сборки — игровой диск доступен на запись юзерам клуба, — поэтому проверка
@@ -2152,7 +2222,44 @@ public static class PortableEngine
             .AppendLine("exit /b 1");
     }
 
-    private static void AppendRunBatRegistry(StringBuilder content, AppProfile profile)
+    // Пути C:\Users\<сборщик> в .reg → профиль того, кто запустил. Под тем же пользователем выходит сразу:
+    // PowerShell стоит полсекунды. При загрузке от SYSTEM не подставляет: его профиль — не профиль игрока.
+    // Не вышло (PowerShell закрыт политикой) — строка в журнале, и импортируются исходные файлы, как раньше.
+    private static void AppendRunBatUserPaths(StringBuilder content, IReadOnlyList<string> userFolders)
+    {
+        if (userFolders.Count == 0)
+        {
+            return;
+        }
+
+        content
+            .AppendLine("rem Пакет собран под другим пользователем: его папку в .reg заменяем на папку этого.")
+            .AppendLine(UserPathsRoutine)
+            .AppendLine("if /i \"%USERPROFILE%\"==\"%SystemRoot%\\system32\\config\\systemprofile\" exit /b 0");
+        if (userFolders is [var only] && only.All(c => char.IsLetterOrDigit(c) || c is ':' or '\\' or ' ' or '-' or '_' or '.'))
+        {
+            content.AppendLine($"if /i \"%USERPROFILE%\"==\"{only}\" exit /b 0");
+        }
+
+        content
+            .AppendLine("set \"CPL_REGTMP=%TEMP%\\cpl-reg-%RANDOM%%RANDOM%\"")
+            .AppendLine("powershell -NoProfile -Command \"$ErrorActionPreference='Stop'; $d=$env:CPL_REGTMP; [void][IO.Directory]::CreateDirectory($d); "
+                + "$h=$env:USERPROFILE.TrimEnd('\\').Replace('\\','\\\\').Replace('$','$$'); $i=0; "
+                + "foreach ($f in [IO.Directory]::GetFiles($env:CPL_REG,'*.reg','AllDirectories')) { $t=[IO.File]::ReadAllText($f); "
+                + $"$n=[regex]::Replace($t,'(?i){RegistryExportFix.UserFolderPattern}',$h); $i++; "
+                + "$o=[IO.Path]::Combine($d,$i.ToString('d4')+'-'+[IO.Path]::GetFileName($f)); "
+                + "if ($n -ceq $t -or $t.StartsWith('REGEDIT4') -or $t.Contains([string][char]0xFFFD)) { [IO.File]::Copy($f,$o) } else { [IO.File]::WriteAllText($o,$n,[Text.Encoding]::Unicode) } }\" >nul 2>nul")
+            .AppendLine("if errorlevel 1 goto :reguser_raw")
+            .AppendLine("set \"CPL_REG=%CPL_REGTMP%\"")
+            .AppendLine("exit /b 0")
+            .AppendLine(":reguser_raw")
+            .AppendLine($"if not exist \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\\\" mkdir \"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\" >nul 2>nul")
+            .AppendLine($"echo %date% %time% Папка пользователя в реестре не подставлена, пути остались от сборочного ПК>>\"%PORTABLE_ROOT%{ConfigStore.PortableDirectoryName}\\Logs\\{PackageLayout.RunLogName}\"")
+            .AppendLine("exit /b 0")
+            .AppendLine();
+    }
+
+    private static IReadOnlyList<string> AppendRunBatRegistry(StringBuilder content, AppProfile profile)
     {
         var serviceRegistry = ConfigStore.PortableDirectoryName + "\\Registry";
         var portableRoot = Path.GetFullPath(PathTokens.Expand(profile.PortableRoot, profile)).TrimEnd('\\');
@@ -2192,12 +2299,27 @@ public static class PortableEngine
             }
         }
 
+        // Считаем после цикла выше: он мог докопировать .reg внутрь пакета.
+        var userFolders = PackageUserFolders(profile);
         // Все .reg из служебных папок пакета: положил/поправил .reg — импортируется без пересборки.
         foreach (var folder in globFolders)
         {
+            if (userFolders.Count > 0)
+            {
+                content
+                    .AppendLine($"set \"CPL_REG=%PORTABLE_ROOT%{folder}\"")
+                    .AppendLine("set \"CPL_REGTMP=\"")
+                    .AppendLine($"call {UserPathsRoutine}")
+                    .AppendLine("if exist \"%CPL_REG%\" for /r \"%CPL_REG%\" %%r in (*.reg) do call :regimport \"%%r\"")
+                    .AppendLine("if defined CPL_REGTMP rd /s /q \"%CPL_REGTMP%\" >nul 2>nul");
+                continue;
+            }
+
             content.AppendLine(
                 $"if exist \"%PORTABLE_ROOT%{folder}\" for /r \"%PORTABLE_ROOT%{folder}\" %%r in (*.reg) do call :regimport \"%%r\"");
         }
+
+        return userFolders;
     }
 
     // Имя программы в echo/rem: убираем то, что cmd поймёт как команду или переменную.

@@ -7,8 +7,8 @@ namespace ClubPortableLinker;
 //   1. как есть: лаунчер запускается и видит игру (иначе проверять нечего);
 //   2. откат: всё, что лаунчер записал на C:, отложено в сторону. Увидел игру → «не нужен»;
 //   3. вернули ветки реестра про игры. Увидел → «только reg»;
-//   4. вернули ещё и файлы про игры. Увидел → «полный», но известно, какой файл решает. Вписывать
-//      игры в файл лаунчера линкер пока не умеет (Games.Write с File в рецепте не исполняется);
+//   4. вернули ещё и файлы про игры. Увидел → известно, какой файл решает. Рецепт умеет вписать
+//      в него игру (Games.Write с File: Wargaming, Lesta) → «только reg», иначе «полный»;
 //   5. не увидел и так → «полный».
 // Этапы 3–4 идут поверх этапа 2 без повторного отката: человек входит в аккаунт один раз.
 // В конце всё возвращается как было — и при успехе, и при отмене, и после падения (журнал).
@@ -346,9 +346,13 @@ public sealed partial class LauncherCheck(ICheckRunner runner, Func<WizardPrompt
                 case true:
                     record.GameFiles = [.. state.GameFiles.Select(ProgramFootprint.Portablize)];
                     record.Facts.Add($"Хватило файлов: {string.Join("; ", record.GameFiles)}.");
-                    record.Mode = "full";
+                    var writable = RecipeStore.All.FirstOrDefault(r => GameFileWriter.Supports(r) &&
+                        state.GameFiles.Any(f => Path.GetFullPath(f).Equals(GameFileWriter.FilePath(GameFileWriter.FileWrite(r)!), StringComparison.OrdinalIgnoreCase)));
+                    record.Mode = writable is null ? "full" : "reg";
                     record.Reason = $"После отката лаунчер забывает игру: он помнит её в файле {record.GameFiles[0]}, а не в реестре. " +
-                                    "Файл откатывается вместе с C:, и .reg его не вернёт, поэтому нужен полный пакет.";
+                                    (writable is null
+                                        ? "Файл откатывается вместе с C:, и .reg его не вернёт, поэтому нужен полный пакет."
+                                        : "Линкер умеет вписать её туда сам при каждом запуске, полный пакет не нужен.");
                     return (CheckOutcome.Verdict, record.Reason);
             }
 

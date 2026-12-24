@@ -284,17 +284,29 @@ public static partial class Cli
             // собственным файлам и восстанавливаем ветки реестра.
             if (args.Contains("--register-games", StringComparer.OrdinalIgnoreCase))
             {
-                var regPackage = ValueAfter(args, "--package")
-                    ?? throw new InvalidOperationException("Не указан --package для --register-games.");
+                // Без пакета — только лаунчеры, которые помнят игры в своём файле (Wargaming, Lesta).
+                var fileLauncher = args.Contains("--launcher", StringComparer.OrdinalIgnoreCase) ? FileLauncher(args) : null;
+                var regPackage = ValueAfter(args, "--package");
+                if (regPackage is null && fileLauncher is null)
+                {
+                    throw new InvalidOperationException("Не указан --package для --register-games (или --launcher lesta|wargaming, если пакета нет).");
+                }
+
                 var regApply = args.Contains("--apply", StringComparer.OrdinalIgnoreCase);
                 var roots = SplitRoots(ValueAfter(args, "--roots")) ?? DefaultGameRoots();
 
-                var regConfig = ConfigStore.Load(regPackage);
-                var regProfile = ResolveProfile(args, regConfig);
-                var regRoot = ConfigStore.ResolvePortableRoot(regPackage);
+                var regConfig = regPackage is null ? null : ConfigStore.Load(regPackage);
+                var regProfile = regConfig is null
+                    ? new AppProfile { Name = fileLauncher!.Name, PortableRoot = AppContext.BaseDirectory }
+                    : ResolveProfile(args, regConfig);
 
                 output.WriteLine($"Ищу игры на диске: {string.Join("; ", roots)}");
                 var discovered = DiskGameScanner.Scan(roots, output.WriteLine);
+                if (fileLauncher is not null)
+                {
+                    discovered = discovered.Where(g => fileLauncher.Id.Equals(g.RecipeId, StringComparison.OrdinalIgnoreCase)).ToList();
+                }
+
                 if (discovered.Count == 0)
                 {
                     output.WriteLine("Игр не найдено. Укажите папки через --roots.");
@@ -329,8 +341,9 @@ public static partial class Cli
                 output.WriteLine($"Прописано: {registration.Registered}, уже видны: {registration.AlreadyVisible}, " +
                                  $"без платформы: {registration.Unknown}, ошибок: {registration.Failed}");
 
-                if (regApply && registration.Registered > 0)
+                if (regApply && registration.Registered > 0 && regConfig is not null)
                 {
+                    var regRoot = ConfigStore.ResolvePortableRoot(regPackage!);
                     // Манифест и целостность обязаны догнать реальность: без этого пакет
                     // приедет в клуб без новых .reg, и после отката образа всё повторится.
                     ConfigStore.SavePackage(regRoot, regConfig);
@@ -344,6 +357,22 @@ public static partial class Cli
                 }
 
                 return registration.Failed > 0 ? 2 : registration.Registered > 0 && !regApply ? 2 : 0;
+            }
+
+            // Лёгкий пакет: лаунчер в образе C:, на игровом диске только Run.bat, который вписывает
+            // ему найденные игры и запускает. Ссылок и .reg нет.
+            if (args.Contains("--light-package", StringComparer.OrdinalIgnoreCase))
+            {
+                var light = GameFileWriter.BuildLightPackage(
+                    FileLauncher(args),
+                    ValueAfter(args, "--destination") ?? throw new InvalidOperationException("Не указан --destination (куда собрать пакет) для --light-package."),
+                    ValueAfter(args, "--source"),
+                    !args.Contains("--no-apply", StringComparer.OrdinalIgnoreCase),
+                    output.WriteLine);
+                output.WriteLine("");
+                output.WriteLine($"Лёгкий пакет готов: {light.PackageFolder}");
+                output.WriteLine("Запускайте лаунчер через его Run.bat. Проверка: --rollback-drill --package \"" + light.PackageFolder + "\" --clean-pc --apply");
+                return 0;
             }
 
             // Репетиция отката образа C:. Единственный способ проверить самолечение Run.bat,
@@ -1337,6 +1366,17 @@ public static partial class Cli
         return roots.Length > 0 ? roots : null;
     }
 
+    // --launcher <id или имя>: лаунчер, чьи игры линкер умеет вписать в его файл.
+    private static LauncherRecipe FileLauncher(string[] args)
+    {
+        var known = string.Join(", ", RecipeStore.All.Where(GameFileWriter.Supports).Select(r => r.Id));
+        var name = ValueAfter(args, "--launcher") ?? throw new InvalidOperationException($"Не указан лаунчер: --launcher {known.Replace(", ", "|")}.");
+        var recipe = RecipeStore.Get(name) ?? RecipeStore.ByName(name);
+        return GameFileWriter.Supports(recipe)
+            ? recipe!
+            : throw new InvalidOperationException($"«{name}»: вписывать игры в файл лаунчера линкер умеет только для: {known}.");
+    }
+
     // Где искать игры, если оператор не указал папки. Системный диск НЕ трогаем: игра
     // оттуда всё равно исчезнет с откатом образа, а обход C: занял бы минуты.
     private static string[] DefaultGameRoots()
@@ -1386,7 +1426,7 @@ public static partial class Cli
         "--preview", "--plan",
         "--config", "--source", "--destination", "--name", "--last",
         "--package", "--profile", "--mode", "--snapshot", "--out", "--game", "--game-folder",
-        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--portable-game", "--in-place", "--game-id",
+        "--rollback-drill", "--no-stop", "--clean-pc", "--wait", "--register-games", "--launcher", "--light-package", "--portable-game", "--in-place", "--game-id",
         "--safe", "--no-links", "--no-apply", "--apply", "--force", "--json", "--yes",
         "--decide", "--all", "--in-image", "--strict", "--check-launcher", "--undo",
         "--port", "--resume", "--silent", "--first-run-wait", "--no-first-run", "--no-drill", "--full",
@@ -1744,6 +1784,11 @@ public static partial class Cli
         output.WriteLine("  Линкер опознаёт игру по ЕЁ ФАЙЛАМ (uplay_install.state, .build.info, installerdata.xml,");
         output.WriteLine("  goggame-*.info) и восстанавливает ветки реестра — на этой машине и в пакете.");
         output.WriteLine("  --game-id <номер>: задать номер установки вручную, если определить не вышло.");
+        output.WriteLine();
+        output.WriteLine("Wargaming и Lesta помнят игры в своём файле, а не в реестре. Пакет для этого не нужен:");
+        output.WriteLine("  ClubPortableLinker.exe --register-games --launcher lesta --apply                           (вписать игры на этом ПК)");
+        output.WriteLine("  ClubPortableLinker.exe --light-package --launcher lesta --destination \"D:\\Programs\\Lesta\"  (лаунчер в образе C:, игры");
+        output.WriteLine("  вписывает Run.bat при каждом запуске; ссылок и .reg нет)");
         output.WriteLine();
         output.WriteLine("Портабл ЛЮБОЙ игры, в том числе не из лаунчера (репак, сборка, просто папка):");
         output.WriteLine("  ClubPortableLinker.exe --portable-game --source \"D:\\Games\\Моя игра\" --destination \"D:\\Programs\\МояИгра\"");
