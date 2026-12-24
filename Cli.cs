@@ -1729,6 +1729,9 @@ public static partial class Cli
         output.WriteLine(@"  ClubPortableLinker.exe --harden-package --package ""D:\Programs\EA"" --apply   (закрыть от записи юзерами: .reg, скрипты, папки служб; код 2 = открыт)");
         output.WriteLine(@"  ClubPortableLinker.exe --clean-package --package ""D:\Programs\EA"" --apply    (убрать чужие и запрещённые ветки реестра в карантин)");
         output.WriteLine(@"  ClubPortableLinker.exe --refresh-profile --package ""D:\Programs\BlueStacks"" --apply   (обновить правила запуска старого пакета)");
+        output.WriteLine(@"  ClubPortableLinker.exe --refresh-launcher --package ""D:\Programs\Ubisoft"" --apply   (Run.bat смотрит в папку с номером версии: перевести на актуальную)");
+        output.WriteLine(@"  ClubPortableLinker.exe --relayout --package ""D:\Programs\Epic"" --apply   (старая раскладка пакета: переложить папки в Data\)");
+        output.WriteLine(@"  ClubPortableLinker.exe --serve --report   (обслуживание + итог в Telegram, бот задаётся в linker.settings.json)");
         output.WriteLine(@"  ClubPortableLinker.exe --adopt-orphans --package ""D:\Programs\Epic"" --apply   (ссылки в пакет, которых нет в манифесте: живые взять, мёртвые снять)");
         output.WriteLine(@"  ClubPortableLinker.exe --audit-ready --package ""D:\Programs\RAGEMP""   (хватит ли пакету библиотек на ЧИСТОМ ПК; код 2 = не хватит)");
         output.WriteLine(@"  ClubPortableLinker.exe --profiles                                       (профили-файлы из папки profiles рядом с exe)");
