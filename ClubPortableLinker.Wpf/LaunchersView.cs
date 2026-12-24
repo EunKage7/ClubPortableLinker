@@ -120,6 +120,9 @@ public sealed class LaunchersView : UserControl
         if (!_scanned) await ScanAsync();
     }
 
+    // Диск отключили или вернули: прежний список уже неправда.
+    public Task DrivesChangedAsync() => _scanned ? ScanAsync() : Task.CompletedTask;
+
     public void FocusSearch() => _filter.Focus();
 
     // Для снимка окна: раскрыть подробности лаунчера без мыши.

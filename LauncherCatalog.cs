@@ -131,7 +131,7 @@ public static class LauncherCatalog
         {
             try
             {
-                if (Directory.Exists(dir) &&
+                if (IsReachable(dir) &&
                     (string.IsNullOrEmpty(launcher.MarkerFile) || File.Exists(Path.Combine(dir, launcher.MarkerFile))))
                 {
                     return dir;
@@ -146,13 +146,18 @@ public static class LauncherCatalog
         return null;
     }
 
+    // Directory.Exists верит и битой ссылке: игровой диск отключили, а Epic «установлен», потому что
+    // ссылкой стоит сама его папка. Смотрим, есть ли то, куда она ведёт.
+    internal static bool IsReachable(string folder) =>
+        Directory.Exists(folder) && Directory.Exists(PlatformGameScanner.ResolveThroughLinks(folder));
+
     // Каталог плюс лаунчеры, которых в нём нет, но их проверили на этом ПК (--check-launcher).
     public static IReadOnlyList<LauncherStatus> DetectAll()
     {
         var found = All.Select(l => new LauncherStatus(l, TryLocate(l))).ToList();
         foreach (var check in LauncherCheckStore.Load())
         {
-            if (Directory.Exists(check.ExpandedFolder) &&
+            if (IsReachable(check.ExpandedFolder) &&
                 !found.Any(s => s.Folder is { } f && (ProgramFootprint.IsUnder(f, check.ExpandedFolder) || ProgramFootprint.IsUnder(check.ExpandedFolder, f))))
             {
                 // Имя — ключ строки в окне: у нового Epic оно может совпасть со старым.

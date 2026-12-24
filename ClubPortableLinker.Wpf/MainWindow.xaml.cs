@@ -40,7 +40,8 @@ public partial class MainWindow : Window
     private readonly CommandBar _commands;
     private readonly Comets _comets;
     private readonly DispatcherTimer _diskTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    private bool _diskMissing, _diskChecking, _keepPlace;
+    private bool _diskChecking, _keepPlace;
+    private string _drives = DriveLetters();
     private DateTime _operationStarted, _operationEnded;
     private JournalEntry? _operationError;
     private string? _operation;
@@ -242,6 +243,12 @@ public partial class MainWindow : Window
         if (CloseDrawer()) ShowSection("journal");
     }
 
+    private static string DriveLetters()
+    {
+        try { return string.Concat(Environment.GetLogicalDrives()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
     private async Task CheckDiskAsync()
     {
         if (_diskChecking) return;
@@ -254,9 +261,13 @@ public partial class MainWindow : Window
                 catch { return false; } // не смогли узнать — не пугаем
             });
             DiskBanner.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
-            var back = _diskMissing && !missing;
-            _diskMissing = missing;
-            if (back && !OperationGate.Busy) await RescanAsync();
+            // Любой диск пропал или вернулся: плитки его пакетов иначе висели бы до перезапуска окна.
+            // Идёт операция — запомним позже, на следующей проверке.
+            var drives = DriveLetters();
+            if (drives == _drives || OperationGate.Busy) return;
+            _drives = drives;
+            await RescanAsync();
+            await _launchers.DrivesChangedAsync();
         }
         finally
         {
