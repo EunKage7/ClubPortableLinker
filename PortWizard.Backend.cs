@@ -13,6 +13,9 @@ namespace ClubPortableLinker;
 // поставил, запустить и закрыть программу, собрать, проверить, отрепетировать.
 public sealed class WizardBackend : IWizardBackend
 {
+    // «Остановить мастер» прерывает и ожидание окна в репетиции: снятое она вернёт сама.
+    public CancellationToken Cancellation { get; init; }
+
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public bool IsAdmin()
@@ -833,6 +836,7 @@ public sealed class WizardBackend : IWizardBackend
         var result = RollbackDrill.Run(packageFolder, apply: true, stopAfter: true, log, new DrillOptions
         {
             CleanPc = true,
+            Cancel = Cancellation,
             RegSnapshotPath = regSnapshotPath is not null && File.Exists(regSnapshotPath) ? regSnapshotPath : null
         });
         var shot = Path.Combine(ConfigStore.ResolvePortableRoot(packageFolder), ConfigStore.PortableDirectoryName, "Drill", "launch.png");

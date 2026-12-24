@@ -762,6 +762,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
                 ? "репетиция: как будто программу никогда не ставили…"
                 : $"починил, репетирую ещё раз (попытка {round})…");
             result = DrillOnce(package, out var written);
+            Cancellation.ThrowIfCancellationRequested(); // отменённая репетиция — не провал, чинить нечего
             // Последний круг прошёл, но программа впервые дошла до своих папок — забираем их и
             // проверяем ещё одной репетицией, иначе итог был бы зелёным без её настроек.
             if (round > MaxDrills || round == MaxDrills && !result.Success)

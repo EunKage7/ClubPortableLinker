@@ -49,6 +49,8 @@ public sealed class PackageCard : UserControl
     private readonly Border _busyBox = new() { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 16, 0, 0), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
     private readonly TextBlock _busyTitle = new() { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _busyNote = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly Button _busyCancel = new() { Content = "Отменить", Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, ToolTip = "Остановить и вернуть снятые ссылки и реестр на место" };
+    private PackageItem? _busyItem;
     private readonly ProgressBar _busyBar = new() { Height = 4, Margin = new Thickness(0, 10, 0, 0), IsIndeterminate = true, BorderThickness = new Thickness(0) };
     private readonly ItemsControl _outList = new();
     private readonly Border _outBox = new() { CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 10, 0, 0), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed, MaxHeight = 300 };
@@ -140,7 +142,11 @@ public sealed class PackageCard : UserControl
         page.Children.Add(tabs);
 
         // ход операции и её вывод — общие для всех вкладок, сразу под вкладками
-        _busyBox.Child = new StackPanel { Children = { _busyTitle, _busyNote, _busyBar } };
+        _busyCancel.Style = Res<Style>("Ghost");
+        _busyCancel.Click += (_, _) => OperationGate.Cancel?.Invoke();
+        DockPanel.SetDock(_busyCancel, Dock.Right);
+        var busyHead = new DockPanel { Children = { _busyCancel, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _busyTitle, _busyNote } } } };
+        _busyBox.Child = new StackPanel { Children = { busyHead, _busyBar } };
         page.Children.Add(_busyBox);
         _outList.ItemsSource = _out;
         _outList.ItemTemplate = OutTemplate();
@@ -204,6 +210,7 @@ public sealed class PackageCard : UserControl
     {
         var same = ReferenceEquals(item, _item);
         _item = item;
+        _lib.RefreshMark(item);
         if (!same)
         {
             _profile = null;
@@ -298,7 +305,7 @@ public sealed class PackageCard : UserControl
         _fix.Visibility = integrity ? Visibility.Visible : Visibility.Collapsed;
         _fixText.Text = "Пакет менялся после сборки. Если менял ты сам (галочки игр, свой .reg, правка руками) — перепечатай контроль, и статус станет зелёным. Если не менял — сначала посмотри, что за файл: .reg из чужого пакета импортируется под администратором.";
 
-        _verify.IsEnabled = item.Status != TileStatus.Busy && !_busy;
+        _verify.IsEnabled = CanVerify(item);
         _verify.Content = item.Status == TileStatus.Busy ? "Проверяю…" : "Проверить пакет";
         FillVariants();
         FillIssues(item);
@@ -552,10 +559,13 @@ public sealed class PackageCard : UserControl
         return Has("batch_missing") || Has("batch_outdated") || Has("batch_user_paths") ? "batches" : Has("protocol_missing") ? "heal" : "none";
     }
 
+    // Проверка только читает: операция над одним пакетом не мешает проверить другой.
+    private bool CanVerify(PackageItem item) => item.Status != TileStatus.Busy && !(_busy && ReferenceEquals(_busyItem, item));
+
     // false — проверки не было или она упала: решать по прошлому отчёту нельзя.
     private async Task<bool> VerifyAsync()
     {
-        if (_item is not { } item || _busy) return false;
+        if (_item is not { } item || !CanVerify(item)) return false;
         _verify.IsEnabled = false;
         _verify.Content = "Проверяю…";
         var done = await _lib.VerifyAsync(item);
@@ -611,27 +621,50 @@ public sealed class PackageCard : UserControl
 
     private async Task DrillAsync(bool apply)
     {
-        if (!RequirePackage(out var root)) return;
+        if (!RequirePackage(out var root) || _item is not { } item) return;
         if (apply && !await Ask(
                 "Провести репетицию чистого ПК?",
-                "Линкер снимет junction-ссылки и ветки реестра этого пакета, как будто C: откатился, затем запустит Run.bat и дождётся окна программы.\n\n• программа откроется и закроется сама\n• если Run.bat не справится, ссылки и реестр вернёт кнопка «Применить всё»\n• закрой программу пакета перед началом",
+                "Линкер снимет junction-ссылки и ветки реестра этого пакета, как будто C: откатился, затем запустит Run.bat и дождётся окна программы.\n\n• программа откроется и закроется сама\n• остановить можно в любой момент кнопкой «Отменить»\n• при отмене и при неудаче линкер сам вернёт ссылки и реестр\n• закрой программу пакета перед началом",
                 "Да, провести", danger: true)) return;
 
+        using var stop = new CancellationTokenSource();
         var (ok, result) = await RunOp(apply ? "Репетиция чистого ПК" : "План репетиции", log =>
-            RollbackDrill.Run(root, apply, stopAfter: true, log, new DrillOptions { CleanPc = apply }));
+            RollbackDrill.Run(root, apply, stopAfter: true, log, new DrillOptions
+            {
+                CleanPc = apply,
+                Cancel = stop.Token,
+                Progress = text => Dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested) _busyNote.Text = text; })
+            }), apply ? stop : null);
         if (!ok) return;
-        foreach (var c in result.Checks) Say($"{(c.Ok ? "✔" : "✖")} {c.Name} — {c.Detail}");
-        Say(result.Success
+        void Tell(string line)
+        {
+            if (ReferenceEquals(_item, item)) Say(line);
+            else Logged?.Invoke($"{item.Name}: {line}");
+        }
+
+        if (result.Cancelled)
+        {
+            Tell(result.Checks.All(c => c.Ok)
+                ? "✔ Репетиция отменена, ссылки и реестр на месте."
+                : "✖ Репетиция отменена, но вернулось не всё: " + result.Checks.First(c => !c.Ok).Detail + ". Нажми «Применить всё».");
+            await AfterChangeAsync(item);
+            return;
+        }
+
+        foreach (var c in result.Checks) Tell($"{(c.Ok ? "✔" : "✖")} {c.Name} — {c.Detail}");
+        Tell(result.Success
             ? apply ? "✔ Репетиция пройдена: Run.bat поднял пакет с нуля." : "План готов. Ничего не изменено."
-            : "✖ Репетиция не пройдена — пункты с ✖ выше. Пакет на клиент пока не годится.");
+            : result.Checks.Where(c => !c.Ok).All(c => c.Code == "launch")
+                ? "⚠ Ссылки и реестр Run.bat вернул. Не подтверждён только запуск программы — причина в строке с ✖."
+                : "✖ Репетиция не пройдена — пункты с ✖ выше. Пакет на клиент пока не годится.");
         var shot = Path.Combine(root, ConfigStore.PortableDirectoryName, "Drill", "launch.png");
         if (apply && File.Exists(shot))
         {
-            Say("Снимок окна программы при репетиции: " + shot);
+            Tell("Снимок окна программы при репетиции: " + shot);
             OpenInExplorer(Path.GetDirectoryName(shot)!, select: shot);
         }
 
-        if (apply) await AfterChangeAsync();
+        if (apply) await AfterChangeAsync(item);
     }
 
     // ───────────── Игры и reg ─────────────
@@ -1154,7 +1187,7 @@ public sealed class PackageCard : UserControl
 
     // Одна операция за раз. Работа — в фоне, вывод построчно в карточку и в журнал окна.
     // Ошибка не роняет окно: текст исключения уходит в вывод.
-    private async Task<(bool Ok, T Value)> RunOp<T>(string title, Func<Action<string>, T> work)
+    private async Task<(bool Ok, T Value)> RunOp<T>(string title, Func<Action<string>, T> work, CancellationTokenSource? cancel = null)
     {
         if (_busy)
         {
@@ -1165,21 +1198,34 @@ public sealed class PackageCard : UserControl
         var name = _item?.Name ?? "";
         // Замок общий на окно: применение из карточки не должно идти поверх мастера или
         // обслуживания, а закрытие окна — обрывать перенос на середине.
-        if (!OperationGate.TryEnter($"{title} ({name})"))
+        void Stop()
+        {
+            if (cancel is null || cancel.IsCancellationRequested) return;
+            cancel.Cancel();
+            _busyCancel.IsEnabled = false;
+            _busyNote.Text = "Отменяю и возвращаю всё на место…";
+            Logged?.Invoke($"{name}: отмена");
+        }
+
+        if (!OperationGate.TryEnter($"{title} ({name})", cancel is null ? null : Stop))
         {
             Say($"⚠ Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
             return (false, default!);
         }
 
         _busy = true;
+        _busyItem = _item;
+        _busyCancel.IsEnabled = true;
+        _busyCancel.Visibility = cancel is null ? Visibility.Collapsed : Visibility.Visible;
         _out.Clear();
         ShowOut();
-        _busyTitle.Text = title + "…";
+        _busyTitle.Text = $"{title}: {name}";
         _busyNote.Text = "";
         _busyBox.Visibility = Visibility.Visible;
         PaintActions();
         Logged?.Invoke($"{name}: {title}");
-        void Log(string line) => Dispatcher.BeginInvoke(() => { AddOut(line); Logged?.Invoke($"{name}: {line}"); });
+        // Вывод — только в карточку своего пакета; если открыли другую, строки всё равно идут в «Журнал».
+        void Log(string line) => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_item, _busyItem)) AddOut(line); Logged?.Invoke($"{name}: {line}"); });
         try
         {
             var value = await Task.Run(() => work(Log));
@@ -1199,15 +1245,16 @@ public sealed class PackageCard : UserControl
             OperationGate.Leave();
             _busyBox.Visibility = Visibility.Collapsed;
             PaintActions();
-            if (_item is not null) _verify.IsEnabled = _item.Status != TileStatus.Busy;
+            if (_item is not null) _verify.IsEnabled = CanVerify(_item);
         }
     }
 
     // После любого изменения: манифест заново, проверка заново — плитка и карточка не врут.
-    private async Task AfterChangeAsync()
+    // of — пакет операции: пока она шла, в карточке могли открыть другой.
+    private async Task AfterChangeAsync(PackageItem? of = null)
     {
-        if (_item is not { } item) return;
-        LoadConfig();
+        if ((of ?? _item) is not { } item) return;
+        if (ReferenceEquals(_item, item)) LoadConfig();
         await _lib.ReloadAsync(item);
         await _lib.VerifyAsync(item);
         if (ReferenceEquals(_item, item)) Refresh();

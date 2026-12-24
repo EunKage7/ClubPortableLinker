@@ -36,7 +36,7 @@ public sealed class StatusSun : FrameworkElement
     }
 
     private void SyncPulse() => BeginAnimation(OpacityProperty, Status == TileStatus.Busy && IsVisible && Motion.On
-        ? new DoubleAnimation(1, 0.35, TimeSpan.FromMilliseconds(650)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }
+        ? Motion.Ambient(new DoubleAnimation(1, 0.35, TimeSpan.FromMilliseconds(650)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever })
         : null);
 
     protected override void OnRender(DrawingContext dc)

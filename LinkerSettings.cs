@@ -96,6 +96,53 @@ public sealed class LinkerSettings
         }
     }
 
+    // Отметка «проверен» одна на все дороги: окно, --verify-package, репетиция, ежечасный обход.
+    // Раньше её ставило только окно, и карточка писала «111 дн. назад» о пакете, который сегодня
+    // проверяли командой.
+    public void Mark(string packageRoot, PackageVerificationReport report)
+    {
+        CatalogMarks[MarkKey(packageRoot)] = new CatalogMark
+        {
+            CheckedUtc = DateTime.UtcNow.ToString("O"),
+            State = report.StateText,
+            Errors = report.ErrorCount
+        };
+        Save();
+    }
+
+    // Для команд и фонового обхода. Пакет, которого нет в библиотеке (временный, на флешке), в
+    // настройки не пишем. Отметка — удобство: сама проверка из-за неё не падает.
+    public static void MarkChecked(string packageRoot, PackageVerificationReport report)
+    {
+        try
+        {
+            var key = MarkKey(packageRoot);
+            var settings = Load();
+            var known = settings.CatalogMarks.Keys.Contains(key, StringComparer.OrdinalIgnoreCase)
+                || PackageCatalog.OperatorRoots(settings).Any(root => key.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+            if (known) settings.Mark(key, report);
+        }
+        catch
+        {
+            // настройки недоступны — остаёмся без отметки
+        }
+    }
+
+    public static string MarkKey(string packageRoot) => Path.GetFullPath(packageRoot).TrimEnd('\\');
+
+    // Чужие отметки свежее моих — мои устарели: пакет проверили из другого процесса.
+    public void MergeMarks(IReadOnlyDictionary<string, CatalogMark> disk)
+    {
+        foreach (var (key, mark) in disk)
+        {
+            var mine = CatalogMarks.Keys.FirstOrDefault(k => k.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (mine is null || When(mark) > When(CatalogMarks[mine])) CatalogMarks[mine ?? key] = mark;
+        }
+
+        static DateTime When(CatalogMark mark) => DateTime.TryParse(mark.CheckedUtc, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var when) ? when : DateTime.MinValue;
+    }
+
     // Причина последнего неудачного сохранения (или null). UI показывает её оператору:
     // раньше ошибка глоталась молча, а интерфейс всё равно писал «Папка поиска добавлена» —
     // при запуске с read-only/откатываемого образа или из Program Files настройки и геометрия
@@ -113,6 +160,7 @@ public sealed class LinkerSettings
             if (JsonSerializer.Deserialize<LinkerSettings>(File.ReadAllText(SettingsPath)) is not { } disk) return;
             ReportTelegramToken = disk.ReportTelegramToken;
             ReportTelegramChatId = disk.ReportTelegramChatId;
+            MergeMarks(disk.CatalogMarks);
         }
         catch
         {

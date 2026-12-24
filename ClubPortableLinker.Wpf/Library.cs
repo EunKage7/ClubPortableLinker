@@ -25,6 +25,7 @@ public sealed class Library
 
     public async Task ScanAsync()
     {
+        Settings.ReloadHandEdited(); // проверки из командной строки и фонового обхода
         var roots = PackageCatalog.OperatorRoots(Settings);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var (found, truncated) = await Task.Run(() => PackageCatalog.FindDetailed(roots));
@@ -48,10 +49,18 @@ public sealed class Library
         StartSizeScan(Items.ToList());
     }
 
+    // Карточку открыли: пакет могли проверить командой или обходом, пока окно стояло открытым.
+    public void RefreshMark(PackageItem item)
+    {
+        if (item.Status == TileStatus.Busy || item.LastReport is not null) return;
+        Settings.ReloadHandEdited();
+        ApplyMark(item);
+    }
+
     // Последняя проверка из настроек — чтобы статус был сразу.
     private void ApplyMark(PackageItem item)
     {
-        var key = Path.GetFullPath(item.Path).TrimEnd('\\');
+        var key = LinkerSettings.MarkKey(item.Path);
         if (!Settings.CatalogMarks.TryGetValue(key, out var mark))
         {
             item.Status = TileStatus.Check;
@@ -182,13 +191,7 @@ public sealed class Library
         }
 
         item.LastReport = report;
-        Settings.CatalogMarks[Path.GetFullPath(item.Path).TrimEnd('\\')] = new CatalogMark
-        {
-            CheckedUtc = DateTime.UtcNow.ToString("O"),
-            State = report.StateText,
-            Errors = report.ErrorCount
-        };
-        Settings.Save();
+        Settings.Mark(item.Path, report);
         item.CheckedText = "только что";
         switch (report.State)
         {

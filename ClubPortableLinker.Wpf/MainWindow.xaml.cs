@@ -342,7 +342,7 @@ public partial class MainWindow : Window
         };
         if (Motion.On)
         {
-            rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(seconds)) { RepeatBehavior = RepeatBehavior.Forever });
+            rotate.BeginAnimation(RotateTransform.AngleProperty, Motion.Ambient(new DoubleAnimation(0, 360, TimeSpan.FromSeconds(seconds)) { RepeatBehavior = RepeatBehavior.Forever }));
         }
 
         return brush;
@@ -554,6 +554,25 @@ public partial class MainWindow : Window
         if (OperationGate.Busy && !_wizard.IsBusy)
         {
             e.Cancel = true;
+            if (OperationGate.Cancel is not null)
+            {
+                if (!Ui.Confirm(this, "Отменить и закрыть?",
+                        $"Сейчас выполняется: {OperationGate.What}\n\nЛинкер остановит её, вернёт снятые ссылки и реестр на место и закроется сам.", "Отменить и закрыть", "Вернуться")) return;
+                // Операция могла закончиться, пока висел вопрос.
+                if (!OperationGate.Busy) { _ = Dispatcher.BeginInvoke(Close); return; }
+                void CloseWhenFree()
+                {
+                    if (OperationGate.Busy) return;
+                    OperationGate.Changed -= CloseWhenFree;
+                    _ = Dispatcher.BeginInvoke(Close);
+                }
+
+                OperationGate.Changed -= CloseWhenFree;
+                OperationGate.Changed += CloseWhenFree;
+                OperationGate.Cancel?.Invoke();
+                return;
+            }
+
             Ui.Tell(this, "Идёт работа — закрывать нельзя",
                 $"Сейчас выполняется: {OperationGate.What}\n\nЗакрытие окна прервёт операцию на середине — данные могут остаться между старым путём и пакетом. Дождись строки «Готово» в журнале.");
             return;

@@ -133,7 +133,7 @@ public sealed class ZakatCard : UserControl
         {
             var scale = (ScaleTransform)_reflection[i].RenderTransform;
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, Motion.On
-                ? new DoubleAnimation(1, 0.86 + i * 0.03, TimeSpan.FromSeconds(1.3 + i * 0.37)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } }
+                ? Motion.Ambient(new DoubleAnimation(1, 0.86 + i * 0.03, TimeSpan.FromSeconds(1.3 + i * 0.37)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } })
                 : null);
         }
     }
@@ -210,10 +210,10 @@ static class Starfield
             canvas.Children.Add(dot);
             if (Motion.On)
             {
-                dot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(dot.Opacity, 0.08, TimeSpan.FromSeconds(1.5 + rnd.NextDouble() * 2))
+                dot.BeginAnimation(UIElement.OpacityProperty, Motion.Ambient(new DoubleAnimation(dot.Opacity, 0.08, TimeSpan.FromSeconds(1.5 + rnd.NextDouble() * 2))
                 {
                     AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromSeconds(rnd.NextDouble() * 4)
-                });
+                }));
             }
         }
     }

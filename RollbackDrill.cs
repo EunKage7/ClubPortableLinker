@@ -28,6 +28,8 @@ public static partial class RollbackDrill
     public static DrillResult Run(string packagePath, bool apply, bool stopAfter, Action<string> log, DrillOptions? options = null)
     {
         options ??= new DrillOptions();
+        var cancel = options.Cancel;
+        void Step(string text) => options.Progress?.Invoke(text);
         var checks = new List<DrillCheck>();
         var portableRoot = ConfigStore.ResolvePortableRoot(packagePath);
         var config = ConfigStore.Load(portableRoot);
@@ -181,8 +183,15 @@ public static partial class RollbackDrill
             return new DrillResult(true, [new DrillCheck("План построен", true, $"ссылок {links.Count}, веток {registryKeys.Count}")], links.Count, registryKeys.Count);
         }
 
+        if (cancel.IsCancellationRequested)
+        {
+            return CancelledBeforeStart(log);
+        }
+
         var drillDir = Path.Combine(portableRoot, ConfigStore.PortableDirectoryName, DrillFolder);
         Directory.CreateDirectory(drillDir);
+        File.Delete(Path.Combine(drillDir, "launch.png")); // снимок прошлой репетиции не должен сойти за сегодняшний
+        Step("Сохраняю копии веток реестра…");
 
         // 4. Бэкап ДО сноса. Единственная страховка: если Run.bat не справится, машину надо
         // вернуть в рабочее состояние, а прежние значения веток иначе взять неоткуда.
@@ -215,174 +224,209 @@ public static partial class RollbackDrill
             JsonSerializer.Serialize(links, new JsonSerializerOptions { WriteIndented = true }),
             new UTF8Encoding(false));
 
+        // Последнее место, где отменить можно даром: дальше C: уже разобран.
+        if (cancel.IsCancellationRequested)
+        {
+            return CancelledBeforeStart(log);
+        }
+
         PackageHistory.Append(profile, HistoryOperations.DrillStarted, portableRoot,
             note: $"репетиция отката: ссылок {links.Count}, веток {registryKeys.Count}");
 
-        // 5. Собственно имитация отката образа.
-        log("");
-        log("=== Имитация отката C: ===");
+        // Пока C: разобран, выйти отсюда можно только через возврат из бэкапа — и по кнопке
+        // «Отменить», и при любой ошибке посередине. Раньше исключение после сноса оставляло
+        // машину без ссылок и веток.
+        var cancelled = false;
+        HashSet<int>? pidsBefore = null;
         var removedLinks = 0;
-        foreach (var link in links)
-        {
-            try
-            {
-                DeleteLinkOnly(link.Source);
-                removedLinks++;
-                log($"  ссылка снята: {link.Source}");
-            }
-            catch (Exception ex)
-            {
-                log($"  НЕ СНЯТА: {link.Source} — {ex.Message}");
-            }
-        }
-
-        foreach (var file in fileGames)
-        {
-            File.Copy(file.Path, file.Backup(drillDir), overwrite: true);
-            var text = GameFileWriter.ReadText(file.Path, out var encoding);
-            GameFileWriter.WriteText(file.Path, GameFileWriter.RemoveAll(text, file.Write), encoding);
-            log($"  игры убраны из файла: {file.Path}");
-        }
-
         var removedKeys = 0;
-        foreach (var key in registryKeys)
-        {
-            if (RunReg($"delete \"{key}\" /f") == 0)
-            {
-                removedKeys++;
-                log($"  ветка удалена: {key}");
-            }
-            else
-            {
-                log($"  ветка не удалена (возможно, её и не было): {key}");
-            }
-        }
-
         var removedServices = new List<ServiceState>();
-        foreach (var service in serviceStates)
+        try
         {
-            if (RemoveService(service.Name, log))
-            {
-                removedServices.Add(service);
-            }
-        }
-
-        var removedInstallerKeys = 0;
-        foreach (var key in installerBackups.Keys)
-        {
-            if (RunReg($"delete \"{key}\" /f") == 0)
-            {
-                removedInstallerKeys++;
-            }
-        }
-
-        if (installerBackups.Count > 0)
-        {
-            log($"  веток установщика удалено: {removedInstallerKeys} из {installerBackups.Count}");
-        }
-
-        log($"Снято ссылок: {removedLinks} из {links.Count}, удалено веток: {removedKeys} из {registryKeys.Count}");
-
-        // 6. Самолечение. Запускаем ровно тот файл, который запустится на клубной машине.
-        //
-        // relink-errors.log Run.bat ведёт сам: туда идут и несозданные ссылки, и ветки,
-        // которые не импортировались. Файл живёт между запусками, поэтому запоминаем его
-        // ДЛИНУ до старта — по времени модификации судить нельзя (лог мог обновиться
-        // предыдущей репетицией в ту же минуту, и сегодняшний прогон провалился бы зря).
-        // Следим за ОБОИМИ журналами: старый Run.bat пишет relink-errors.log в корень, новый —
-        // .portable\Logs\run.log. Если смотреть один, жалобы другого не видны и проверка
-        // «не сообщал об отказах» проходит ложно.
-        var runLogs = PackageLayout.RunLogPaths(portableRoot);
-        var sizesBefore = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
-
-        log("");
-        log("=== Самолечение: Run.bat ===");
-        var pidsBefore = CurrentProcessIds();
-        var runOk = RunBatch(runBat, portableRoot, log);
-        checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat) { Code = "run_bat" });
-
-        var sizesAfter = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
-        var complaints = runLogs.SelectMany((p, i) => ReadNewComplaints(p, sizesBefore[i])).ToList();
-        checks.Add(new DrillCheck("Run.bat не сообщал об отказах", sizesAfter.SequenceEqual(sizesBefore),
-            complaints.Count == 0 ? "журнал Run.bat не пополнялся" : string.Join(" | ", complaints.Take(5))) { Code = "complaints" });
-        foreach (var complaint in complaints)
-        {
-            log($"  жалоба Run.bat: {complaint}");
-        }
-
-        // 7. Проверка результата.
-        log("");
-        log("=== Проверка после самолечения ===");
-        var after = PackageVerifier.Verify(portableRoot);
-        log($"Состояние пакета: {after.StateText}");
-        foreach (var issue in after.Issues.Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)).Take(10))
-        {
-            log($"  [{issue.Severity}] {issue.Code}: {issue.Message}");
-        }
-
-        checks.Add(new DrillCheck("Пакет исправен после отката", after.State == PackageState.Ok, after.StateText) { Code = "verify" });
-
-        foreach (var service in removedServices)
-        {
-            var state = QueryService(service.Name);
-            checks.Add(new DrillCheck($"Служба есть в системе: {service.Name}", state.Exists,
-                state.Exists
-                    ? $"Run.bat зарегистрировал её сам ({state.State})"
-                    : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а бездисковый ПК при перезагрузке откатит реестр") { Code = "service" });
-        }
-
-
-        foreach (var link in links)
-        {
-            var restored = IsLinkTo(link.Source, link.Target);
-            checks.Add(new DrillCheck($"Ссылка восстановлена: {Path.GetFileName(link.Source.TrimEnd('\\'))}", restored, link.Source) { Code = "link" });
-        }
-
-        // Ветки сверяем не «существует / нет», а по содержимому: Run.bat импортирует .reg,
-        // и если файл в пакете неполный, ветка появится — но без значения, по которому
-        // лаунчер находит игру. Живой случай ровно такой: игра «установлена», но невидима.
-        foreach (var key in registryKeys)
-        {
-            var (ok, detail) = VerifyKeyMatchesPackage(key, profile, drillDir, PreRunManagedValues(portableRoot));
-            checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail) { Code = "registry" });
-        }
-
-        foreach (var file in fileGames)
-        {
-            var back = file.CurrentGames();
-            foreach (var game in file.Games)
-            {
-                checks.Add(new DrillCheck($"Игра вписана снова: {Path.GetFileName(game)}", back.Contains(game, StringComparer.OrdinalIgnoreCase), $"{game} в {file.Path}") { Code = "games" });
-            }
-        }
-
-        // Главный смысл всей программы: после отката клиент должен ВИДЕТЬ игры платформы.
-        var invisible = CountInvisibleGames(profile, log);
-        if (invisible >= 0)
-        {
-            checks.Add(new DrillCheck("Игры платформы видны", invisible == 0,
-                invisible == 0 ? "невидимых нет" : $"не увидит клиент: {invisible}") { Code = "games" });
-        }
-
-        // Запуск проверяем ПОСЛЕ сверки реестра: за время ожидания окна программа вправе
-        // переписать свои ветки, и сверка после этого ловила бы поведение программы,
-        // а не дыру пакета.
-        if (options.CleanPc && profile.AllBatches().Any(b => !string.IsNullOrWhiteSpace(b.TargetExe)))
-        {
+            // 5. Собственно имитация отката образа.
             log("");
-            log($"=== Запуск программы (жду окно до {options.LaunchTimeoutSeconds} с) ===");
-            var probe = WaitForProgramWindow(programRoots, pidsBefore, drillDir, options.LaunchTimeoutSeconds, log);
-            checks.Add(new DrillCheck("Программа запустилась и открыла окно", probe.Alive, probe.Detail) { Code = "launch" });
+            log("=== Имитация отката C: ===");
+            Step("Снимаю ссылки и ветки реестра пакета…");
+            foreach (var link in links)
+            {
+                cancel.ThrowIfCancellationRequested();
+                try
+                {
+                    DeleteLinkOnly(link.Source);
+                    removedLinks++;
+                    log($"  ссылка снята: {link.Source}");
+                }
+                catch (Exception ex)
+                {
+                    log($"  НЕ СНЯТА: {link.Source} — {ex.Message}");
+                }
+            }
+
+            foreach (var file in fileGames)
+            {
+                cancel.ThrowIfCancellationRequested();
+                File.Copy(file.Path, file.Backup(drillDir), overwrite: true);
+                var text = GameFileWriter.ReadText(file.Path, out var encoding);
+                GameFileWriter.WriteText(file.Path, GameFileWriter.RemoveAll(text, file.Write), encoding);
+                log($"  игры убраны из файла: {file.Path}");
+            }
+
+            foreach (var key in registryKeys)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (RunReg($"delete \"{key}\" /f") == 0)
+                {
+                    removedKeys++;
+                    log($"  ветка удалена: {key}");
+                }
+                else
+                {
+                    log($"  ветка не удалена (возможно, её и не было): {key}");
+                }
+            }
+
+            foreach (var service in serviceStates)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (RemoveService(service.Name, log))
+                {
+                    removedServices.Add(service);
+                }
+            }
+
+            var removedInstallerKeys = 0;
+            foreach (var key in installerBackups.Keys)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (RunReg($"delete \"{key}\" /f") == 0)
+                {
+                    removedInstallerKeys++;
+                }
+            }
+
+            if (installerBackups.Count > 0)
+            {
+                log($"  веток установщика удалено: {removedInstallerKeys} из {installerBackups.Count}");
+            }
+
+            log($"Снято ссылок: {removedLinks} из {links.Count}, удалено веток: {removedKeys} из {registryKeys.Count}");
+
+            // 6. Самолечение. Запускаем ровно тот файл, который запустится на клубной машине.
+            //
+            // relink-errors.log Run.bat ведёт сам: туда идут и несозданные ссылки, и ветки,
+            // которые не импортировались. Файл живёт между запусками, поэтому запоминаем его
+            // ДЛИНУ до старта — по времени модификации судить нельзя (лог мог обновиться
+            // предыдущей репетицией в ту же минуту, и сегодняшний прогон провалился бы зря).
+            // Следим за ОБОИМИ журналами: старый Run.bat пишет relink-errors.log в корень, новый —
+            // .portable\Logs\run.log. Если смотреть один, жалобы другого не видны и проверка
+            // «не сообщал об отказах» проходит ложно.
+            var runLogs = PackageLayout.RunLogPaths(portableRoot);
+            var sizesBefore = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
+
+            log("");
+            log("=== Самолечение: Run.bat ===");
+            Step("Run.bat возвращает ссылки и реестр…");
+            pidsBefore = CurrentProcessIds();
+            var runOk = RunBatch(runBat, portableRoot, log, cancel);
+            checks.Add(new DrillCheck("Run.bat отработал", runOk, runBat) { Code = "run_bat" });
+
+            var sizesAfter = runLogs.Select(p => File.Exists(p) ? new FileInfo(p).Length : 0L).ToArray();
+            var complaints = runLogs.SelectMany((p, i) => ReadNewComplaints(p, sizesBefore[i])).ToList();
+            checks.Add(new DrillCheck("Run.bat не сообщал об отказах", sizesAfter.SequenceEqual(sizesBefore),
+                complaints.Count == 0 ? "журнал Run.bat не пополнялся" : string.Join(" | ", complaints.Take(5))) { Code = "complaints" });
+            foreach (var complaint in complaints)
+            {
+                log($"  жалоба Run.bat: {complaint}");
+            }
+
+            // 7. Проверка результата.
+            log("");
+            log("=== Проверка после самолечения ===");
+            Step("Проверяю, что всё вернулось…");
+            var after = PackageVerifier.Verify(portableRoot);
+            log($"Состояние пакета: {after.StateText}");
+            foreach (var issue in after.Issues.Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase)).Take(10))
+            {
+                log($"  [{issue.Severity}] {issue.Code}: {issue.Message}");
+            }
+
+            checks.Add(new DrillCheck("Пакет исправен после отката", after.State == PackageState.Ok, after.StateText) { Code = "verify" });
+
+            foreach (var service in removedServices)
+            {
+                var state = QueryService(service.Name);
+                checks.Add(new DrillCheck($"Служба есть в системе: {service.Name}", state.Exists,
+                    state.Exists
+                        ? $"Run.bat зарегистрировал её сам ({state.State})"
+                        : "Run.bat её не регистрирует: на чужом ПК служба появится только после перезагрузки, а бездисковый ПК при перезагрузке откатит реестр") { Code = "service" });
+            }
+
+
+            foreach (var link in links)
+            {
+                var restored = IsLinkTo(link.Source, link.Target);
+                checks.Add(new DrillCheck($"Ссылка восстановлена: {Path.GetFileName(link.Source.TrimEnd('\\'))}", restored, link.Source) { Code = "link" });
+            }
+
+            // Ветки сверяем не «существует / нет», а по содержимому: Run.bat импортирует .reg,
+            // и если файл в пакете неполный, ветка появится — но без значения, по которому
+            // лаунчер находит игру. Живой случай ровно такой: игра «установлена», но невидима.
+            foreach (var key in registryKeys)
+            {
+                var (ok, detail) = VerifyKeyMatchesPackage(key, profile, drillDir, PreRunManagedValues(portableRoot));
+                checks.Add(new DrillCheck($"Ветка вернулась: {key}", ok, detail) { Code = "registry" });
+            }
+
+            foreach (var file in fileGames)
+            {
+                var back = file.CurrentGames();
+                foreach (var game in file.Games)
+                {
+                    checks.Add(new DrillCheck($"Игра вписана снова: {Path.GetFileName(game)}", back.Contains(game, StringComparer.OrdinalIgnoreCase), $"{game} в {file.Path}") { Code = "games" });
+                }
+            }
+
+            // Главный смысл всей программы: после отката клиент должен ВИДЕТЬ игры платформы.
+            var invisible = CountInvisibleGames(profile, log);
+            if (invisible >= 0)
+            {
+                checks.Add(new DrillCheck("Игры платформы видны", invisible == 0,
+                    invisible == 0 ? "невидимых нет" : $"не увидит клиент: {invisible}") { Code = "games" });
+            }
+
+            // Запуск проверяем ПОСЛЕ сверки реестра: за время ожидания окна программа вправе
+            // переписать свои ветки, и сверка после этого ловила бы поведение программы,
+            // а не дыру пакета.
+            cancel.ThrowIfCancellationRequested();
+            if (options.CleanPc && profile.AllBatches().Any(b => !string.IsNullOrWhiteSpace(b.TargetExe)))
+            {
+                log("");
+                log($"=== Запуск программы (жду окно до {options.LaunchTimeoutSeconds} с) ===");
+                var probe = WaitForProgramWindow(programRoots, pidsBefore, drillDir, options, log);
+                checks.Add(new DrillCheck("Программа запустилась и открыла окно", probe.Alive, probe.Detail) { Code = "launch" });
+            }
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            cancelled = true;
+            log("");
+            log("Репетицию отменили.");
+        }
+        catch (Exception ex)
+        {
+            log($"ОШИБКА посреди репетиции: {ex.Message}");
+            checks.Add(new DrillCheck("Репетиция дошла до конца", false, ex.Message) { Code = "error" });
         }
 
-        var success = checks.All(c => c.Ok);
+        var success = !cancelled && checks.All(c => c.Ok);
 
         // 8. Провал — машину не оставляем сломанной. Оператору клуба тут чинить нечем,
         // а на сборочной машине это те самые платформы, которыми пользуются.
         if (!success)
         {
             log("");
-            log("=== РЕПЕТИЦИЯ ПРОВАЛЕНА — восстанавливаю из бэкапа ===");
+            log(cancelled ? "=== ОТМЕНА — возвращаю всё из бэкапа ===" : "=== РЕПЕТИЦИЯ ПРОВАЛЕНА — восстанавливаю из бэкапа ===");
+            Step("Возвращаю ссылки и реестр на место…");
             RestoreFromBackup(links, backups, log);
         }
 
@@ -393,7 +437,14 @@ public static partial class RollbackDrill
             {
                 log("");
                 log("Закрываю пакет (Stop.bat), чтобы папки не остались занятыми.");
-                RunBatch(stopBat, portableRoot, _ => { });
+                Step("Закрываю программу…");
+                RunBatch(stopBat, portableRoot, _ => { }, limit: TimeSpan.FromMinutes(2));
+            }
+
+            // Лаунчер, которому игра передала запуск, стоит вне пакета, и Stop.bat его не знает.
+            if (pidsBefore is not null)
+            {
+                CloseNewLaunchers(programRoots, pidsBefore, log);
             }
         }
 
@@ -425,8 +476,20 @@ public static partial class RollbackDrill
             }
         }
 
+        // «Отменено» без сверки — просто слово: смотрим, что ссылки и ветки действительно на месте.
+        if (cancelled)
+        {
+            var lost = links.Where(l => !IsLinkTo(l.Source, l.Target)).Select(l => l.Source)
+                .Concat(backups.Keys.Where(key => RunReg($"query \"{key}\"") != 0))
+                .Concat(removedServices.Where(s => !QueryService(s.Name).Exists).Select(s => "служба " + s.Name))
+                .ToList();
+            checks.Clear();
+            checks.Add(new DrillCheck("После отмены всё возвращено", lost.Count == 0,
+                lost.Count == 0 ? $"ссылок {links.Count}, веток {backups.Count}" : "не вернулось: " + string.Join("; ", lost)) { Code = "cancelled" });
+        }
+
         PackageHistory.Append(profile, HistoryOperations.DrillFinished, portableRoot,
-            note: success ? "репетиция пройдена" : "репетиция ПРОВАЛЕНА, восстановлено из бэкапа");
+            note: success ? "репетиция пройдена" : cancelled ? "репетиция отменена, восстановлено из бэкапа" : "репетиция ПРОВАЛЕНА, восстановлено из бэкапа");
 
         log("");
         log("=== ИТОГ РЕПЕТИЦИИ ===");
@@ -435,11 +498,20 @@ public static partial class RollbackDrill
             log($"  [{(check.Ok ? "OK" : "ПРОВАЛ")}] {check.Name} — {check.Detail}");
         }
 
+        var onlyLaunch = !success && !cancelled && checks.Where(c => !c.Ok).All(c => c.Code == "launch");
         log(success
             ? "Пакет переживает откат образа C:. Самолечение Run.bat работает."
+            : cancelled ? "Репетиция отменена, про пакет она ничего не доказала."
+            : onlyLaunch ? "Ссылки и реестр Run.bat вернул. Не подтверждён только запуск программы, причина выше."
             : "Пакет НЕ переживает откат образа. Смотрите провалы выше — на рабочем ПК это случится после перезагрузки.");
 
-        return new DrillResult(success, checks, removedLinks, removedKeys) { InstallerKeys = installerKeys };
+        return new DrillResult(success, checks, removedLinks, removedKeys) { InstallerKeys = installerKeys, Cancelled = cancelled };
+    }
+
+    private static DrillResult CancelledBeforeStart(Action<string> log)
+    {
+        log("Репетицию отменили до начала: ничего не снято.");
+        return new DrillResult(false, [new DrillCheck("После отмены всё возвращено", true, "ничего не снималось") { Code = "cancelled" }], 0, 0) { Cancelled = true };
     }
 
     private sealed record FileGames(LauncherRecipe Recipe, RecipeRegistryWrite Write, string Path, List<string> Games)
@@ -1079,7 +1151,7 @@ public static partial class RollbackDrill
         }
     }
 
-    private static bool RunBatch(string batchPath, string workingDirectory, Action<string> log)
+    private static bool RunBatch(string batchPath, string workingDirectory, Action<string> log, CancellationToken cancel = default, TimeSpan? limit = null)
     {
         // Вывод забираем ЧЕРЕЗ ФАЙЛ, а не через пайп. Run.bat заканчивается `start`, и
         // запущенный лаунчер наследует хэндлы вывода: ReadToEnd() на пайпе не возвращался,
@@ -1131,9 +1203,20 @@ public static partial class RollbackDrill
 
             // Run.bat заканчивается `start`, то есть сам возвращается быстро; пять минут —
             // запас на robocopy-free случай, когда junction создаются по одной.
-            if (!process.WaitForExit(TimeSpan.FromMinutes(5)))
+            // Недождавшийся батник обязательно гасим: живой, он ставил бы ссылки наперегонки с
+            // восстановлением из бэкапа.
+            var wait = limit ?? TimeSpan.FromMinutes(5);
+            var clock = Stopwatch.StartNew();
+            while (!process.WaitForExit(250))
             {
-                log("  Run.bat не завершился за 5 минут");
+                if (!cancel.IsCancellationRequested && clock.Elapsed < wait)
+                {
+                    continue;
+                }
+
+                KillTree(process);
+                cancel.ThrowIfCancellationRequested();
+                log($"  {Path.GetFileName(batchPath)} не завершился за {wait.TotalMinutes:0} мин, остановлен");
                 return false;
             }
 
@@ -1157,10 +1240,23 @@ public static partial class RollbackDrill
 
             return process.ExitCode == 0;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log($"  запуск не удался: {ex.Message}");
             return false;
+        }
+    }
+
+    private static void KillTree(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(5000);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
+        {
+            // уже закрылся сам
         }
     }
 
@@ -1334,4 +1430,7 @@ public sealed record DrillResult(bool Success, IReadOnlyList<DrillCheck> Checks,
     // Ветки, которые появились после установки, но в пакет не попали: первый кандидат на
     // «чего не хватило», если программа без них не запустилась.
     public IReadOnlyList<string> InstallerKeys { get; init; } = [];
+
+    // Отменил человек: это не провал пакета, а незаконченная проверка.
+    public bool Cancelled { get; init; }
 }
