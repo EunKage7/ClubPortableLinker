@@ -32,10 +32,15 @@ public sealed record PackageVerificationReport(
 
     public int ErrorCount => Issues.Count(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase));
 
+    // Ссылок на этом ПК нет и у целого пакета, и у пустого, и у брошенной заготовки, но «запусти
+    // Run.bat» помогает только первому.
+    public bool IsEmpty => State == PackageState.NotApplied && Issues.Any(i => i.Code == "package_empty");
+    public bool IsSuperseded => State == PackageState.NotApplied && Issues.Any(i => i.Code == "package_superseded");
+
     public string StateText => State switch
     {
         PackageState.Ok => "исправен",
-        PackageState.NotApplied => "не применён",
+        PackageState.NotApplied => IsSuperseded ? "старая заготовка" : IsEmpty ? "пустой" : "не подключён",
         _ => $"проблем {ErrorCount}"
     };
 }
@@ -223,7 +228,7 @@ public static class PackageVerifier
         {
             issues.Add(new PackageVerificationIssue("pending", "package_empty",
                 "В пакете нет данных, а самой программы нет ни в пакете, ни на этом ПК — сборка не закончена. " +
-                "Применять нечего: установите программу и пересоберите пакет («Создать пакет» → «Б · Уже установлено»).",
+                "Применять нечего: установите программу и пересоберите пакет («Создать пакет» → «Уже установлено»).",
                 PathTokens.Expand(profile.PortableRoot, profile)));
         }
 

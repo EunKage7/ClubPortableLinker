@@ -771,8 +771,8 @@ public partial class MainWindow : Window
         return _filter switch
         {
             "ok" => p.Status == TileStatus.Ok,
-            "check" => p.Status == TileStatus.Busy || p.Status == TileStatus.Check && !p.Unplugged,
-            "off" => p.Status == TileStatus.Check && p.Unplugged,
+            "check" => p.Status == TileStatus.Busy || p.Status == TileStatus.Check && p.NotReady is null,
+            "off" => p.Status == TileStatus.Check && p.NotReady is not null,
             "broken" => p.Status == TileStatus.Broken,
             _ => true
         };
@@ -780,7 +780,7 @@ public partial class MainWindow : Window
 
     private void BuildChips()
     {
-        foreach (var (key, label) in new[] { ("all", "Все"), ("ok", "Готовы"), ("check", "Нужна проверка"), ("off", "Не подключены"), ("broken", "Сломаны") })
+        foreach (var (key, label) in new[] { ("all", "Все"), ("ok", "Готовы"), ("check", "Нужна проверка"), ("off", "Не готовы"), ("broken", "Сломаны") })
         {
             var count = new TextBlock { Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 0, 0, 0) };
             var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -818,7 +818,7 @@ public partial class MainWindow : Window
     private void RefreshSummary()
     {
         var items = _lib.Items;
-        int ok = items.Count(i => i.Status == TileStatus.Ok), broken = items.Count(i => i.Status == TileStatus.Broken), off = items.Count(i => i.Status == TileStatus.Check && i.Unplugged), check = items.Count - ok - broken - off;
+        int ok = items.Count(i => i.Status == TileStatus.Ok), broken = items.Count(i => i.Status == TileStatus.Broken), off = items.Count(i => i.Status == TileStatus.Check && i.NotReady is not null), check = items.Count - ok - broken - off;
         foreach (var (key, _, count) in _chips)
         {
             count.Text = (key switch { "ok" => ok, "check" => check, "off" => off, "broken" => broken, _ => items.Count }).ToString();
@@ -844,9 +844,9 @@ public partial class MainWindow : Window
             Health.Background = (Brush)FindResource("Surface2");
             Health.BorderBrush = (Brush)FindResource("Line");
             HealthTitle.Text = items.Count == 0 ? "Пакетов пока нет" : check > 0 ? $"Сломанных нет, {Plural(check, "пакет ждёт", "пакета ждут", "пакетов ждут")} проверки"
-                : off > 0 ? $"Все пакеты целы, {Plural(off, "не подключён", "не подключены", "не подключены")} к этому ПК" : "Все пакеты исправны";
+                : off > 0 ? $"Сломанных нет, {Plural(off, "пакет не готов", "пакета не готовы", "пакетов не готовы")} к работе" : "Все пакеты исправны";
             HealthText.Text = check > 0 ? "Проверка только читает пакет и ничего не меняет. Можно запускать в любой момент."
-                : off > 0 ? "Это не поломка: запусти Run.bat такого пакета, и он подключится сам." : "Проверка ссылок, реестра и Run.bat прошла у всех пакетов.";
+                : off > 0 ? "Открой такой пакет: в карточке написано, подключить его, собрать заново или убрать." : "Проверка ссылок, реестра и Run.bat прошла у всех пакетов.";
         }
 
         RefreshDisk();

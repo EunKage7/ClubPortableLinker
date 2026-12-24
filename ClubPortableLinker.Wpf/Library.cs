@@ -72,11 +72,16 @@ public sealed class Library
             item.Status = TileStatus.Broken;
             item.Explain = $"При последней проверке нашлось проблем: {mark.Errors}. Открой пакет и проверь заново, чтобы увидеть, что именно.";
         }
+        else if (NotReady(mark.State) is { } why)
+        {
+            (item.NotReady, item.Explain) = why;
+            item.Status = TileStatus.Check;
+        }
         else if (mark.State.Contains("не применён", StringComparison.OrdinalIgnoreCase))
         {
-            item.Unplugged = true;
+            // Отметка прежней версии: она не различала целый пакет без ссылок и пустой.
             item.Status = TileStatus.Check;
-            item.Explain = "Пакет цел, но к этому ПК не подключён: ссылок на C: не хватает. Запусти его Run.bat, и он подключится сам.";
+            item.Explain = "На этом ПК пакет не подключён. Нажми «Проверить пакет», чтобы узнать, что с ним.";
         }
         else
         {
@@ -84,6 +89,15 @@ public sealed class Library
             item.Explain = "Ссылки на месте, реестр совпадает. Run.bat запускает программу на чистом ПК.";
         }
     }
+
+    // Проверен, но не готов: подпись на плитке и что делать. null — готов, сломан или не проверяли.
+    internal static (string Label, string Explain)? NotReady(string stateText) => stateText switch
+    {
+        "не подключён" => ("Не подключён", "Пакет цел, но к этому ПК не подключён: ссылок на C: не хватает. Запусти его Run.bat, и он подключится сам."),
+        "пустой" => ("Пустой", "В пакете нет данных программы: сборка не закончена. Поставь программу и собери пакет заново: «Создать пакет» → «Уже установлено»."),
+        "старая заготовка" => ("Заготовка", "Рабочий пакет этой программы лежит в другой папке, а этот пустой. Подключать его не нужно, можно убрать: «Обслуживание» → «Убрать заготовку»."),
+        _ => null
+    };
 
     // Перечитать манифест одного пакета после операции из карточки (захват игр, правила,
     // применение): счётчики ссылок, reg и игр на плитке должны совпадать с пакетом.
@@ -188,7 +202,7 @@ public sealed class Library
         }
 
         item.LastReport = report;
-        item.Unplugged = false;
+        item.NotReady = null;
         Settings.Mark(item.Path, report);
         item.CheckedText = "только что";
         switch (report.State)
@@ -199,9 +213,8 @@ public sealed class Library
                     ?? $"Проблем: {report.ErrorCount}.";
                 break;
             case PackageState.NotApplied:
-                item.Unplugged = true;
+                if (NotReady(report.StateText) is { } why) (item.NotReady, item.Explain) = why;
                 item.Status = TileStatus.Check;
-                item.Explain = "Пакет цел, но к этому ПК не подключён: ссылок на C: не хватает. Запусти его Run.bat, и он подключится сам.";
                 break;
             default:
                 item.Status = TileStatus.Ok;
@@ -209,7 +222,7 @@ public sealed class Library
                 break;
         }
 
-        Log?.Invoke($"{(report.State == PackageState.Broken ? "✖" : "✔")} {item.Name}: {report.StateText}");
+        Log?.Invoke($"{(report.State == PackageState.Broken ? "✖" : report.IsEmpty || report.IsSuperseded ? "⚠" : "✔")} {item.Name}: {report.StateText}");
         Changed?.Invoke();
         return true;
     }

@@ -544,8 +544,8 @@ public sealed class PackageCard : UserControl
     {
         bool Has(string code) => issues.Any(i => i.Code == code);
         var stubborn = issues.Any(i => i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) && i.Code is not ("integrity_mismatch" or "link_target_mismatch"));
-        // Устаревшую заготовку применять нельзя: рабочий пакет уже лежит в другом месте.
-        if (Has("package_superseded")) return "manual";
+        // Заготовку и пустой пакет подключать нечем: первую убирают, второй собирают заново.
+        if (Has("package_superseded") || Has("package_empty")) return "manual";
         if (stubborn)
         {
             var known = issues.All(i => !i.Severity.Equals("error", StringComparison.OrdinalIgnoreCase) || i.Code == "link_target_mismatch" || PackageSelfFix.CanFix(i.Code));

@@ -106,6 +106,7 @@ public class ShellTests
     [InlineData("warning:link_orphan", PackageState.Ok, "none")]
     [InlineData("warning:batch_outdated", PackageState.Ok, "batches")]
     [InlineData("pending:link_not_applied warning:batch_outdated", PackageState.NotApplied, "links")]   // после отката
+    [InlineData("pending:package_empty pending:link_not_applied", PackageState.NotApplied, "manual")]        // подключать нечего
     [InlineData("pending:package_superseded", PackageState.NotApplied, "manual")]                       // рабочий пакет в другом месте
     [InlineData("error:link_target_mismatch", PackageState.Broken, "links")]
     [InlineData("error:integrity_mismatch error:link_target_mismatch", PackageState.Broken, "reseal")]
@@ -261,10 +262,23 @@ public class ShellTests
     {
         var item = new PackageItem(@"D:\Programs\DaVinci");
         Assert.Equal("Нужна проверка", item.StatusLabel);
-        item.Unplugged = true;
+        item.NotReady = Library.NotReady("не подключён")!.Value.Label;
         Assert.Equal("Не подключён", item.StatusLabel);
         item.Status = TileStatus.Broken;
         Assert.NotEqual("Не подключён", item.StatusLabel);
+    }
+
+    // DaVinci: сборку не закончили, а окно советовало «запусти Run.bat, он подключится сам».
+    [Theory]
+    [InlineData("link_not_applied", "Не подключён", true)]
+    [InlineData("package_empty", "Пустой", false)]
+    [InlineData("package_superseded", "Заготовка", false)]
+    public void OnlyWholePackage_IsToldToRunBat(string code, string label, bool runBat)
+    {
+        var report = new PackageVerificationReport("p", null, "p", true, [new("pending", code, "")]);
+        var (shown, explain) = Library.NotReady(report.StateText)!.Value;
+        Assert.Equal(label, shown);
+        Assert.Equal(runBat, explain.Contains("Run.bat"));
     }
 
     [Fact]

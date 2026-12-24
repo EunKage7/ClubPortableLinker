@@ -38,16 +38,16 @@ public sealed class PackageItem : INotifyPropertyChanged
     public string SubLine => GameCount > 0 ? $"{ModeLabel}, игр: {GameCount}" : ModeLabel;
 
     public TileStatus Status { get => _status; set { Set(ref _status, value); Raise(nameof(StatusLabel)); Raise(nameof(Ticks)); } }
-    // Проверен и цел, но ссылок на этом ПК нет. Без отдельной подписи такой пакет вечно «ждал
-    // проверки», сколько его ни проверяй.
-    public bool Unplugged { get => _unplugged; set { Set(ref _unplugged, value); Raise(nameof(StatusLabel)); } }
+    // Проверен, но работать на этом ПК пока не может: не подключён, пустой или старая заготовка.
+    // Без отдельной подписи такой пакет вечно «ждал проверки», сколько его ни проверяй.
+    public string? NotReady { get => _notReady; set { Set(ref _notReady, value); Raise(nameof(StatusLabel)); } }
 
     public string StatusLabel => Status switch
     {
         TileStatus.Ok => "Готов",
         TileStatus.Broken => "Сломан",
         TileStatus.Busy => "Проверяю…",
-        _ when Unplugged => "Не подключён",
+        _ when NotReady is not null => NotReady,
         _ => "Нужна проверка"
     };
 
@@ -70,7 +70,7 @@ public sealed class PackageItem : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private string _mode = "читаю описание…", _explain = "", _checked = "не проверялся";
-    private bool _unplugged;
+    private string? _notReady;
     private int _links, _games;
     private long _size = -1;
     private TileStatus _status = TileStatus.Check;

@@ -332,6 +332,8 @@ public sealed class ApplyView : UserControl
         _log.Append(summary.Report.State switch
         {
             PackageState.Ok => "✔ Итог: пакет исправен, проблем не найдено.",
+            PackageState.NotApplied when summary.Report.IsEmpty => "⚠ Итог: пакет пустой, подключать нечего. Поставь программу и собери его заново.",
+            PackageState.NotApplied when summary.Report.IsSuperseded => "⚠ Итог: старая заготовка, рабочий пакет лежит в другой папке. Подключать этот не нужно.",
             PackageState.NotApplied => "✔ Итог: пакет цел, но к этому ПК не подключён: «Сделать всё» или Run.bat подключат его.",
             _ => $"✖ Итог: проблем — {summary.Report.ErrorCount}. Переносить пакет на другие ПК нельзя, смотри строки выше."
         });
@@ -409,6 +411,8 @@ public sealed class ApplyView : UserControl
         var (title, sub, brush) = s.Report.State switch
         {
             PackageState.Ok => ("Пакет исправен", "готов к переносу на другие ПК", "Green"),
+            PackageState.NotApplied when s.Report.IsEmpty => ("Пакет пустой", "поставь программу и собери заново", "Amber"),
+            PackageState.NotApplied when s.Report.IsSuperseded => ("Старая заготовка", "рабочий пакет лежит в другой папке", "Amber"),
             PackageState.NotApplied => ("Цел, но не подключён к этому ПК", "Run.bat подключит его при запуске", "Amber"),
             _ => ($"Проблем: {s.Report.ErrorCount}", "переносить нельзя — смотри замечания", "Rose")
         };
