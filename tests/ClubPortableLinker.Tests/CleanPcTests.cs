@@ -43,47 +43,6 @@ public class CleanPcTests
         Assert.Equal(expected, PackageVerifier.IsHashVersionSegment(segment));
     }
 
-    [Fact]
-    public void Run_bat_follows_fresh_version_folder()
-    {
-        var bat = PortableEngine.VersionedExeResolver(
-            @"%PORTABLE_ROOT%ProgramFiles\Roblox\Versions\version-d584fb6c717a43d9\RobloxPlayerBeta.exe",
-            @"%PORTABLE_ROOT%ProgramFiles\Roblox\Versions\version-d584fb6c717a43d9",
-            out var exe, out var dir);
-
-        Assert.Equal("%CPL_EXE%", exe);
-        Assert.Equal("%CPL_EXE_DIR%", dir);
-        Assert.Contains("dir /b /ad /o-d \"%PORTABLE_ROOT%ProgramFiles\\Roblox\\Versions\\version-*\"", bat);
-        Assert.Contains("%%D\\RobloxPlayerBeta.exe", bat);
-    }
-
-    [Fact]
-    public void Stable_exe_gets_no_resolver()
-    {
-        var bat = PortableEngine.VersionedExeResolver(@"C:\Games\Steam\steam.exe", @"C:\Games\Steam", out var exe, out _);
-        Assert.Equal("", bat);
-        Assert.Equal(@"C:\Games\Steam\steam.exe", exe);
-    }
-
-    [Fact]
-    public void Verifier_finds_newest_sibling_version()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "cpl-ver-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var fresh = Path.Combine(root, "Versions", "version-aaaaaaaaaaaaaaaa");
-            Directory.CreateDirectory(fresh);
-            File.WriteAllText(Path.Combine(fresh, "RobloxPlayerBeta.exe"), "");
-
-            var gone = Path.Combine(root, "Versions", "version-d584fb6c717a43d9", "RobloxPlayerBeta.exe");
-            Assert.Equal(Path.Combine(fresh, "RobloxPlayerBeta.exe"), PackageVerifier.ResolveVersionedExe(gone));
-        }
-        finally
-        {
-            Directory.Delete(root, true);
-        }
-    }
-
     [Theory]
     [InlineData(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\BlueStacksDrv_nxt", "BlueStacksDrv_nxt")]
     [InlineData(@"HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\Rockstar Service", "Rockstar Service")]

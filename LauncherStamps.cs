@@ -115,8 +115,8 @@ public static class LauncherStamps
         return changed;
     }
 
-    // Тот же exe, что запустит Run.bat: путь из манифеста, а если версионной папки уже нет —
-    // самая свежая соседняя (Run.bat делает так же). Внутри пакета рекурсивно НЕ ищем: обход
+    // Тот же exe, что запустит Run.bat: путь из манифеста, а если версия в имени папки — самая
+    // свежая. Внутри пакета рекурсивно НЕ ищем: обход
     // папки Steam на сотни ГБ ради одной строки версии — недопустимый боттлнек.
     private static string? ResolveExe(AppProfile profile, BatchRule batch)
     {
@@ -128,12 +128,7 @@ public static class LauncherStamps
         try
         {
             var exe = Path.GetFullPath(PathTokens.Expand(batch.TargetExe, profile));
-            if (File.Exists(exe))
-            {
-                return exe;
-            }
-
-            return PackageVerifier.ResolveVersionedExe(exe);
+            return VersionFolder.CurrentExe(exe);
         }
         catch
         {

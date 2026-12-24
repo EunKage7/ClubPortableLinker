@@ -940,13 +940,14 @@ public static partial class Cli
                 var drift = LauncherStamps.FindDrift(acceptProfile);
                 if (drift.Count == 0)
                 {
-                    output.WriteLine(acceptProfile.LauncherStamps is { Count: > 0 }
-                        ? "Версия лаунчера совпадает с пакетом — принимать нечего."
+                    var behind = VersionFolder.IsBehind(acceptProfile);
+                    output.WriteLine(behind ? "Программа обновилась в новую папку, в пакете записана прежняя."
+                        : acceptProfile.LauncherStamps is { Count: > 0 } ? "Версия лаунчера совпадает с пакетом — принимать нечего."
                         : "В пакете ещё нет отметки версии — ставлю её сейчас.");
-                    if (acceptProfile.LauncherStamps is not { Count: > 0 } && args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
+
+                    if ((behind || acceptProfile.LauncherStamps is not { Count: > 0 }) && args.Contains("--apply", StringComparer.OrdinalIgnoreCase))
                     {
-                        ConfigStore.SavePackage(acceptRoot, acceptConfig);
-                        PackageIntegrity.Write(acceptRoot, output.WriteLine);
+                        PackageWatch.Accept(acceptRoot, acceptConfig, acceptProfile, output.WriteLine);
                     }
 
                     return 0;
@@ -970,9 +971,7 @@ public static partial class Cli
                     return 2;
                 }
 
-                LauncherStamps.Restamp(acceptProfile);
-                ConfigStore.SavePackage(acceptRoot, acceptConfig);
-                PackageIntegrity.Write(acceptRoot, output.WriteLine);
+                PackageWatch.Accept(acceptRoot, acceptConfig, acceptProfile, output.WriteLine);
                 output.WriteLine(fresh > 0
                     ? $"Версия принята, но новых папок вне пакета: {fresh} — не забудьте пересобрать пакет."
                     : "Версия принята.");

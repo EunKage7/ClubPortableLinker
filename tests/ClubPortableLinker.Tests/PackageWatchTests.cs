@@ -142,6 +142,26 @@ public sealed class PackageWatchTests : IDisposable
         Assert.Empty(Serve().WatchNotes);
     }
 
+    [Theory]
+    [InlineData("0.0.1")]
+    [InlineData(null)]   // отметку версии поставили уже после обновления
+    public void New_version_folder_is_written_into_the_package(string? stamp)
+    {
+        BuildPackage(stamp, "app-1.0.0");
+        var data = Path.Combine(_root, "Data", "ProgramData", _app);
+        Directory.CreateDirectory(Path.Combine(data, "app-1.0.10"));
+        File.Copy(Path.Combine(data, "app-1.0.0", "app.exe"), Path.Combine(data, "app-1.0.10", "app.exe"));
+        File.SetLastWriteTimeUtc(Path.Combine(data, "app-1.0.10", "app.exe"), DateTime.UtcNow.AddMinutes(1));
+
+        var result = Serve();
+
+        Assert.Contains(result.WatchNotes, n => n is { Kind: WatchKind.Fixed, Code: "launcher_updated" });
+        Assert.Equal(PackageState.Ok, result.State);
+        Assert.Contains("app-1.0.10", Assert.Single(Load().Batches).TargetExe);
+        Assert.Contains("app-1.0.10", File.ReadAllText(Path.Combine(_root, "Run.bat")));
+        Assert.Empty(Serve().WatchNotes);
+    }
+
     [Fact]
     public void New_folder_of_the_launcher_moves_into_the_package()
     {
@@ -373,17 +393,17 @@ public sealed class PackageWatchTests : IDisposable
         Assert.Single(ServerMaintenance.Run([_root], captureNewGames: true, _ => { }, new WatchOptions(Quick: true, Harden: harden)));
 
     // Настоящий применённый пакет: программа в ProgramData, данные в пакете, на старом месте ссылка.
-    private void BuildPackage(string? stampVersion = null)
+    private void BuildPackage(string? stampVersion = null, string folder = "")
     {
         var source = Path.Combine(ProgramData, _app);
-        Directory.CreateDirectory(source);
-        File.Copy(typeof(PackageWatch).Assembly.Location, Path.Combine(source, "app.exe"));
+        Directory.CreateDirectory(Path.Combine(source, folder));
+        File.Copy(typeof(PackageWatch).Assembly.Location, Path.Combine(source, folder, "app.exe"));
         Directory.CreateDirectory(Path.Combine(_root, ".portable", "Registry"));
         var profile = new AppProfile
         {
             Name = _app, PortableRoot = "{configDir}", ConfigDirectory = _root,
             Links = [new LinkRule { Name = _app, Source = source, Target = PackageLayout.TargetToken(source) }],
-            Batches = [new BatchRule { Name = _app, Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(source, "app.exe") }]
+            Batches = [new BatchRule { Name = _app, Path = @"{portableRoot}\Run.bat", TargetExe = Path.Combine(source, folder, "app.exe") }]
         };
         if (stampVersion is not null)
         {
