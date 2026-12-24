@@ -21,7 +21,7 @@ public class RecipeLauncherTests
     private static readonly string[] Paths =
     [
         @"C:\Program Files\Epic Games", @"C:\Program Files (x86)\Epic Games\Launcher",
-        @"C:\Users\u\AppData\Local\EpicGamesLauncher", @"D:\Games\Epic Battle Fantasy 5",
+        @"C:\Users\u\AppData\Local\EpicGamesLauncher", @"C:\Users\u\AppData\Local\com.epicgames.eglv2", @"D:\Games\Epic Battle Fantasy 5",
         @"C:\Program Files (x86)\Battle.net", @"C:\ProgramData\Blizzard Entertainment", @"D:\Games\Battlefield 2042",
         @"C:\Program Files\Electronic Arts\EA Desktop", @"C:\ProgramData\Electronic Arts", @"D:\Games\Electronic Arts Games",
         @"C:\Program Files\EA Games\Apex", @"D:\Games\Assassin's Creed Origins",
@@ -32,7 +32,7 @@ public class RecipeLauncherTests
     // «путь» узнаётся и как папка сборки, и как источник ссылки; «цель» — ещё и как цель ссылки.
     [Theory]
     [InlineData("epic", "Epic|epic|Epic Games|Epic Games Launcher",
-        @"C:\Program Files\Epic Games|C:\Program Files (x86)\Epic Games\Launcher|C:\Users\u\AppData\Local\EpicGamesLauncher", "")]
+        @"C:\Program Files\Epic Games|C:\Program Files (x86)\Epic Games\Launcher|C:\Users\u\AppData\Local\EpicGamesLauncher|C:\Users\u\AppData\Local\com.epicgames.eglv2", "")]
     [InlineData("battlenet", "Battle.net|Blizzard|Blizzard Arcade",
         @"C:\Program Files (x86)\Battle.net|C:\ProgramData\Blizzard Entertainment", "")]
     [InlineData("ea", "EA|ea|EA App|EA Desktop|Origin|Electronic Arts",
@@ -61,7 +61,9 @@ public class RecipeLauncherTests
     // поэтому проверяем, что лишних среди них нет.
     [Theory]
     [InlineData("epic", @"Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", "Epic Games", "Epic",
-        "Epic|EpicGamesLauncher|UnrealEngine")]
+        "Epic|EpicGamesLauncher|UnrealEngine|com.epicgames.eglv2")]
+    [InlineData("epic", @"Epic Games\Launcher\EpicGamesLauncher.exe", "Epic Games", "Epic",
+        "Epic|EpicGamesLauncher|UnrealEngine|com.epicgames.eglv2")]
     [InlineData("battlenet", @"Battle.net\Battle.net.exe", "Battle.net", "Battle.net", "Battle.net|Blizzard Entertainment")]
     [InlineData("ea", @"Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe", @"Electronic Arts\EA Desktop\EA Desktop", "EA",
         "EA Desktop|Electronic Arts")]
@@ -100,7 +102,7 @@ public class RecipeLauncherTests
     {
         void Check(string id, params string[] keys) => Assert.Equal(keys, RecipeStore.Require(id).Registry.Export);
         const string user = @"HKEY_CURRENT_USER\SOFTWARE\", machine = @"HKEY_LOCAL_MACHINE\SOFTWARE\", wow = machine + @"WOW6432Node\";
-        Check("epic", user + "Epic Games", machine + "Epic Games", wow + "Epic Games");
+        Check("epic", user + "Epic Games", user + "EpicGames", machine + "Epic Games", wow + "Epic Games");
         Check("battlenet", user + "Blizzard Entertainment", machine + "Blizzard Entertainment", wow + "Blizzard Entertainment");
         Check("ea", user + "Electronic Arts", machine + "Electronic Arts", wow + "Electronic Arts", wow + "EA Games", wow + "Origin");
         Check("ubisoft", user + "Ubisoft", machine + "Ubisoft", wow + "Ubisoft");
@@ -131,7 +133,7 @@ public class RecipeLauncherTests
         string PFx86(params string[] p) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), .. p]);
         var expected = new[]
         {
-            new KnownLauncher("Epic", "Epic Games Launcher", [PF("Epic Games"), PFx86("Epic Games")]),
+            new KnownLauncher("Epic", "Epic Games Launcher", [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Epic Games", "Launcher"), PF("Epic Games"), PFx86("Epic Games")]),
             new KnownLauncher("Battle.net", "Blizzard Battle.net", [PFx86("Battle.net"), PF("Battle.net")]),
             new KnownLauncher("EA App", "EA Desktop (бывш. Origin)", [PF("Electronic Arts", "EA Desktop"), PFx86("Electronic Arts", "EA Desktop")]),
             new KnownLauncher("Ubisoft Connect", "Ubisoft Connect (Uplay)", [PFx86("Ubisoft", "Ubisoft Game Launcher"), PF("Ubisoft", "Ubisoft Game Launcher")])

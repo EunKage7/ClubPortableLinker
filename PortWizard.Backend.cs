@@ -496,7 +496,7 @@ public sealed class WizardBackend : IWizardBackend
         return InstallerRun.Start(file, args, path, log);
     }
 
-    public (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, Action<string> log)
+    public (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, IReadOnlyCollection<string> startedExes, Action<string> log)
     {
         var before = LoadJson<InstallSnapshot>(fsSnapshotPath)
                      ?? throw new InvalidOperationException("Снимок «до установки» не читается: " + fsSnapshotPath);
@@ -508,13 +508,22 @@ public sealed class WizardBackend : IWizardBackend
             return null;
         }
 
-        var main = PickMainFolder(all, nameHint);
+        // Установщик сам запустил программу отсюда — папка наша, даже если зовётся иначе, чем он
+        // (новый Epic: установщик «eglv2», программа в Local\Epic Games).
+        foreach (var folder in skipped.Where(f => startedExes.Any(exe => Under(exe, f))))
+        {
+            log($"  папка программы: {folder} (установщик запустил её отсюда)");
+            changed.Add(folder);
+        }
+
+        var main = PickMainFolder(all, nameHint, startedExes);
         return main is null ? null : (main, changed);
     }
 
-    // Главная папка новой программы: где лежит её exe. Program Files важнее, затем
+    // Главная папка новой программы: где лежит её exe. Откуда установщик запустил программу —
+    // решающий признак, затем Program Files, затем
     // %LOCALAPPDATA%\Programs (Electron/Squirrel), затем совпадение с именем.
-    internal static string? PickMainFolder(IReadOnlyCollection<string> folders, string nameHint)
+    internal static string? PickMainFolder(IReadOnlyCollection<string> folders, string nameHint, IReadOnlyCollection<string>? startedExes = null)
     {
         var pf = new[]
         {
@@ -526,6 +535,7 @@ public sealed class WizardBackend : IWizardBackend
         return folders
             .Where(SafeHasExe)
             .Select(f => (Folder: f, Score:
+                (startedExes?.Any(exe => Under(exe, f)) == true ? 200 : 0) +
                 (pf.Any(r => Under(f, r)) ? 100 : 0) +
                 (Under(f, localPrograms) ? 60 : 0) +
                 (tokens.Any(t => Path.GetFileName(f).Contains(t, StringComparison.OrdinalIgnoreCase)) ? 40 : 0)))

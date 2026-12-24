@@ -18,7 +18,7 @@ public interface IWizardBackend
 
     void CaptureSnapshots(string fsPath, string regPath, Action<string> log);
     IInstallerRun StartInstaller(string path, InstallerFamily family, bool silent, Action<string> log);
-    (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, Action<string> log);
+    (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, IReadOnlyCollection<string> startedExes, Action<string> log);
 
     IReadOnlyList<string> BusyProcesses(IReadOnlyCollection<string> folders);
     int CloseProcesses(IReadOnlyCollection<string> folders, Action<string> log);
@@ -419,7 +419,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             RunInstaller();
         }
 
-        var found = backend.FindInstalled(_state.FsSnapshotPath, _state.Name, host.Log)
+        var found = backend.FindInstalled(_state.FsSnapshotPath, _state.Name, _state.StartedExes, host.Log)
             ?? throw Stop("После установки не появилось новых папок программы.",
                 "Либо установка не дошла до конца, либо программа уже стояла до снимка. Для уже установленной — запусти мастер на её exe или папке.");
         _state.MainFolder = found.MainFolder;
@@ -502,6 +502,8 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
 
         if (run.LeftoverExes.Count > 0)
         {
+            _state.StartedExes = [.. run.LeftoverExes];
+            SaveState();
             host.Log("Установщик сам запустил программу: " + string.Join(", ", run.LeftoverExes.Select(Path.GetFileName)) + " — закрою перед сборкой.");
         }
 
@@ -606,9 +608,10 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
 
     private void EnsureFoldersFree()
     {
+        IReadOnlyList<string> busy = [];
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var busy = backend.BusyProcesses(Roots());
+            busy = backend.BusyProcesses(Roots());
             if (busy.Count == 0)
             {
                 return;
@@ -628,7 +631,7 @@ public sealed class PortWizard(IWizardHost host, IWizardBackend backend)
             }
         }
 
-        throw Stop("Папки так и остались заняты.", "Закрой программу и её фоновые службы вручную, потом --resume.");
+        throw Stop("Папки так и остались заняты: " + string.Join(", ", busy) + ".", "Закрой эти программы вручную, потом --resume.");
     }
 
     private (StageState, string) VerifyStage()

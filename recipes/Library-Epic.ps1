@@ -1,3 +1,14 @@
+# Новый лаунчер (eglv2): json, путь по умолчанию %USERPROFILE%\Epic Games.
+$f = Join-Path $env:LOCALAPPDATA 'com.epicgames.eglv2\settings\app-settings.json'
+$t = if (Test-Path -LiteralPath $f) { Read-Text $f }
+if ($t) {
+    $m = [regex]::Match($t, '("defaultInstallDir"\s*:\s*)(null|"((?:[^"\\]|\\.)*)")')
+    if ($m.Success -and (Test-NeedsPath ($m.Groups[3].Value -replace '\\\\', '\'))) {
+        $v = $m.Groups[2]
+        Write-Text $f ($t.Substring(0, $v.Index) + '"' + ($Lib -replace '\\', '\\') + '"' + $t.Substring($v.Index + $v.Length))
+    }
+}
+# Прежний лаунчер: ini.
 foreach ($sub in 'Windows', 'WindowsEditor') {
     $f = Join-Path $env:LOCALAPPDATA "EpicGamesLauncher\Saved\Config\$sub\GameUserSettings.ini"
     if (-not (Test-Path -LiteralPath $f)) { continue }

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using ClubPortableLinker;
 
 namespace ClubPortableLinker.Tests;
@@ -427,6 +427,41 @@ public class PortWizardTests : IDisposable
         }
     }
 
+    // Живой случай 24.12.2026: установщик нового Epic зовётся «eglv2», программа ставится в «Epic Games»,
+    // а в папке настроек с похожим именем тоже лежит exe. Решает то, откуда установщик её запустил.
+    [Fact]
+    public void Folder_the_installer_started_from_is_the_program_folder()
+    {
+        string Exe(string relative)
+        {
+            var exe = Path.Combine(_temp, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+            File.WriteAllBytes(exe, [0x4D, 0x5A]);
+            return exe;
+        }
+
+        var started = Exe(@"Epic Games\Launcher\EpicGamesLauncher.exe");
+        Exe(@"com.epicgames.eglv2\update-splash\Helper.exe");
+        string[] folders = [Path.Combine(_temp, "com.epicgames.eglv2"), Path.Combine(_temp, "Epic Games")];
+
+        Assert.Equal(folders[0], WizardBackend.PickMainFolder(folders, "eglv2"));
+        Assert.Equal(folders[1], WizardBackend.PickMainFolder(folders, "eglv2", [started]));
+    }
+
+    [Fact]
+    public void New_Epic_installer_is_recognized_by_its_internal_name() =>
+        Assert.Equal("epic", new WizardBackend().Decide("eglv2", null, InImageAnswer.No)?.Id);
+
+    // Local\Epic Games есть у любого, кто играл в игру с Epic Online Services: там кэш, а не лаунчер.
+    [Fact]
+    public void New_Epic_is_found_by_its_program_folder_not_by_the_overlay_cache()
+    {
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Epic Games");
+        Assert.DoesNotContain(local, LauncherCatalog.All.Single(l => l.Id == "epic").DefaultDirs);
+        Assert.Equal("epic", new WizardBackend().Decide("что-то", local, InImageAnswer.No)?.Id);
+        Assert.Equal("epic", new WizardBackend().Decide("что-то", Path.Combine(local, "Launcher"), InImageAnswer.No)?.Id);
+    }
+
     private sealed class FakeBackend(string temp) : IWizardBackend
     {
         public List<string> Calls { get; } = [];
@@ -473,7 +508,7 @@ public class PortWizardTests : IDisposable
             return new FakeRun();
         }
 
-        public (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, Action<string> log)
+        public (string MainFolder, IReadOnlyList<string> NewFolders)? FindInstalled(string fsSnapshotPath, string nameHint, IReadOnlyCollection<string> startedExes, Action<string> log)
         {
             Calls.Add("FindInstalled");
             if (InstallFails)
