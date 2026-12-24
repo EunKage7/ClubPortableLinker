@@ -165,6 +165,9 @@ public sealed class RecipeFolder
 {
     public string Path { get; set; } = "";
     public string Why { get; set; } = "";
+    // Файл новой версии программы. Он есть — значит эту папку новая версия опустошила сама, и пустой
+    // она быть может (Epic: перешёл на новый лаунчер и забрал настройки старого).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ReplacedBy { get; set; }
 }
 
 public sealed class RecipeRegistry

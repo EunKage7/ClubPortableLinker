@@ -371,7 +371,7 @@ public static class PackageVerifier
                 // Папки настроек, которые лаунчер наполняет при первом запуске (Majestic, Minecraft),
                 // правило кладёт в пакет заранее пустыми — так первая же игра ляжет в пакет. Пустая
                 // папка пакета для них — норма, а не «программа не найдёт файлов».
-                if (!dataInPackage && Directory.Exists(target) && AutoPortableBuilder.IsFirstRunFolder(source))
+                if (!dataInPackage && Directory.Exists(target) && (AutoPortableBuilder.IsFirstRunFolder(source) || AutoPortableBuilder.IsReplacedFolder(source)))
                 {
                     continue;
                 }

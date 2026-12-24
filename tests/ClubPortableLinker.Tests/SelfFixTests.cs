@@ -10,14 +10,65 @@ public sealed class SelfFixTests : IDisposable
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private static readonly string Main = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Zorblax");
     private readonly string _temp = Directory.CreateTempSubdirectory("cpl-selffix-").FullName;
+    private string? _cleanup;
 
     public void Dispose()
     {
         try { Directory.Delete(_temp, true); } catch { /* временная папка */ }
+        if (_cleanup is null) return;
+        try { Directory.Delete(Path.Combine(_cleanup, "Settings")); } catch { /* ссылки уже нет */ }
+        try { Directory.Delete(_cleanup, true); } catch { /* временная папка */ }
     }
 
     private static AutoPortableBuilder.MissingFolders Find(string[] written, string[]? covered = null, bool? existed = null, string[]? links = null) =>
         AutoPortableBuilder.FindMissingFolders("Zorblax", Main, written, covered ?? [Main], _ => existed, p => links?.Contains(p) == true, [Roaming, Local]);
+
+    // ---------- программа открыта ----------
+
+    // 25.12.2026: у открытого Epic унесли половину настроек. Его exe лежал в другой папке, поэтому
+    // проверка «кто запущен отсюда» его не видела.
+    [Fact]
+    public void A_folder_with_an_open_file_is_not_moved_even_partly()
+    {
+        // Не AppData: из упакованного приложения линкер туда не пишет.
+        var work = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Path.GetFileName(_temp));
+        _cleanup = work;
+        var source = Path.Combine(work, "Settings");
+        var package = Path.Combine(work, "Package");
+        Directory.CreateDirectory(Path.Combine(source, "db"));
+        Directory.CreateDirectory(package);
+        File.WriteAllText(Path.Combine(source, "a.json"), "a");
+        var held = Path.Combine(source, "db", "z.lock");
+        File.WriteAllText(held, "z");
+        var profile = new AppProfile { Name = "Zorblax", PortableRoot = package, ConfigDirectory = package };
+        profile.Links.Add(new LinkRule { Name = "Settings", Source = source, Target = @"{portableRoot}\Data\Settings", ExistingSourceAction = ExistingSourceAction.MoveToTargetOrBackup });
+        var log = new List<string>();
+        bool Apply() => PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Links), log.Add).Success;
+
+        using (new FileStream(held, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.Equal(held, LockingProcesses.FirstBusyFile(source));
+            Assert.False(Apply());
+        }
+
+        Assert.Contains(log, l => l.Contains("ДО переноса"));
+        Assert.True(File.Exists(Path.Combine(source, "a.json")));
+        Assert.False(Directory.Exists(Path.Combine(package, "Data", "Settings")));
+
+        Assert.Null(LockingProcesses.FirstBusyFile(source));
+        Assert.True(Apply());
+        Assert.Equal("a", File.ReadAllText(Path.Combine(package, "Data", "Settings", "a.json")));
+        Assert.Equal("z", File.ReadAllText(held));   // через ссылку
+    }
+
+    [Fact]
+    public void Only_a_folder_the_new_version_emptied_may_be_empty()
+    {
+        var old = Path.Combine(Local, "EpicGamesLauncher");
+        var fresh = Path.Combine(Local, "Epic Games", "Launcher", "EpicGamesLauncher.exe");
+        Assert.Equal(File.Exists(fresh), AutoPortableBuilder.IsReplacedFolder(old));
+        Assert.False(AutoPortableBuilder.IsReplacedFolder(Path.Combine(Local, "com.epicgames.eglv2")));
+    }
 
     // ---------- чьи файлы ----------
 

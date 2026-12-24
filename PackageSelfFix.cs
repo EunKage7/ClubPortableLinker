@@ -61,13 +61,30 @@ public static class PackageSelfFix
             });
         }
 
+        // Раньше запуска: программа могла переехать именно в эту папку (новый Epic в AppData), и пока её
+        // нет в пакете, запускатель не найти.
+        var moved = false;
+        if (Has("settings_outside"))
+        {
+            var root = ConfigStore.ResolvePortableRoot(context.PackageFolder);
+            foreach (var folder in AutoPortableBuilder.MissingRuleFolders(ConfigStore.Load(root).Profiles[0], root))
+            {
+                Try(context, "folder " + folder, fixes, log, FolderTaken(folder), () =>
+                {
+                    var taken = TryAddFolder(root, folder, log);
+                    moved |= taken;
+                    return taken;
+                });
+            }
+        }
+
         if (Has("launcher_missing"))
         {
             Try(context, "launcher", fixes, log, "нашёл, где теперь лежит программа, и поправил запуск",
                 () => PackageCleaner.RefreshLaunchers(context.PackageFolder, true, log) > 0);
         }
 
-        if (Has("protocol_missing"))
+        if (moved || Has("protocol_missing"))
         {
             Try(context, "protocols", fixes, log, "добавил в пакет ссылки программы (протоколы)", () => Edit(context, log, (root, profile) =>
                 AutoPortableBuilder.MissingProtocols(profile, root, WindowsRegistryView.Instance)
@@ -81,15 +98,6 @@ public static class PackageSelfFix
                     .Count(key => AutoPortableBuilder.AddOwnRegistryKey(profile, root, key, log)) > 0));
         }
 
-        if (Has("settings_outside"))
-        {
-            var root = ConfigStore.ResolvePortableRoot(context.PackageFolder);
-            foreach (var folder in AutoPortableBuilder.MissingRuleFolders(ConfigStore.Load(root).Profiles[0], root))
-            {
-                Try(context, "folder " + folder, fixes, log, FolderTaken(folder), () => TryAddFolder(root, folder, log));
-            }
-        }
-
         // До прав служб: служба, чей файл открыт всем, своих прав не получит. Спрашивать настройку
         // «Закрывать пакеты от записи» не надо: она про фоновое слежение, а здесь человек уже сказал «да».
         var closed = false;
@@ -99,7 +107,7 @@ public static class PackageSelfFix
         }
 
         // После веток реестра: права раздаются тем, что уже в пакете.
-        if (Has("rights_missing", "com_missing") || (closed && RightsMissing(context.PackageFolder)))
+        if (moved || Has("rights_missing", "com_missing") || (closed && RightsMissing(context.PackageFolder)))
         {
             Try(context, "rights", fixes, log, "пакет теперь возвращает права служб и веток реестра",
                 () => Edit(context, log, (root, profile) => AutoPortableBuilder.WriteServicesPreRun(profile, root, log) > 0));

@@ -78,6 +78,40 @@ public static class LockingProcesses
         }
     }
 
+    /// <summary>
+    /// Файл, который не даст унести папку целиком: его держит работающая программа. Программа может
+    /// лежать совсем в другом месте (новый Epic: exe в «Epic Games», настройки в com.epicgames.eglv2),
+    /// поэтому по путям процессов этого не видно. Ничего не меняет: открывает файл с правом удаления
+    /// и сразу закрывает. Папки за ссылками не смотрит.
+    /// </summary>
+    public static string? FirstBusyFile(string folder)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*", options).FirstOrDefault(IsBusy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsBusy(string file)
+    {
+        const uint readAndDelete = 0x80000000 | 0x00010000;
+        const int sharingViolation = 32;
+        const int lockViolation = 33;
+        var path = file.StartsWith(@"\\", StringComparison.Ordinal) ? file : @"\\?\" + file;
+        using var handle = CreateFileW(path, readAndDelete, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        var error = Marshal.GetLastWin32Error();
+        return handle.IsInvalid && error is (sharingViolation or lockViolation);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+        string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+
     private static IReadOnlyList<LockingProcess> FindCore(string path)
     {
         var result = RmStartSession(out var session, 0, Guid.NewGuid().ToString("N"));

@@ -83,6 +83,12 @@ public static partial class AutoPortableBuilder
         return root ?? Path.GetDirectoryName(exe) ?? "";
     }
 
+    // Папка прежней версии, которую новая опустошила при переходе: пустая она не поломка.
+    internal static bool IsReplacedFolder(string path) =>
+        RecipeStore.All.SelectMany(r => r.Folders).Any(f => f.ReplacedBy is { Length: > 0 } file && !f.Path.StartsWith("{root}", StringComparison.Ordinal)
+            && SafeFullPath(ExpandRecipePath(f.Path, "")).Equals(path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+            && File.Exists(ExpandRecipePath(file, "")));
+
     internal static string ExpandRecipePath(string value, string root) =>
         Environment.ExpandEnvironmentVariables(value.Replace("{root}", root, StringComparison.OrdinalIgnoreCase));
 

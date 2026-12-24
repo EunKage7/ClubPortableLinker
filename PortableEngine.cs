@@ -74,6 +74,11 @@ public static class PortableEngine
         if (options.Apply && options.Mode is OperationMode.All or OperationMode.Links)
         {
             var holders = FindProcessesHoldingSources(profile);
+            if (holders.Count == 0)
+            {
+                holders = FindBusyFiles(profile);
+            }
+
             if (holders.Count > 0)
             {
                 log("Применение остановлено ДО переноса: исходные папки заняты работающими программами.");
@@ -741,6 +746,23 @@ public static class PortableEngine
     // Пишет в лог процессы, чьи exe запущены из проблемного пути (по подстроке пути из
     // текста исключения). Это не полноценный handle-трейсинг, но в клубной практике
     // виновник — сам лаунчер/игра, запущенный из этой же папки, и его видно так.
+
+    // Папки, которые ещё предстоит унести, но в них открыт файл. Программа могла запуститься из другой
+    // папки: 25.12.2026 перенос настроек открытого Epic остановился на середине.
+    private static List<string> FindBusyFiles(AppProfile profile)
+    {
+        var found = new List<string>();
+        foreach (var source in profile.AllLinks().Select(link => PathTokens.Expand(link.Source, profile)))
+        {
+            if (Directory.Exists(source) && !SafeGetAttributes(source).HasFlag(FileAttributes.ReparsePoint) && LockingProcesses.FirstBusyFile(source) is { } file)
+            {
+                var names = string.Join(", ", LockingProcesses.Find(file).Select(p => $"{p.Name} (PID {p.Pid})").Distinct());
+                found.Add($"{(names.Length > 0 ? names : "неизвестная программа")} — {file}");
+            }
+        }
+
+        return found;
+    }
 
     // Процессы, запущенные ИЗ переносимых папок. Именно они делают перенос невозможным:
     // Windows не даёт переместить файл, который держит живой процесс.

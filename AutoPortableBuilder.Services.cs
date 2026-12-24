@@ -67,6 +67,13 @@ public static partial class AutoPortableBuilder
                         continue;
                     }
 
+                    // Программу удалили или она переехала, а запись службы осталась (старый Epic после
+                    // перехода на новый): нести в пакет службу без файла незачем.
+                    if (!File.Exists(image) && !(PackageFileOf(profile, image) is { } packed && File.Exists(packed)))
+                    {
+                        continue;
+                    }
+
                     var type = Convert.ToInt32(key!.GetValue("Type", 16));
                     // Только настоящие службы и драйверы. Type 0 — служебные ветки без SCM.
                     if (type is not (1 or 2 or 16 or 32 or 0x110 or 0x120))
