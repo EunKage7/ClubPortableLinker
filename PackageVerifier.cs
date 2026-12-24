@@ -544,7 +544,7 @@ public static class PackageVerifier
                 issues.Add(Warning(
                     "package_acl_weak",
                     first.What == PackageAcl.WipedText ? $"Права: {first.What}. Починить: --harden-package --apply или «Исправить» в «Обслуживании»." :
-                    $"Обычные юзеры могут менять пакет: {first.What} открыта на запись ({first.Who})" +
+                    $"Обычные пользователи могут менять пакет: {first.What} открыта на запись ({first.Who})" +
                     (weak.Count > 1 ? $" и ещё мест: {weak.Count - 1}" : "") +
                     ". Run.bat исполняет это под администратором. Закрыть: --harden-package --apply или «Исправить» в «Обслуживании».",
                     first.Path));
@@ -769,7 +769,7 @@ public static class PackageVerifier
                 // автоподключения, фильтра опасных .reg. ClientUp такие пакеты пропускает.
                 issues.Add(Warning("batch_outdated",
                     $"«{batch.Name}» собран старой версией линкера: без защиты robocopy от джанкшнов, без автоподключения при загрузке и фильтра .reg. " +
-                    "Пересоберите: «Проверить сервер» (--serve) сделает сам, или --apply-package --mode Batches.",
+                    "Пересоберите: «Проверить и починить» (--serve) сделает сам, или --apply-package --mode Batches.",
                     batchPath));
             }
             else if (PortableEngine.RunBatKeepsBuilderPaths(profile, batchPath))

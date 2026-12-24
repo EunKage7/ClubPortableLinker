@@ -137,7 +137,7 @@
           </StackPanel>
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
             <Border x:Name="AdminChip" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="11,4" Margin="0,0,10,0" VerticalAlignment="Center"
-                    ToolTip="Права администратора нужны для junction-ссылок и импорта .reg">
+                    ToolTip="Они нужны, чтобы ставить ссылки на C: и писать в реестр">
               <StackPanel Orientation="Horizontal">
                 <Ellipse x:Name="AdminDot" Width="6" Height="6" Fill="{StaticResource Green}" VerticalAlignment="Center" />
                 <TextBlock x:Name="AdminText" Text="Права администратора" FontSize="12.5" Foreground="#D4D5DA" Margin="7,0,0,0" />
@@ -154,6 +154,18 @@
           </StackPanel>
           <!-- Командная строка (CommandBar): пакет, раздел или действие с клавиатуры, Ctrl+K. -->
           <ContentControl x:Name="CommandHost" Margin="28,0,20,0" Focusable="False" />
+        </DockPanel>
+      </Border>
+
+      <!-- Что идёт прямо сейчас: видно из любого раздела, здесь же «Остановить». -->
+      <Border x:Name="BusyStrip" DockPanel.Dock="Top" Visibility="Collapsed" Background="#12B48CFF" BorderBrush="#66B48CFF" BorderThickness="0,0,0,1" Padding="24,9">
+        <DockPanel>
+          <Button x:Name="BusyStop" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="Остановить" Margin="8,0,0,0" Click="BusyStop_Click" />
+          <Button x:Name="BusyJournal" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="Журнал" Click="BusyJournal_Click" />
+          <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+            <TextBlock x:Name="BusyTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="BusyStep" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
         </DockPanel>
       </Border>
 

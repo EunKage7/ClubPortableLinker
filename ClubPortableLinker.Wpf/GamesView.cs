@@ -15,7 +15,6 @@ using System.Windows.Threading;
 // Что тут есть:
 //  • игры платформы: «Найти игры» (спросить лаунчер, увидит ли их чистый ПК), «Захватить reg
 //    игр» (забрать недостающие ветки), галочки «какие игры включены» + «Сохранить»;
-//  • игра по снимку: Шаг 1 — снимок реестра до установки, Шаг 2 — новые ветки в reg игры;
 //  • пакет: обновить reg платформы, папка reg игр, пересобрать Run.bat, открыть папку.
 // Любая запись в пакет заканчивается пересборкой Run.bat, и её провал говорится прямо:
 // пакет со старым Run.bat не импортирует reg новой игры.
@@ -28,13 +27,9 @@ public sealed class GamesView : UserControl
     private readonly TextBlock _packageLine = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _gameRows = new();
     private readonly TextBlock _gamesHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly TextBox _gameFolder = new();
-    private readonly TextBox _gameName = new();
-    private readonly TextBlock _snapshotState = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
     private readonly ObservableCollection<string> _out = [];
     private readonly ListBox _outList = new();
     private readonly List<Button> _needPackage = [];
-    private readonly Button _finish = new() { Content = "Шаг 2 — сохранить reg игры" };
     private readonly TextBlock _busyText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
 
     private string? _path;
@@ -42,8 +37,6 @@ public sealed class GamesView : UserControl
     private AppProfile? _profile;
     private readonly Dictionary<string, GameCoverage> _coverage = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, bool> _checks = new(StringComparer.OrdinalIgnoreCase);
-    private RegistryKeySnapshot? _snapshot;
-    private string? _autoName;
     private bool _busy;
     private UIElement? _gameHead;
     private Button? _save;
@@ -51,6 +44,9 @@ public sealed class GamesView : UserControl
     private readonly ScrollViewer _scroll;
 
     public event Action<string>? Logged;
+
+    // «Добавить игру вручную» живёт в карточке пакета.
+    public event Action<string>? ManualRequested;
 
     public GamesView(Library lib, Dispatcher ui)
     {
@@ -79,7 +75,6 @@ public sealed class GamesView : UserControl
         stack.Children.Add(_packageLine);
 
         stack.Children.Add(GamesCard());
-        stack.Children.Add(CaptureCard());
         stack.Children.Add(PackageCard());
         stack.Children.Add(OutputCard());
         Content = _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = stack, Focusable = false };
@@ -152,8 +147,6 @@ public sealed class GamesView : UserControl
 
         if (_path is not null && !string.Equals(_path, path, StringComparison.OrdinalIgnoreCase))
         {
-            // Снимок реестра снят для конкретной установки: чужому пакету он не годится.
-            _snapshot = null;
             _coverage.Clear();
         }
 
@@ -173,13 +166,13 @@ public sealed class GamesView : UserControl
         // Тот же пакет перечитываем после захвата reg или повторного клика: несохранённые галочки оставляем.
         var pending = _profile is null || !string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase) ? []
             : _profile.Games.Where(g => _checks.GetValueOrDefault(g.Name, g.Enabled) != g.Enabled).ToDictionary(g => g.Name, g => _checks[g.Name]);
-        _packageLine.Text = path + "  ·  читаю манифест…";
+        _packageLine.Text = path + "  ·  читаю описание пакета…";
         try
         {
             var config = await Task.Run(() => ConfigStore.Load(path));
             if (config.Profiles is null || config.Profiles.Count == 0)
             {
-                throw new InvalidOperationException("в манифесте пакета нет ни одной сборки — это не пакет линкера или он недособран.");
+                throw new InvalidOperationException("в описании пакета нет ни одной сборки — это не пакет линкера или он недособран.");
             }
 
             _config = config;
@@ -190,7 +183,7 @@ public sealed class GamesView : UserControl
             foreach (var g in _profile.Games) _checks[g.Name] = pending.GetValueOrDefault(g.Name, g.Enabled);
             _loadedPath = path;
             var more = config.Profiles.Count > 1 ? $"  ·  сборок в пакете {config.Profiles.Count}, показана «{_profile.Name}»" : "";
-            _packageLine.Text = $"{path}  ·  сборка «{_profile.Name}», игр в манифесте: {_profile.Games.Count}{more}";
+            _packageLine.Text = $"{path}  ·  сборка «{_profile.Name}», игр: {_profile.Games.Count}{more}";
         }
         catch (Exception ex)
         {
@@ -388,7 +381,7 @@ public sealed class GamesView : UserControl
                 ? "Новых игр для захвата нет — пакет уже полный."
                 : r.rebuilt
                     ? $"✔ Игр добавлено в пакет: {r.added}. Run.bat пересобран."
-                    : $"⚠ Reg игр забран ({r.added}), но Run.bat пересобрать не удалось — смотри «ОШИБКА» выше. Пакет раздавать нельзя.");
+                    : $"⚠ Reg игр забран ({r.added}), но Run.bat пересобрать не удалось — смотри «ОШИБКА» выше. На другие ПК его пока не переноси.");
         });
         if (ok && _lastAdded > 0)
         {
@@ -422,7 +415,7 @@ public sealed class GamesView : UserControl
             return (enabled: profile.Games.Count(g => g.Enabled), ok: res.Success);
         }, r => Say(r.ok
             ? $"✔ Сохранено. Включено игр: {r.enabled} из {profile.Games.Count}."
-            : $"⚠ Галочки записаны в манифест (включено {r.enabled} из {profile.Games.Count}), но пересобрать Run.bat не удалось — смотри «ОШИБКА» выше. Пакет раздавать нельзя."));
+            : $"⚠ Галочки записаны (включено {r.enabled} из {profile.Games.Count}), но пересобрать Run.bat не удалось — смотри «ОШИБКА» выше. На другие ПК его пока не переноси."));
         // Не записалось — галочки остаются «несохранёнными», а не выглядят принятыми.
         if (!saved) foreach (var (g, on) in before) g.Enabled = on;
         RenderGames();
@@ -434,142 +427,6 @@ public sealed class GamesView : UserControl
         if (_save is null) return;
         _save.Content = HasUnsavedChecks ? "Сохранить галочки •" : "Сохранить галочки";
         _save.BorderBrush = Res<Brush>(HasUnsavedChecks ? "Amber" : "Line");
-    }
-
-    // ───────────── игра по снимку реестра ─────────────
-
-    private UIElement CaptureCard()
-    {
-        var body = new StackPanel();
-        body.Children.Add(new TextBlock
-        {
-            Text = "Для лаунчера, которого линкер не умеет спрашивать про игры, или игры, которую «Найти игры» не видит. " +
-                   "1) Впиши название, нажми «Шаг 1» — снимок реестра до установки. 2) Поставь игру в лаунчере на игровой диск. " +
-                   "3) «Шаг 2» найдёт новые ветки реестра, сохранит их как reg игры и пересоберёт Run.bat. Без снимка Шаг 2 ищет по имени и папке игры — годится для уже установленной.",
-            Style = Res<Style>("MutedText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
-        });
-
-        var fields = new Grid();
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-        var browse = new Button { Content = "Выбрать", Style = Res<Style>("Ghost"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0) };
-        browse.Click += (_, _) => BrowseGameFolder();
-        var folderRow = new DockPanel();
-        DockPanel.SetDock(browse, Dock.Right);
-        folderRow.Children.Add(browse);
-        folderRow.Children.Add(Field(_gameFolder, "D:\\Games\\<игра>", "Папка игры"));
-        var left = Labeled("Папка игры (необязательно)", folderRow);
-        fields.Children.Add(left);
-        var right = Labeled("Название игры", Field(_gameName, "под ним сохранится reg", "Название игры"));
-        Grid.SetColumn(right, 2);
-        fields.Children.Add(right);
-        _gameFolder.TextChanged += (_, _) => AutoName();
-        _gameName.TextChanged += (_, _) => UpdateGates();
-        body.Children.Add(fields);
-
-        var step1 = Ghost("Шаг 1 — снимок reg", "Снимок реестра ДО установки игры. Сделай его перед тем, как ставить игру в лаунчере.");
-        step1.Click += async (_, _) => await SnapshotAsync();
-        _finish.Style = Res<Style>("BtnBase");
-        _finish.Padding = new Thickness(16, 9, 16, 9);
-        _finish.Margin = new Thickness(0, 0, 8, 0);
-        _finish.ToolTip = "После установки игры: найти НОВЫЕ ветки реестра, сохранить их как reg этой игры и пересобрать Run.bat.";
-        Dim(_finish);
-        _finish.Click += async (_, _) => await FinishCaptureAsync();
-        _needPackage.Add(_finish);
-        var row = Buttons(step1, _finish);
-        row.Margin = new Thickness(0, 14, 0, 0);
-        body.Children.Add(row);
-        _snapshotState.Style = Res<Style>("MutedText");
-        _snapshotState.Text = "Снимка нет.";
-        body.Children.Add(_snapshotState);
-        return Card("Добавить игру по снимку реестра", null, body);
-    }
-
-    private void AutoName()
-    {
-        var folder = _gameFolder.Text.Trim().TrimEnd('\\');
-        var guess = folder.Length == 0 ? "" : Path.GetFileName(folder);
-        // Имя подставляем, только пока оператор его не правил руками.
-        if (_gameName.Text.Length == 0 || _gameName.Text == _autoName)
-        {
-            _gameName.Text = guess;
-            _autoName = guess;
-        }
-    }
-
-    private void BrowseGameFolder()
-    {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Папка, куда лаунчер ставит игру — имя подставится из названия папки" };
-        if (Directory.Exists(_gameFolder.Text.Trim())) dialog.InitialDirectory = _gameFolder.Text.Trim();
-        if (dialog.ShowDialog(Window.GetWindow(this)) == true) _gameFolder.Text = dialog.FolderName;
-    }
-
-    private async Task SnapshotAsync()
-    {
-        if (_profile is null) return;
-        if (_gameName.Text.Trim().Length == 0)
-        {
-            Say("Впиши «Название игры» — под этим именем сохранятся её reg-файлы.");
-            _gameName.Focus();
-            return;
-        }
-
-        await RunAsync("Снимок реестра до установки…", log => RegistryGameCollector.Capture(log), snap =>
-        {
-            _snapshot = snap;
-            _snapshotState.Text = $"Снимок сделан в {DateTime.Now:HH:mm} для «{_gameName.Text.Trim()}». Поставь игру в лаунчере, затем «Шаг 2».";
-            _snapshotState.Foreground = Res<Brush>("Green");
-            Say("✔ Снимок сделан. Поставь игру в лаунчере, затем нажми «Шаг 2 — сохранить reg игры».");
-        });
-    }
-
-    private async Task FinishCaptureAsync()
-    {
-        if (_profile is null || _path is null) return;
-        var name = _gameName.Text.Trim();
-        var folder = _gameFolder.Text.Trim();
-        if (name.Length == 0)
-        {
-            Say("Впиши «Название игры» — по нему называется папка reg-файлов в пакете.");
-            _gameName.Focus();
-            return;
-        }
-
-        if (folder.Length > 0 && !Directory.Exists(folder))
-        {
-            Say($"Папки «{folder}» нет. Проверь путь или очисти поле — тогда поиск пойдёт по имени игры.");
-            return;
-        }
-
-        var snapshot = _snapshot;
-        if (snapshot is null)
-        {
-            Say("Внимание: снимок (Шаг 1) не делался — ищу только по имени и папке игры, без сравнения «до/после».");
-        }
-
-        var path = _path;
-        var profileName = _profile.Name;
-        var ok = await RunAsync("Сохраняю reg игры и пересобираю Run.bat…", log =>
-        {
-            var count = RegistryGameCollector.CaptureGameRegistry(path, profileName, name, folder, snapshot, log);
-            var profile = ConfigStore.Load(path).FindProfile(profileName);
-            // Захват в выключенную галочкой игру не должен тайком включить её reg.
-            GameRegistryToggle.Apply(profile, log);
-            var res = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.Batches), log);
-            if (res.Success) PackageIntegrity.Write(path, log);
-            return (count, ok: res.Success);
-        }, r => Say(r.ok
-            ? $"✔ Reg игры «{name}» сохранён (файлов: {r.count}), Run.bat пересобран."
-            : $"⚠ Reg игры захвачен (файлов: {r.count}), но пересобрать Run.bat не удалось — пакет раздавать нельзя. Смотри «ОШИБКА» выше."));
-        if (ok)
-        {
-            // Снимок одноразовый: со старым снимком захват следующей игры утащил бы ключи этой.
-            _snapshot = null;
-            _snapshotState.Text = "Снимка нет.";
-            _snapshotState.Foreground = Res<Brush>("Muted");
-            await LoadAsync();
-        }
     }
 
     // ───────────── пакет ─────────────
@@ -586,11 +443,13 @@ public sealed class GamesView : UserControl
             try { Directory.CreateDirectory(folder); } catch (Exception ex) { Say("✖ Папка reg игр не создалась: " + ex.Message); return; }
             Open(folder);
         };
+        var manual = Ghost("Добавить игру вручную", "Если «Найти игры платформы» игру не видит. Откроет карточку пакета: снимок до установки, потом сохранить игру.");
+        manual.Click += (_, _) => { if (_path is not null) ManualRequested?.Invoke(_path); };
         var rebuild = Ghost("Пересобрать Run.bat", "Перегенерировать Run.bat и Stop.bat пакета. Программу не запускает.");
         rebuild.Click += async (_, _) => await RebuildAsync();
         var open = Ghost("Открыть папку пакета", "Папка пакета в Проводнике.");
         open.Click += (_, _) => { if (_path is not null) Open(_path); };
-        return Card("Пакет", "Ничего из этого не трогает файлы игр.", Buttons(refresh, regs, rebuild, open));
+        return Card("Пакет", "Ничего из этого не трогает файлы игр.", Buttons(manual, refresh, regs, rebuild, open));
     }
 
     private async Task RefreshPlatformAsync()
@@ -635,7 +494,7 @@ public sealed class GamesView : UserControl
         // внешней прокрутки, и страница на каждой строке журнала уезжала вниз к «Ходу операций».
         _outList.RequestBringIntoView += (_, e) => e.Handled = true;
         var copy = new Button { Content = "Копировать", Style = Res<Style>("Ghost"), Padding = new Thickness(16, 9, 16, 9), ToolTip = "Скопировать ход операций в буфер." };
-        copy.Click += (_, _) => { try { Clipboard.SetText(string.Join(Environment.NewLine, _out)); } catch { } };
+        copy.Click += (_, _) => Ui.Copy(copy, string.Join(Environment.NewLine, _out));
         var body = new StackPanel();
         body.Children.Add(_outList);
         body.Children.Add(Buttons(copy));
@@ -708,7 +567,7 @@ public sealed class GamesView : UserControl
 
     private static string ErrorText(Exception ex) => ex switch
     {
-        UnauthorizedAccessException => ex.Message + " — нет прав на запись. Запусти линкер от имени администратора; если пакет защищён (--harden-package), запись идёт только под админом.",
+        UnauthorizedAccessException => ex.Message + " — нет прав на запись. Запусти линкер от имени администратора; если пакет закрыт от записи, менять его может только администратор.",
         IOException => ex.Message + " — файл занят? Закрой лаунчер (Stop.bat пакета) и повтори.",
         _ => ex.Message
     };
@@ -717,7 +576,6 @@ public sealed class GamesView : UserControl
     {
         var open = _profile is not null && !_busy;
         foreach (var b in _needPackage) b.IsEnabled = open;
-        _finish.IsEnabled = open && _gameName.Text.Trim().Length > 0;
         foreach (UIElement chip in _packages.Children) chip.IsEnabled = !_busy;
         PaintSave();
     }
@@ -774,27 +632,6 @@ public sealed class GamesView : UserControl
         {
             Background = Res<Brush>("Surface"), BorderBrush = Res<Brush>("Line"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 16, 18, 12), Margin = new Thickness(0, 0, 0, 16), Child = stack
-        };
-    }
-
-    private static UIElement Labeled(string caption, UIElement field)
-    {
-        var s = new StackPanel();
-        s.Children.Add(new TextBlock { Text = caption, FontSize = 12, Foreground = Res<Brush>("Muted"), Margin = new Thickness(0, 0, 0, 6) });
-        s.Children.Add(field);
-        return s;
-    }
-
-    private static UIElement Field(TextBox box, string placeholder, string automationName)
-    {
-        var hint = new TextBlock { Text = placeholder, Foreground = Res<Brush>("Ash"), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        box.TextChanged += (_, _) => hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        System.Windows.Automation.AutomationProperties.SetName(box, automationName);
-        return new Border
-        {
-            Background = Res<Brush>("Surface2"), BorderBrush = Res<Brush>("Line"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 0, 12, 0), Height = 38,
-            Child = new Grid { Children = { hint, box } }
         };
     }
 

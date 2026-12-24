@@ -31,7 +31,8 @@ public sealed class LinkerSettings
     // CLI берёт --in-image, без ответа собирается полный с предупреждением.
     public string LaunchersInImage { get; set; } = "unknown";
 
-    // «Обслуживание» → «Автоподхват новых игр»: проверка забирает в пакеты реестр игр,
+    // «Обслуживание» → «Чинить самому»: проверка сама правит пакеты: новые и удалённые игры,
+    // обновления лаунчеров, Run.bat, права; забирает реестр игр,
     // поставленных после сборки (выключено — как --serve --no-capture).
     public bool MaintenanceCaptureGames { get; set; } = true;
 

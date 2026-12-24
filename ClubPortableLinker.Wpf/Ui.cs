@@ -22,15 +22,35 @@ public static class OperationGate
     // Отмена идущей операции. null — прервать её безопасно нельзя.
     public static Action? Cancel { get; private set; }
 
+    // Чем кончится отмена: этой фразой окно предупреждает перед закрытием.
+    public static string CancelNote { get; private set; } = "";
+
+    // Что делается прямо сейчас («5 из 22: Epic»). null — окно показывает последнюю строку журнала.
+    public static string? Step { get; private set; }
+
+    private const string PutsBack = "Линкер остановит её, вернёт снятые ссылки и реестр на место и закроется сам.";
+
     // Меняется только в UI-потоке.
     public static event Action? Changed;
 
-    public static bool TryEnter(string what, Action? cancel = null)
+    public static event Action? Stepped;
+
+    // Зовут из UI-потока.
+    public static void Report(string step)
+    {
+        if (_what is null) return;
+        Step = step;
+        Stepped?.Invoke();
+    }
+
+    public static bool TryEnter(string what, Action? cancel = null, string? cancelNote = null)
     {
         if (_what is not null || MachineGate.WatchRunning) return false;
         _hold = MachineGate.HoldWork();   // фоновый обход увидит отметку и подождёт следующего часа
         _what = what;
         Cancel = cancel;
+        CancelNote = cancelNote ?? PutsBack;
+        Step = null;
         Changed?.Invoke();
         return true;
     }
@@ -39,6 +59,7 @@ public static class OperationGate
     {
         _what = null;
         Cancel = null;
+        Step = null;
         _hold?.Dispose();
         _hold = null;
         Changed?.Invoke();
@@ -156,6 +177,26 @@ internal static class Ui
     public static void Tell(DependencyObject owner, string title, string text) =>
         PromptWindow.Ask(Window.GetWindow(owner), new WizardPrompt("info", PromptKind.ConfirmVerdict, title, text, [new PromptAction("ok", "Понятно", true)]), cancel: "ok");
 
+    // Копирование с ответом прямо на кнопке: молчащая кнопка выглядит сломанной, а буфер бывает занят.
+    public static async void Copy(Button button, string text)
+    {
+        var was = button.Content;
+        try
+        {
+            Clipboard.SetDataObject(text, true);
+            button.Content = "Скопировано";
+        }
+        catch
+        {
+            button.Content = "Буфер занят, повтори";
+        }
+
+        button.IsEnabled = false;
+        await Task.Delay(1500);
+        button.Content = was;
+        button.IsEnabled = true;
+    }
+
     public static void Open(string? path, Action<string> log)
     {
         var target = PackageOps.NearestExisting(path);
@@ -205,9 +246,7 @@ internal sealed class LogPane : Border
         _placeholder.Foreground = Ui.Brush("Ash");
     }
 
-    public int Count => _stack.Children.Count;
 
-    public void Clear() => _stack.Children.Clear();
 
     // Из любого потока.
     public void Append(string line)
@@ -239,7 +278,6 @@ internal sealed class LogPane : Border
         Logged?.Invoke(line);
     }
 
-    public string AllText() => string.Join(Environment.NewLine, _stack.Children.OfType<TextBlock>().Select(t => t.Text));
 }
 
 // Полоса занятости: бегущий отрезок, пока объём неизвестен, и заполнение, когда движок

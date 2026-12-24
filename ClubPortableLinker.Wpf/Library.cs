@@ -18,7 +18,6 @@ public sealed class Library
 
     public LinkerSettings Settings { get; } = LinkerSettings.Shared;
     public ObservableCollection<PackageItem> Items { get; } = [];
-    public bool Truncated { get; private set; }
 
     public event Action? Changed;
     public event Action<string>? Log;
@@ -34,7 +33,6 @@ public sealed class Library
         var news = where != _lastRoots || found.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Items.Count || truncated;
         _lastRoots = where;
         if (news) Log?.Invoke($"Скан {roots.Count} папок занял {watch.Elapsed.TotalSeconds:0.0} с: {where}");
-        Truncated = truncated;
         Items.Clear();
         foreach (var path in found.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => Path.GetFileName(p.TrimEnd('\\')), StringComparer.CurrentCultureIgnoreCase))
         {
@@ -76,8 +74,9 @@ public sealed class Library
         }
         else if (mark.State.Contains("не применён", StringComparison.OrdinalIgnoreCase))
         {
+            item.Unplugged = true;
             item.Status = TileStatus.Check;
-            item.Explain = "Пакет цел, но на этом ПК не применён или применён не полностью: ссылок на C: не хватает. Run.bat поставит их при запуске.";
+            item.Explain = "Пакет цел, но к этому ПК не подключён: ссылок на C: не хватает. Запусти его Run.bat, и он подключится сам.";
         }
         else
         {
@@ -104,9 +103,7 @@ public sealed class Library
                 var light = links == 0 && reg == 0 && GameFileWriter.RecipesOfPackage(ConfigStore.ResolvePortableRoot(item.Path)).Count > 0;
                 _ui.BeginInvoke(() =>
                 {
-                    item.Profile = profile;
                     item.LinkCount = links;
-                    item.RegCount = reg;
                     item.GameCount = games;
                     item.ModeLabel = light ? "Лёгкий пакет" : links == 0 && reg > 0 ? "Только реестр" : "Полный портабл";
                 });
@@ -115,8 +112,8 @@ public sealed class Library
             {
                 _ui.BeginInvoke(() =>
                 {
-                    item.ModeLabel = "манифест не читается";
-                    item.LoadError = ex.Message;
+                    item.ModeLabel = "описание не читается";
+                    item.Explain = "Описание пакета не читается: " + ex.Message;
                 });
             }
         }
@@ -191,6 +188,7 @@ public sealed class Library
         }
 
         item.LastReport = report;
+        item.Unplugged = false;
         Settings.Mark(item.Path, report);
         item.CheckedText = "только что";
         switch (report.State)
@@ -201,8 +199,9 @@ public sealed class Library
                     ?? $"Проблем: {report.ErrorCount}.";
                 break;
             case PackageState.NotApplied:
+                item.Unplugged = true;
                 item.Status = TileStatus.Check;
-                item.Explain = "Пакет цел, но на этом ПК не применён или применён не полностью: ссылок на C: не хватает. Run.bat поставит их при запуске.";
+                item.Explain = "Пакет цел, но к этому ПК не подключён: ссылок на C: не хватает. Запусти его Run.bat, и он подключится сам.";
                 break;
             default:
                 item.Status = TileStatus.Ok;

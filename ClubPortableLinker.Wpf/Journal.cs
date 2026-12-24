@@ -39,7 +39,7 @@ public sealed class Journal
     private static readonly Regex Stamp = new(@"^\[(\d\d:\d\d:\d\d)\]\s?", RegexOptions.Compiled);
     private static readonly Regex OkLine = new(@"^\s*(\S+:)?\s*\[OK\]", RegexOptions.Compiled);
 
-    // Экран держит последние записи: за длинный день «Проверить сервер» по десятку пакетов
+    // Экран держит последние записи: за длинный день обход пакетов по десятку пакетов
     // даёт десятки тысяч строк, и список начинал подлагивать. Файл пишется целиком.
     private const int ScreenLimit = 5000;
 

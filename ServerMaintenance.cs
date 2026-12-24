@@ -12,13 +12,13 @@ public sealed record PackageServiceResult(
     IReadOnlyList<string> PortabilityIssues,
     IReadOnlyList<string> ImageNeeds,
     IReadOnlyList<WatchNote>? Notes = null,
-    IReadOnlyList<PackageVerificationIssue>? Issues = null)
+    PackageVerificationReport? Report = null)
 {
     /// <summary>Что линкер поправил сам и что осталось человеку — по-русски, для итога.</summary>
     public IReadOnlyList<WatchNote> WatchNotes => Notes ?? [];
 
     /// <summary>Находки проверки (после правок): отчёт смены берёт их отсюда, а не проверяет пакет ещё раз.</summary>
-    public IReadOnlyList<PackageVerificationIssue> VerifyIssues => Issues ?? [];
+    public IReadOnlyList<PackageVerificationIssue> VerifyIssues => Report?.Issues ?? [];
 }
 
 // Ежедневное обслуживание игрового сервера одной командой.
@@ -37,7 +37,9 @@ public static class ServerMaintenance
         IReadOnlyList<string> packages,
         bool captureNewGames,
         Action<string> log,
-        WatchOptions? options = null)
+        WatchOptions? options = null,
+        Action<int, string>? progress = null,
+        CancellationToken stop = default)
     {
         options ??= new WatchOptions();
         var results = new List<PackageServiceResult>();
@@ -50,8 +52,12 @@ public static class ServerMaintenance
             return claims.Where(c => !c.Key.Equals(package, StringComparison.OrdinalIgnoreCase)).SelectMany(c => c.Value).ToList();
         }
 
+        var number = 0;
         foreach (var package in packages)
         {
+            // Останавливаемся только между пакетами: правка пакета доводится до конца.
+            stop.ThrowIfCancellationRequested();
+            progress?.Invoke(++number, Path.GetFileName(package.TrimEnd('\\')));
             log("");
             log($"=== {package}");
             var problems = new List<string>();
@@ -61,16 +67,15 @@ public static class ServerMaintenance
             var total = 0;
             var invisibleBefore = 0;
             var captured = 0;
-            IReadOnlyList<PackageVerificationIssue> issues = [];
+            PackageVerificationReport? report = null;
 
             try
             {
-                var report = PackageVerifier.Verify(package);
+                report = PackageVerifier.Verify(package);
                 state = report.State;
                 profileName = report.ProfileName ?? profileName;
                 log($"  состояние: {report.StateText}");
 
-                issues = report.Issues;
                 problems = ProblemsOf(report);
                 foreach (var problem in problems)
                 {
@@ -107,7 +112,6 @@ public static class ServerMaintenance
                         // Итог — по пакету ПОСЛЕ правок, а не до них.
                         report = PackageVerifier.Verify(package);
                         state = report.State;
-                        issues = report.Issues;
                         problems = ProblemsOf(report);
                         log($"  после правок: {report.StateText}");
                     }
@@ -189,7 +193,7 @@ public static class ServerMaintenance
             }
 
             results.Add(new PackageServiceResult(
-                package, profileName, state, total, invisibleBefore, captured, problems, portability, imageNeeds, notes, issues));
+                package, profileName, state, total, invisibleBefore, captured, problems, portability, imageNeeds, notes, report));
         }
 
         return results;

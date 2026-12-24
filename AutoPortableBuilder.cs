@@ -6190,7 +6190,7 @@ exit /b 0
             var sysRoot = (Path.GetPathRoot(Environment.SystemDirectory) ?? "").TrimEnd('\\');
             if (string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase))
             {
-                lines.Add("ВНИМАНИЕ: пакет на системном диске (C:). Для бездисковых ПК лучше игровой диск (D:/E:).");
+                lines.Add("ВНИМАНИЕ: пакет на системном диске (C:). Если C: откатывается, пакет пропадёт: лучше игровой диск (D:/E:).");
             }
 
             lines.Add("");

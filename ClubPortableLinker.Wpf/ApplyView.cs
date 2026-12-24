@@ -36,7 +36,6 @@ public sealed class ApplyView : UserControl
 
     public event Action<string>? Logged;
 
-    public string? PackageFolder => _config is null ? null : _folder.Text.Trim();
 
     public ApplyView()
     {
@@ -85,7 +84,7 @@ public sealed class ApplyView : UserControl
         var plan = Need(Ui.Btn("План", tip: "Что сделает «Сделать всё» — без изменений на диске."));
         var folder = Need(Ui.Btn("Открыть папку пакета", tip: "Папка пакета в Проводнике."));
         var reg = Need(Ui.Btn("Открыть reg", tip: "Папка .reg-файлов пакета."));
-        var zip = Need(Ui.Btn("Запаковать в ZIP", tip: "Архив пакета, чтобы перенести на другой диск или сервер."));
+        var zip = Need(Ui.Btn("Запаковать в ZIP", tip: "Архив пакета, чтобы перенести на другой диск или ПК."));
         var shortcut = Need(Ui.Btn("Ярлык на рабочий стол", tip: "Ярлык на Run.bat с иконкой программы."));
         verify.Click += async (_, _) => await VerifyAsync();
         plan.Click += async (_, _) => await ExecuteAsync(false, OperationMode.All);
@@ -178,6 +177,13 @@ public sealed class ApplyView : UserControl
     // Открыть пакет: из поля, диалога, перетаскивания, библиотеки или после сборки.
     public void Open(string? input)
     {
+        // Смена пакета посреди своей же операции приписала бы её итог другому пакету.
+        if (_running)
+        {
+            Ui.Tell(this, "Идёт работа с пакетом", $"Сейчас выполняется: {OperationGate.What}. Дождись конца и открой другой пакет.");
+            return;
+        }
+
         var path = input?.Trim().Trim('"') ?? "";
         _config = null;
         _build = null;
@@ -195,13 +201,6 @@ public sealed class ApplyView : UserControl
             var config = ConfigStore.Load(path);
             var root = ConfigStore.ResolvePortableRoot(path);
             _folder.Text = root;
-            if (!ConfigStore.HasHiddenManifest(root))
-            {
-                // Старый пакет с profiles.json: переносим в скрытое описание.
-                var manifest = ConfigStore.SavePackage(root, config);
-                _log.Append("Старый profiles.json перенесён в описание пакета: " + manifest);
-            }
-
             _config = config;
             LinkerSettings.Shared.RememberPackage(root);
             foreach (var profile in config.Profiles)
@@ -280,6 +279,8 @@ public sealed class ApplyView : UserControl
 
     // ───────────── операции ─────────────
 
+    private bool _running;
+
     private async Task<T?> RunAsync<T>(string what, Func<T> work) where T : class
     {
         if (!OperationGate.TryEnter(what))
@@ -288,6 +289,7 @@ public sealed class ApplyView : UserControl
             return null;
         }
 
+        _running = true;
         _busy.Start(what);
         _log.Append("⏳ " + what);
         try
@@ -302,6 +304,7 @@ public sealed class ApplyView : UserControl
         }
         finally
         {
+            _running = false;
             _busy.Stop();
             OperationGate.Leave();
             UpdateGates();
@@ -329,7 +332,7 @@ public sealed class ApplyView : UserControl
         _log.Append(summary.Report.State switch
         {
             PackageState.Ok => "✔ Итог: пакет исправен, проблем не найдено.",
-            PackageState.NotApplied => "✔ Итог: пакет цел, но на этом ПК ещё не применён — «Сделать всё» или Run.bat применят его.",
+            PackageState.NotApplied => "✔ Итог: пакет цел, но к этому ПК не подключён: «Сделать всё» или Run.bat подключат его.",
             _ => $"✖ Итог: проблем — {summary.Report.ErrorCount}. Переносить пакет на другие ПК нельзя, смотри строки выше."
         });
         PackageChanged?.Invoke(input);
@@ -406,7 +409,7 @@ public sealed class ApplyView : UserControl
         var (title, sub, brush) = s.Report.State switch
         {
             PackageState.Ok => ("Пакет исправен", "готов к переносу на другие ПК", "Green"),
-            PackageState.NotApplied => ("Цел, но не применён на этом ПК", "Run.bat применит его при запуске", "Amber"),
+            PackageState.NotApplied => ("Цел, но не подключён к этому ПК", "Run.bat подключит его при запуске", "Amber"),
             _ => ($"Проблем: {s.Report.ErrorCount}", "переносить нельзя — смотри замечания", "Rose")
         };
         _vDot.Background = Ui.Brush(brush);
@@ -502,16 +505,8 @@ public sealed class ApplyView : UserControl
             return;
         }
 
-        try
-        {
-            // Сначала план — видно, что именно вернётся.
-            PortableEngine.Restore(profile, apply: false, _log.Append);
-        }
-        catch (Exception ex)
-        {
-            _log.Append("ОШИБКА: " + ex.Message);
-            return;
-        }
+        // Сначала план — видно, что именно вернётся. В фоне: на большом пакете он идёт не мгновенно.
+        if (await RunAsync("Считаю, что вернётся на C:…", () => PortableEngine.Restore(profile, apply: false, _log.Append)) is null) return;
 
         if (!Ui.Confirm(this, "Вернуть как было",
                 $"Вернуть сборку «{profile.Name}» как было?\n\n• ссылки на путях Windows будут сняты\n• данные из пакета переедут обратно на исходные пути\n• реестр НЕ меняется (прежние значения ключей пакету неизвестны)\n\nПлан уже в журнале ниже. Программа должна быть закрыта. Продолжить?",

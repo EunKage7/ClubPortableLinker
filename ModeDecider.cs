@@ -593,7 +593,7 @@ public static class ModeDecider
 
         if (effective != mode)
         {
-            verdict.Warnings.Add("Неизвестно, стоят ли лаунчеры в образе C:. Собираю полный — он работает в обоих случаях.");
+            verdict.Warnings.Add("Неизвестно, остаются ли лаунчеры на C: после перезагрузки. Собираю полный — он работает в обоих случаях.");
         }
 
         var found = report.Folders.Count(f => f.Take) + report.Registry.Count(f => f.Take) + report.Protocols.Count + report.Services.Count;
@@ -730,12 +730,12 @@ public static class ModeDecider
             }
             else if (placement == LauncherPlacement.PortableLink)
             {
-                verdict.Warnings.Add($"Сейчас лаунчер — портабл (папка на C: — ссылка в пакет). Если лаунчер в образе, хватит режима «{Label(mode)}»: " +
+                verdict.Warnings.Add($"Сейчас лаунчер — портабл (папка на C: — ссылка в пакет). Если лаунчер остаётся на C: после отката, хватит режима «{Label(mode)}»: " +
                                      "переход возможен, но линкер сам ничего не меняет.");
             }
             else if (placement != LauncherPlacement.GameDisk && !selfContained && inImage == InImageAnswer.Unknown)
             {
-                verdict.Warnings.Add("Неизвестно, стоят ли лаунчеры в образе C:. Собираю полный — он работает в обоих случаях, " +
+                verdict.Warnings.Add("Неизвестно, остаются ли лаунчеры на C: после перезагрузки. Собираю полный — он работает в обоих случаях, " +
                                      $"а «{Label(mode)}» без образа молча сломается. Ответ: --in-image yes|no (в окне спросит само).");
             }
 

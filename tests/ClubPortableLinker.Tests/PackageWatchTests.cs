@@ -231,6 +231,18 @@ public sealed class PackageWatchTests : IDisposable
         Assert.NotEmpty(PackageIntegrity.Verify(_root, _ => { }));
     }
 
+    [Fact]
+    public void Round_stops_between_packages_and_returns_the_report()
+    {
+        BuildPackage();
+        using var stop = new CancellationTokenSource();
+        var seen = new List<int>();
+        Assert.Throws<OperationCanceledException>(() => ServerMaintenance.Run([_root, _root, _root], captureNewGames: false, _ => { }, new WatchOptions(Quick: true),
+            (n, _) => { seen.Add(n); stop.Cancel(); }, stop.Token));
+        Assert.Equal([1], seen);
+        Assert.NotNull(Assert.Single(ServerMaintenance.Run([_root], captureNewGames: false, _ => { }, new WatchOptions(Quick: true))).Report);
+    }
+
     // ─── права ──────────────────────────────────────────────────────────────────────
 
     [Fact]

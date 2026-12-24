@@ -230,6 +230,67 @@ public class ShellTests
     }
 
     [Fact]
+    public void OperationGate_CarriesStepAndCancelNote_OnlyWhileBusy()
+    {
+        var stepped = 0;
+        void Count() => stepped++;
+        OperationGate.Stepped += Count;
+        try
+        {
+            OperationGate.Report("мимо");   // никто не работает — показывать нечего
+            Assert.Null(OperationGate.Step);
+            Assert.True(OperationGate.TryEnter("обход", () => { }, "Доделает пакет."));
+            Assert.Equal("Доделает пакет.", OperationGate.CancelNote);
+            OperationGate.Report("Пакет 2 из 5: Epic");
+            Assert.Equal("Пакет 2 из 5: Epic", OperationGate.Step);
+        }
+        finally
+        {
+            OperationGate.Leave();
+            OperationGate.Stepped -= Count;
+        }
+
+        Assert.Null(OperationGate.Step);
+        Assert.Null(OperationGate.Cancel);
+        Assert.Equal(1, stepped);
+    }
+
+    // Проверка неприменённого пакета ничего не меняла: он вечно оставался «Нужна проверка».
+    [Fact]
+    public void CheckedButNotApplied_IsNotCalledUnchecked()
+    {
+        var item = new PackageItem(@"D:\Programs\DaVinci");
+        Assert.Equal("Нужна проверка", item.StatusLabel);
+        item.Unplugged = true;
+        Assert.Equal("Не подключён", item.StatusLabel);
+        item.Status = TileStatus.Broken;
+        Assert.NotEqual("Не подключён", item.StatusLabel);
+    }
+
+    [Fact]
+    public void Recheck_ReplacesOnlyTouchedPackages()
+    {
+        static PackageServiceResult R(string path, PackageState state) => new(path, path, state, 0, 0, 0, [], [], []);
+        PackageServiceResult[] before = [R(@"D:\A", PackageState.Broken), R(@"D:\B", PackageState.Broken), R(@"D:\Stub", PackageState.NotApplied)];
+        var after = MaintenanceView.MergeResults(before, [@"d:\a\", @"D:\Stub"], [R(@"D:\A", PackageState.Ok)]);
+        Assert.Equal([(@"D:\A", PackageState.Ok), (@"D:\B", PackageState.Broken)], after.Select(r => (r.PackagePath, r.State)));
+    }
+
+    // Окно читает не разработчик: ни служебных слов, ни того, для кого линкер задумывался.
+    [Fact]
+    public void WindowTexts_HaveNoJargon()
+    {
+        static string Here([System.Runtime.CompilerServices.CallerFilePath] string here = "") => here;
+        var folder = Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "ClubPortableLinker.Wpf");
+        var bad = new Regex("клуб|бездиск|юзер|game-disk|манифест|Проверить сервер", RegexOptions.IgnoreCase);
+        var found = Directory.GetFiles(folder, "*.cs").SelectMany(file => File.ReadLines(file)
+            .Where(line => !line.TrimStart().StartsWith("//"))
+            .SelectMany(line => Regex.Matches(line, "\"(?:[^\"\\\\]|\\\\.)*\"").Select(m => m.Value))
+            .Where(text => bad.IsMatch(text)).Select(text => Path.GetFileName(file) + ": " + text)).ToList();
+        Assert.Empty(found);
+    }
+
+    [Fact]
     public void Guide_EveryErrorHelpLinkLeadsToSection()
     {
         var guide = GuideText.Guide();

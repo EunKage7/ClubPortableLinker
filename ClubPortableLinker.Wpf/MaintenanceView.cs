@@ -10,20 +10,20 @@ using System.Windows.Media;
 using Shapes = System.Windows.Shapes;
 
 // «Обслуживание» — то же, что команда --serve:
-//   • «Проверить сервер»: висячие ссылки на путях Windows, конфликты путей между пакетами,
+//   • «Проверить и починить»: ссылки в никуда на путях Windows, конфликты путей между пакетами,
 //     проход по всем пакетам (реестр новых игр, Run.bat), находки проверки пакета;
 //   • вердикт одной фразой + три счётчика (ссылки / чужие записи / пути запускателей) с
 //     разбором и починкой по клику;
 //   • таблица пакетов: открыть папку и одна кнопка «исправить» под самую тяжёлую находку
 //     (убрать заготовку, чужие записи, закрыть от записи, путь запуска, игры, принять
 //     обновление лаунчера, переложить в Data, применить заново);
-//   • автоподхват новых игр, автоподключение при загрузке, отчёт, разведка программы.
-// Тяжёлое — в фоне; одна операция за раз; после любой починки проверка идёт заново, чтобы
-// на экране не висел устаревший счётчик.
+//   • «Чинить самому», автоподключение при загрузке, отчёт, изучение программы.
+// Тяжёлое — в фоне; одна операция за раз; после починки пакет проверяется заново (только он),
+// чтобы на экране не висел устаревший счётчик.
 public sealed class MaintenanceView : UserControl
 {
     private readonly LinkerSettings _settings;
-    private readonly Button _run = new() { Content = "Проверить сервер" };
+    private readonly Button _run = new();
     private readonly Border _verdict = new();
     private readonly Border _verdictLed = new() { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 6, 14, 0), VerticalAlignment = VerticalAlignment.Top };
     private readonly TextBlock _verdictTitle = new() { FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
@@ -35,6 +35,9 @@ public sealed class MaintenanceView : UserControl
     private readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
     private readonly ContentControl _overlayCard = new();
     private readonly List<Button> _actions = [];
+    private readonly List<Button> _rowActions = []; // кнопки строк: список собирается заново
+    private Button _report = null!;
+    private Button _clientUpRefresh = null!;
     private Switch _capture = null!;
     private Switch _clientUp = null!;
     private Switch _harden = null!;
@@ -46,6 +49,8 @@ public sealed class MaintenanceView : UserControl
     private string? _lastReportText;
     private string? _lastReportFile;
     private bool _busy;
+
+    private string RunLabel => _settings.MaintenanceCaptureGames ? "Проверить и починить" : "Проверить, не меняя";
 
     public event Action<string>? Logged;
 
@@ -64,8 +69,9 @@ public sealed class MaintenanceView : UserControl
         _run.Style = Res<Style>("Primary");
         _run.Padding = new Thickness(22, 11, 22, 11);
         _run.VerticalAlignment = VerticalAlignment.Top;
-        _run.ToolTip = "Обойти все пакеты: висячие ссылки, конфликты путей, проверка каждого пакета, реестр новых игр, пересборка Run.bat. То же, что --serve.";
-        _run.Click += (_, _) => RunMaintenance();
+        _run.Content = RunLabel;
+        _run.ToolTip = "Обойти все пакеты: целы ли ссылки, не спорят ли пакеты за одни папки, на месте ли игры и Run.bat. Остановить можно в любой момент.";
+        _run.Click += (_, _) => _ = RunMaintenance();
         _actions.Add(_run);
         DockPanel.SetDock(_run, Dock.Right);
         head.Children.Add(_run);
@@ -106,17 +112,21 @@ public sealed class MaintenanceView : UserControl
             _settings.MaintenanceCaptureGames = on;
             _settings.Save();
             if (_settings.LastSaveError is { } err) Log("⚠ Настройка не сохранилась: " + err);
-            Log(on ? "Автоподхват новых игр включён: проверка будет забирать их реестр в пакеты." : "Автоподхват новых игр выключен: проверка только смотрит (как --serve --no-capture).");
+            _run.Content = RunLabel;
+            Log(on ? "«Чинить самому» включено: проверка будет поправлять пакеты." : "«Чинить самому» выключено: проверка только смотрит и ничего не меняет.");
         };
-        toggles.Children.Add(OptionCard("Автоподхват новых игр",
-            "Проверка забирает в пакет реестр игр, поставленных после сборки: на чистом ПК лаунчер увидит их установленными. Выключено — только показывает.",
+        toggles.Children.Add(OptionCard("Чинить самому",
+            "Проверка сразу поправляет пакеты: добавляет новые игры, убирает удалённые, принимает обновления лаунчеров, обновляет Run.bat. Выключено: проверка только показывает, в пакетах ничего не меняется.",
             _capture, null));
         _clientUp = new Switch(false) { IsEnabled = false };
         _clientUp.Toggled += _ => ToggleClientUp();
         _clientUpText = new TextBlock();
+        _clientUpRefresh = new Button { Content = "Обновить список сейчас", Style = Res<Style>("Ghost"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed, ToolTip = "Записать в автоподключение все пакеты, которые есть сейчас. Проверка с починкой делает это сама." };
+        _clientUpRefresh.Click += (_, _) => SetClientUp(on: true, refresh: true);
+        _actions.Add(_clientUpRefresh);
         var clientUpCard = OptionCard("Автоподключение при загрузке",
-            "Задача планировщика от SYSTEM при запуске ПК подключает ссылки, реестр и службы всех пакетов — лаунчер с ярлыка игры или по ссылке из браузера находит свои данные без Run.bat.",
-            _clientUp, _clientUpText);
+            "ПК включился, и программы из пакетов уже на месте: игру можно открыть обычным ярлыком или ссылкой из браузера, Run.bat запускать не надо.\n\nНужно, если Windows после перезагрузки откатывается к чистому состоянию. Если диск C: ничего не забывает, оставь выключенным: пакеты и так остаются подключёнными.",
+            _clientUp, _clientUpText, _clientUpRefresh);
         Grid.SetColumn(clientUpCard, 2);
         toggles.Children.Add(clientUpCard);
         for (var i = 0; i < 3; i++) toggles.RowDefinitions.Add(new RowDefinition { Height = i == 1 ? new GridLength(14) : GridLength.Auto });
@@ -124,7 +134,7 @@ public sealed class MaintenanceView : UserControl
         _watch.Toggled += ToggleWatch;
         _watchText = new TextBlock();
         var watchCard = OptionCard("Следить в фоне",
-            "Раз в час линкер сам обходит пакеты, даже если окно закрыто. Работает, пока ты вошёл в Windows.",
+            "Раз в час линкер сам обходит пакеты и чинит то же, что кнопка сверху, даже если окно закрыто. Работает, пока ты вошёл в Windows.",
             _watch, _watchText);
         Grid.SetRow(watchCard, 2);
         toggles.Children.Add(watchCard);
@@ -137,7 +147,7 @@ public sealed class MaintenanceView : UserControl
             Log(on ? "Открытые пакеты линкер будет закрывать от записи сам." : "Права на пакеты линкер менять не будет.");
         };
         var hardenCard = OptionCard("Закрывать пакеты от записи",
-            "Обычные юзеры не смогут подменить файлы, которые Run.bat запускает под администратором. Папки, куда программа пишет сама, останутся открытыми. Если программа станет ругаться: правой кнопкой по пакету, «Открыть обратно».",
+            "Обычный пользователь ПК не сможет подменить файлы, которые Run.bat запускает с правами администратора. Папки, куда программа пишет сама, останутся открытыми. Если программа начнёт ругаться, нажми «…» у пакета и «Открыть обратно». Работает вместе с «Чинить самому».",
             _harden, null);
         Grid.SetRow(hardenCard, 2);
         Grid.SetColumn(hardenCard, 2);
@@ -145,9 +155,12 @@ public sealed class MaintenanceView : UserControl
         page.Children.Add(toggles);
 
         var tools = new WrapPanel { Margin = new Thickness(0, 0, 0, 18) };
-        tools.Children.Add(Tool("Отчёт", "Короткий итог последней проверки: в Telegram, если в linker.settings.json настроен бот (ReportTelegramToken, ReportTelegramChatId), иначе открою файл отчёта из Logs.", SendReport));
+        _report = Tool("Отчёт", "Короткий итог проверки. Настроен бот Telegram — уйдёт туда, не настроен — откроется файлом. Появится после проверки.", SendReport);
+        _report.IsEnabled = false;
+        ToolTipService.SetShowOnDisabled(_report, true);
+        tools.Children.Add(_report);
         tools.Children.Add(Tool("Открыть журнал", "Всё, что проверка писала по ходу, с подсказками «что делать».", () => JournalRequested?.Invoke()));
-        tools.Children.Add(Tool("Разведать программу", "Выбрать папку незнакомой программы: линкер покажет её папки, реестр, протоколы, службы, где путь к играм и какой нужен режим. То же, что --footprint.", ExploreProgram));
+        tools.Children.Add(Tool("Изучить программу", "Для программы, которую линкер не знает. Выбери её папку: линкер покажет, где она хранит данные и нужен ли ей пакет. Ничего не меняет.", ExploreProgram));
         page.Children.Add(tools);
 
         // Три счётчика.
@@ -155,9 +168,9 @@ public sealed class MaintenanceView : UserControl
         for (var i = 0; i < 5; i++) counters.ColumnDefinitions.Add(new ColumnDefinition { Width = i % 2 == 1 ? new GridLength(14) : new GridLength(1, GridUnitType.Star) });
         (string Title, string Note, string Tip, Action Show)[] defs =
         [
-            ("Ссылки Windows", "висячих ссылок", "Junction на путях Windows, ведущие в никуда. Нажми — покажу список и причину.", ShowDangling),
-            ("Чужие программы", "записей в пакетах", "Чужие папки и ветки реестра внутри пакетов. Нажми — покажу и предложу убрать.", ShowForeign),
-            ("Пути запускателей", "сломаются после обновления", "Запускатели в версионных папках (patch\\13225). Нажми — покажу и переведу на стабильный путь.", ShowVersioned)
+            ("Ссылки в никуда", "ведут в пропавшие папки", "На C: стоит ссылка на пакет, а папки пакета нет. Покажу список и причину. Работает после проверки.", ShowDangling),
+            ("Чужие программы", "записей в пакетах", "В пакет попали папки или реестр другой программы. Покажу и предложу убрать. Работает после проверки.", ShowForeign),
+            ("Хрупкий запуск", "сломаются после обновления", "Run.bat запускает программу из папки с номером версии. После обновления папка сменится, и запуск сломается. Покажу и поправлю. Работает после проверки.", ShowVersioned)
         ];
         for (var i = 0; i < defs.Length; i++)
         {
@@ -165,6 +178,8 @@ public sealed class MaintenanceView : UserControl
             Grid.SetColumn(card, i * 2);
             counters.Children.Add(card);
             _counters[i] = (number, note, card);
+            card.IsEnabled = false;
+            ToolTipService.SetShowOnDisabled(card, true);
         }
 
         page.Children.Add(counters);
@@ -218,7 +233,7 @@ public sealed class MaintenanceView : UserControl
 
     private async void ToggleWatch(bool on)
     {
-        if (on && !Ask("Линкер создаст задачу планировщика: раз в час она обходит пакеты с правами администратора и сама чинит то же, что кнопка «Проверить сервер».\n\nВключить?", "Следить в фоне")
+        if (on && !Ask("Раз в час линкер будет сам обходить пакеты и чинить то же, что кнопка «Проверить и починить». Окно держать открытым не нужно.\n\nВключить?", "Следить в фоне")
             || NeedAdmin(on ? "Включать слежение" : "Выключать слежение"))
         {
             await RefreshWatchAsync();
@@ -284,42 +299,37 @@ public sealed class MaintenanceView : UserControl
         "launcher_versioned_path", "layout_legacy", "launcher_updated", "game_files_missing", "game_path_wrong_drive"
     ];
 
-    private async void RunMaintenance()
+    private async Task RunMaintenance()
     {
         var roots = PackageCatalog.OperatorRoots(_settings);
         var capture = _capture.IsOn;
         // Один раз спрашиваем про права: дальше линкер помнит ответ и закрывает сам.
         var askHarden = capture && _settings.MaintenanceHarden is null;
         var harden = _settings.MaintenanceHarden;
-        var snapshot = await RunBusyAsync("Проверяю сервер: ссылки, конфликты, каждый пакет…", () =>
+        using var stop = new CancellationTokenSource();
+        var stopped = false;
+        var snapshot = await RunBusyAsync(capture ? "Проверяю и чиню пакеты…" : "Проверяю пакеты, ничего не меняя…", () =>
         {
-            Log("⏳ Обслуживание сервера…" + (capture ? "" : " (без захвата реестра новых игр)"));
+            Log("⏳ Обход пакетов…" + (capture ? "" : " (только смотрю, ничего не меняю)"));
+            Step("Смотрю ссылки на C:");
             var dangling = ServerMaintenance.FindDanglingLinks(Log);
             var packages = PackageCatalog.Find(roots);
             var conflicts = ServerMaintenance.FindPathConflicts(packages, Log);
-            var results = ServerMaintenance.Run(packages, capture, Log, new WatchOptions(Harden: harden));
-            ClientUp.RefreshIfInstalled(packages, Log);
-            var findings = new List<Finding>();
-            foreach (var item in results)
-            {
-                try
-                {
-                    foreach (var issue in PackageVerifier.Verify(item.PackagePath).Issues)
-                    {
-                        if (!issue.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) && CountedCodes.Contains(issue.Code))
-                        {
-                            findings.Add(new Finding(item.ProfileName, item.PackagePath, issue));
-                        }
-                    }
-                }
-                catch
-                {
-                    // недоступный пакет уже посчитан в results как проблемный
-                }
-            }
+            var results = ServerMaintenance.Run(packages, capture, Log, new WatchOptions(Harden: harden),
+                (n, name) => Step($"Пакет {n} из {packages.Count}: {name}"), stop.Token);
+            // «Только посмотреть» не трогает ничего, список автоподключения тоже (как --serve --no-capture).
+            if (capture) ClientUp.RefreshIfInstalled(packages, Log);
+            return new Snapshot(dangling, conflicts.Count, results, FindingsOf(results));
+        }, stop: stop, onStopped: () => stopped = true);
+        if (stopped)
+        {
+            PaintVerdict("Проверка остановлена", capture
+                ? "Пакеты, до которых дошла очередь, проверены и поправлены. Остальные не тронуты."
+                : "Обошёл не все пакеты. Ничего не изменено.", "Amber");
+            PackagesChanged?.Invoke();
+            return;
+        }
 
-            return new Snapshot(dangling, conflicts.Count, results, findings);
-        });
         if (snapshot is null) return;
         Apply(snapshot);
         PackagesChanged?.Invoke();
@@ -327,18 +337,59 @@ public sealed class MaintenanceView : UserControl
         var open = snapshot.Packages.Count(p => p.WatchNotes.Any(n => n.Code == "package_acl_weak"));
         if (askHarden && open > 0)
         {
-            var answer = Ask($"Открыты на запись пакетов: {open}. Любой юзер ПК может подменить файлы, которые Run.bat запускает под администратором.\n\n"
-                + "Закрыть их и дальше закрывать самому? Папки, куда программы пишут, останутся открытыми. Если какая-то программа станет ругаться, правой кнопкой по пакету есть «Открыть обратно».", "Закрывать пакеты от записи");
+            var answer = Ask($"Открыты на запись пакетов: {open}. Любой пользователь этого ПК может подменить файлы, которые Run.bat запускает с правами администратора.\n\n"
+                + "Закрыть их и дальше закрывать самому? Папки, куда программы пишут, останутся открытыми. Если какая-то программа начнёт ругаться, нажми «…» у пакета и «Открыть обратно».", "Закрывать пакеты от записи");
             _settings.MaintenanceHarden = answer;
             _settings.Save();
             _harden.SetSilently(answer);
-            if (answer) RunMaintenance();
+            if (answer) await RunMaintenance();
         }
     }
+
+    private static List<Finding> FindingsOf(IEnumerable<PackageServiceResult> results) =>
+        results.SelectMany(r => (r.Report?.Issues ?? [])
+            .Where(i => !i.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) && CountedCodes.Contains(i.Code))
+            .Select(i => new Finding(r.ProfileName, r.PackagePath, i))).ToList();
+
+    // После починки проверяем только тронутые пакеты и ничего в них не меняем: гонять ради одной
+    // кнопки все остальные долго, и человек об этом не просил.
+    private async Task Recheck(params string[] paths)
+    {
+        if (_last is not { } before) return;
+        var roots = PackageCatalog.OperatorRoots(_settings);
+        var snapshot = await RunBusyAsync("Перепроверяю после починки…", () =>
+        {
+            var dangling = ServerMaintenance.FindDanglingLinks(Log);
+            var conflicts = ServerMaintenance.FindPathConflicts(PackageCatalog.Find(roots), Log);
+            var fresh = ServerMaintenance.Run(paths.Where(Directory.Exists).ToList(), captureNewGames: false, Log);
+            var packages = MergeResults(before.Packages, paths, fresh);
+            return new Snapshot(dangling, conflicts.Count, packages, FindingsOf(packages));
+        });
+        if (snapshot is not null) Apply(snapshot);
+        PackagesChanged?.Invoke();
+    }
+
+    // Свежий итог встаёт на место старого; пакет, которого больше нет, из списка уходит.
+    internal static List<PackageServiceResult> MergeResults(IReadOnlyList<PackageServiceResult> before, IReadOnlyCollection<string> touched, IReadOnlyList<PackageServiceResult> fresh)
+    {
+        static bool Same(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        return before
+            .Select(b => touched.Any(t => Same(t, b.PackagePath)) ? fresh.FirstOrDefault(f => Same(f.PackagePath, b.PackagePath)) : b)
+            .OfType<PackageServiceResult>().ToList();
+    }
+
+    private void Step(string text) => Dispatcher.BeginInvoke(() =>
+    {
+        if (!_busy) return;
+        OperationGate.Report(text);
+        _busyText.Text = "⏳ " + text;
+    });
 
     private void Apply(Snapshot s)
     {
         _last = s;
+        _report.IsEnabled = true;
+        foreach (var c in _counters) c.Card.IsEnabled = true;
         var broken = s.Packages.Count(p => p.State == PackageState.Broken);
         var ok = s.Packages.Count(p => p.State == PackageState.Ok);
         var offline = s.Dangling.Count(d => !d.DriveReady);
@@ -365,17 +416,17 @@ public sealed class MaintenanceView : UserControl
         else if (broken > 0 || s.Conflicts > 0)
         {
             (title, tone) = ("Есть сломанные пакеты", "Rose");
-            detail = $"Пакетов с проблемами: {broken}, конфликтов путей: {s.Conflicts}. Ниже у каждого — кнопка починки, подробности в журнале.";
+            detail = $"Пакетов с проблемами: {broken}, спорят за одну папку: {s.Conflicts}. Кнопка починки ниже, у каждого пакета. Подробности в журнале.";
         }
         else if (level == ShiftLevel.Attention)
         {
             (title, tone) = ("Работает, но есть что починить", "Amber");
-            detail = $"Висячих ссылок: {s.Dangling.Count}, чужих записей: {foreign}, гниющих путей запуска: {versioned}, устаревших игр и лаунчеров: {stale}. Нажми на счётчик или кнопку у пакета.";
+            detail = $"Ссылок в никуда: {s.Dangling.Count}, чужих записей: {foreign}, хрупких запусков: {versioned}, устаревших игр и лаунчеров: {stale}. Нажми на счётчик или кнопку у пакета.";
         }
         else
         {
             (title, tone) = ("Всё в порядке", "Green");
-            detail = $"Проверено пакетов: {s.Packages.Count}, исправных: {ok}. Висячих ссылок и конфликтов нет.";
+            detail = $"Проверено пакетов: {s.Packages.Count}, исправных: {ok}. Ссылок в никуда и споров за папки нет.";
         }
 
         PaintVerdict(title, detail, tone);
@@ -389,14 +440,14 @@ public sealed class MaintenanceView : UserControl
         if (WatchSummary.Load() is { } last)
         {
             PaintVerdict($"Последний фоновый обход: {last.AtUtc.ToLocalTime():dd.MM.yyyy HH:mm}",
-                last.NeedsYou.Count > 0 ? "Часть находок ждёт тебя, список ниже. «Проверить сервер» обойдёт пакеты заново."
+                last.NeedsYou.Count > 0 ? "Часть находок ждёт тебя, список ниже. Кнопка справа обойдёт пакеты заново."
                 : $"Пакетов: {last.Packages}. Делать ничего не нужно.", last.NeedsYou.Count > 0 ? "Amber" : "Green");
             RenderNotes(last);
             return;
         }
 
-        PaintVerdict("Сервер ещё не проверяли",
-            "Нажми «Проверить сервер»: один проход проверит все пакеты — ссылки, реестр, игры, Run.bat, — поправит что можно и скажет, где нужен ты.", null);
+        PaintVerdict("Пакеты ещё не проверяли",
+            "Нажми кнопку справа: линкер обойдёт все пакеты, посмотрит ссылки, реестр, игры и Run.bat и скажет, где нужен ты.", null);
     }
 
     private void PaintVerdict(string title, string detail, string? tone)
@@ -461,7 +512,7 @@ public sealed class MaintenanceView : UserControl
         Fix.TidyGames => "Навести порядок в играх",
         Fix.AcceptLauncher => "Принять обновление лаунчера",
         Fix.Relayout => "Переложить в Data",
-        Fix.Apply when item.State == PackageState.NotApplied => "Применить на этом ПК",
+        Fix.Apply when item.State == PackageState.NotApplied => "Подключить к этому ПК",
         Fix.Apply => "Починить (применить заново)",
         _ => ""
     };
@@ -470,7 +521,7 @@ public sealed class MaintenanceView : UserControl
     {
         Fix.RetireStub => "Пустая заготовка: её пути уже ведут в рабочий пакет. Папка уйдёт в Корзину.",
         Fix.CleanForeign => "Чужие ветки реестра — в карантин .portable\\Removed пакета, применённые чужие ссылки отцепляются с возвратом данных.",
-        Fix.Harden => "Служебные файлы пакета (.reg, Run.bat, папки служб) — только чтение для обычных юзеров. Данные программы не трогаются.",
+        Fix.Harden => "Обычный пользователь ПК сможет только читать служебные файлы пакета: .reg, Run.bat, папки служб. Данные программы не трогаются.",
         Fix.RefreshLaunchers => "Найти тот же exe вне версионной папки и переписать Run.bat на него.",
         Fix.TidyGames => "Удалённым играм — регистрацию в карантин, уехавшим на другой диск — переписать букву. Файлы игр не трогаются.",
         Fix.AcceptLauncher => "Сверить, что лаунчер завёл нового вне пакета, и принять его новую версию.",
@@ -482,6 +533,7 @@ public sealed class MaintenanceView : UserControl
     private void RenderRows()
     {
         _rows.Children.Clear();
+        _rowActions.Clear();
         if (_last is null)
         {
             _rowsEmpty.Text = "Список появится после проверки.";
@@ -540,7 +592,7 @@ public sealed class MaintenanceView : UserControl
             PackageState.Ok => ("исправен", "Green"),
             PackageState.NotApplied when IsSuperseded(item) => ("заготовка", "Ash"),
             PackageState.NotApplied when IsEmptyPackage(item) => ("пустой — пересобери", "Ash"),
-            PackageState.NotApplied => ("не применён", "Violet"),
+            PackageState.NotApplied => ("не подключён", "Violet"),
             _ => ($"проблем {item.Problems.Count}", "Rose")
         };
 
@@ -576,7 +628,7 @@ public sealed class MaintenanceView : UserControl
             var act = new Button { Content = FixLabel(item, fix), Style = Res<Style>(tone == "Rose" ? "Primary" : "Ghost"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0), ToolTip = FixTip(fix) };
             act.Click += (_, _) => FixPackage(item, fix);
             System.Windows.Automation.AutomationProperties.SetName(act, FixLabel(item, fix) + ": " + item.ProfileName);
-            _actions.Add(act);
+            _rowActions.Add(act);
             act.IsEnabled = !_busy;
             buttons.Children.Add(act);
         }
@@ -599,6 +651,13 @@ public sealed class MaintenanceView : UserControl
             var reopen = new MenuItem { Header = "Открыть обратно (вернуть права на запись)" };
             reopen.Click += (_, _) => Reopen(item);
             row.ContextMenu = new ContextMenu { Items = { reopen } };
+            // Правую кнопку никто не найдёт: то же меню — на видимой «…».
+            var more = new Button { Content = "…", Style = Res<Style>("Ghost"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0), ToolTip = "Ещё: вернуть права на запись" };
+            System.Windows.Automation.AutomationProperties.SetName(more, "Ещё: " + item.ProfileName);
+            more.Click += (_, _) => { row.ContextMenu.PlacementTarget = more; row.ContextMenu.IsOpen = true; };
+            more.IsEnabled = !_busy;
+            _rowActions.Add(more);
+            buttons.Children.Add(more);
         }
 
         row.MouseLeftButtonUp += (_, e) => { if (e.ClickCount == 2) OpenFolder(item.PackagePath); };
@@ -658,7 +717,7 @@ public sealed class MaintenanceView : UserControl
             Log($"✔ Заготовка убрана в Корзину: {item.PackagePath}");
             return true;
         });
-        if (ok) RunMaintenance();
+        if (ok) await Recheck(item.PackagePath);
     }
 
     private async void CleanForeign(IReadOnlyList<Finding> findings)
@@ -693,16 +752,16 @@ public sealed class MaintenanceView : UserControl
             Tell($"Не тронуто ссылок: {result.Blocked.Count}. На пути Windows уже лежат реальные данные — программу переустановили после сборки пакета. Подробности в журнале.");
         }
 
-        RunMaintenance();
+        await Recheck([.. packages]);
     }
 
     private async void RefreshVersioned(IReadOnlyList<Finding> findings)
     {
         if (findings.Count == 0) return;
         var packages = findings.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (!Ask($"Перевести запускатели на стабильные пути в пакетах: {packages.Count}?\n\nЛинкер ищет тот же exe вне версионной папки и переписывает Run.bat на него.", "Починить пути запускателей")) return;
+        if (!Ask($"Поправить запуск в пакетах: {packages.Count}?\n\nЛинкер найдёт ту же программу в папке без номера версии и перепишет Run.bat на неё.", "Починить хрупкий запуск")) return;
 
-        var fixedCount = await RunBusyAsync("Чиню пути запускателей…", () =>
+        var fixedCount = await RunBusyAsync("Чиню запуск…", () =>
         {
             var n = 0;
             foreach (var package in packages)
@@ -716,29 +775,29 @@ public sealed class MaintenanceView : UserControl
         if (fixedCount < 0) return;
         if (fixedCount > 0)
         {
-            Log($"✔ Переведено запускателей на стабильный путь: {fixedCount}.");
+            Log($"✔ Запуск поправлен, файлов: {fixedCount}.");
         }
         else
         {
-            Log("⚠ Стабильной копии запускателя в пакете нет — путь оставлен как есть.");
-            Tell("Стабильного запускателя рядом не нашлось: вендор держит exe только в версионной папке.\n\nТакой пакет надо пересобрать по главной папке программы: «Портировать программу» и выбрать её папку.");
+            Log("⚠ Программы вне папки с номером версии нет, запуск оставлен как есть.");
+            Tell("Программа лежит только в папке с номером версии, другой копии нет.\n\nПересобери пакет: «Портировать программу» и выбери главную папку программы.");
         }
 
-        RunMaintenance();
+        await Recheck([.. packages]);
     }
 
     private async void Harden(PackageServiceResult item)
     {
         if (NeedAdmin("Менять права на папку пакета")) return;
-        var ok = await RunBusyAsync($"Закрываю «{item.ProfileName}» от записи юзерами…", () =>
+        var ok = await RunBusyAsync($"Закрываю «{item.ProfileName}» от записи…", () =>
         {
             var root = ConfigStore.ResolvePortableRoot(item.PackagePath);
             var profile = ConfigStore.Load(root).Profiles[0];
             return PackageAcl.Harden(root, profile, Log);
         });
-        if (ok) Log("✔ Пакет закрыт: .reg, скрипты запуска и папки служб юзерам только для чтения.");
+        if (ok) Log("✔ Пакет закрыт от записи.");
         else Tell("Закрыть пакет целиком не вышло — подробности в журнале.");
-        RunMaintenance();
+        await Recheck(item.PackagePath);
     }
 
     private async void Reopen(PackageServiceResult item)
@@ -747,7 +806,7 @@ public sealed class MaintenanceView : UserControl
         if (!Ask($"Вернуть пакету «{item.ProfileName}» права, какими они были до закрытия? Сам линкер его больше закрывать не будет.", "Открыть обратно")) return;
         var ok = await RunBusyAsync("Возвращаю права…", () => PackageAcl.Reopen(ConfigStore.ResolvePortableRoot(item.PackagePath), Log));
         if (!ok) Tell("Вернуть права целиком не вышло. Подробности в журнале.");
-        RunMaintenance();
+        await Recheck(item.PackagePath);
     }
 
     private async void TidyGames(PackageServiceResult item, IReadOnlyList<Finding> findings)
@@ -773,7 +832,7 @@ public sealed class MaintenanceView : UserControl
         if (tidy is null) return;
         Log(tidy.Changed ? $"✔ Переписано на новый диск: {tidy.Retargeted}, убрано удалённых: {tidy.Pruned}." : "Ничего не изменено — подробности в журнале.");
         if (tidy.Skipped > 0) Tell("Часть игр не тронута: нет папки библиотеки или диска. Подробности в журнале.");
-        RunMaintenance();
+        await Recheck(item.PackagePath);
     }
 
     private async void AcceptLauncher(PackageServiceResult item, IReadOnlyList<Finding> findings)
@@ -805,7 +864,7 @@ public sealed class MaintenanceView : UserControl
             });
             if (done is null) return;
             if (done.Length > 0) Tell(done);
-            RunMaintenance();
+            await Recheck(item.PackagePath);
             return;
         }
 
@@ -823,7 +882,7 @@ public sealed class MaintenanceView : UserControl
         });
         if (!ok) return;
         Log("✔ Версия лаунчера принята.");
-        RunMaintenance();
+        await Recheck(item.PackagePath);
     }
 
     private async void Relayout(PackageServiceResult item)
@@ -834,7 +893,8 @@ public sealed class MaintenanceView : UserControl
 
         var ok = await RunBusyAsync($"Перекладываю «{item.ProfileName}» в Data\\…", () => PackageLayout.MigrateAndApply(item.PackagePath, force: false, Log));
         Log(ok ? $"✔ «{item.ProfileName}» переложен и применён." : $"✖ «{item.ProfileName}»: переезд не завершён — см. журнал выше.");
-        RunMaintenance();
+        if (!ok) Tell($"«{item.ProfileName}» переложить не вышло. Чаще всего мешает открытая программа: закрой её и повтори. Точная причина в журнале.");
+        await Recheck(item.PackagePath);
     }
 
     // Применение — та же процедура, что --apply-package: целостность, затем перенос и ссылки.
@@ -858,7 +918,7 @@ public sealed class MaintenanceView : UserControl
 
             var config = ConfigStore.Load(item.PackagePath);
             var profile = config.Profiles.FirstOrDefault(p => string.Equals(p.Name, item.ProfileName, StringComparison.OrdinalIgnoreCase))
-                          ?? (config.Profiles.Count == 1 ? config.Profiles[0] : throw new InvalidOperationException("В пакете несколько сборок, и ни одна не называется как в проверке — примени нужную из командной строки (--apply-package --profile)."));
+                          ?? (config.Profiles.Count == 1 ? config.Profiles[0] : throw new InvalidOperationException("В пакете несколько сборок. Открой его карточку в «Пакетах», выбери нужную и нажми «Применить всё»."));
             var r = PortableEngine.Execute(profile, new ExecutionOptions(true, OperationMode.All), Log);
             if (r.Success) return "ok";
             return r.BusyHolders is { Count: > 0 } holders ? "busy:" + string.Join(", ", holders) : "fail";
@@ -869,10 +929,10 @@ public sealed class MaintenanceView : UserControl
             case "ok": Log($"✔ «{item.ProfileName}» применён."); break;
             case "integrity": Tell("Файлы пакета не совпадают с тем, что было при сборке (обрезанный ZIP, прерванное копирование или подложенный .reg). Применение отменено.\n\nПерекопируй пакет заново. Список расхождений — в журнале."); return;
             case var s when s.StartsWith("busy:"): Log($"✖ Не применено: файлы заняты ({s[5..]}). Закрой программы или Stop.bat пакета и повтори."); Tell($"Файлы заняты: {s[5..]}.\n\nЗакрой эти программы (или запусти Stop.bat пакета) и нажми кнопку ещё раз."); break;
-            default: Log("✖ Применение завершено с ошибками — смотри строки «ОШИБКА» выше."); break;
+            default: Log("✖ Применение завершено с ошибками — смотри строки «ОШИБКА» выше."); Tell($"«{item.ProfileName}» подключился не полностью. Причина в журнале, в строках «ОШИБКА»."); break;
         }
 
-        RunMaintenance();
+        await Recheck(item.PackagePath);
     }
 
     // ───────────── разбор счётчиков ─────────────
@@ -881,16 +941,16 @@ public sealed class MaintenanceView : UserControl
     {
         if (!NeedCheck()) return;
         var links = _last!.Dangling;
-        Log($"Разбор: висячие ссылки — {links.Count}.");
+        Log($"Разбор: ссылок в никуда — {links.Count}.");
         var offline = links.Where(d => !d.DriveReady).ToList();
         var drives = offline.Select(d => Path.GetPathRoot(d.Target) ?? "").Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var hint = links.Count == 0
-            ? "Висячих ссылок нет — все junction на путях Windows ведут в существующие папки."
+            ? "Все ссылки на C: ведут в существующие папки."
             : offline.Count > 0
-                ? $"Не подключён диск {string.Join(", ", drives.Select(d => d.TrimEnd('\\')))}. Данные целы: подключи диск (проверь в «Этот компьютер», что буква та же) и нажми «Проверить сервер» снова."
+                ? $"Не подключён диск {string.Join(", ", drives.Select(d => d.TrimEnd('\\')))}. Данные целы: подключи диск (проверь в «Этот компьютер», что буква та же) и проверь снова."
                 : "Ссылка ведёт в папку пакета, которой больше нет: пакет удалили или переименовали. Верни папку пакета или собери пакет заново — ссылка починится при применении.";
         var rows = links.Select(l => (l.Link, (l.DriveReady ? "папка пакета не найдена → " : "диск не подключён → ") + l.Target, l.DriveReady ? "Amber" : "Rose")).ToList();
-        ShowDetails("Ссылки на путях Windows", hint, "ГДЕ", "КУДА ВЕДЁТ", rows, null, null);
+        ShowDetails("Ссылки в никуда", hint, "ГДЕ", "КУДА ВЕДЁТ", rows, null, null);
     }
 
     private void ShowForeign()
@@ -901,7 +961,7 @@ public sealed class MaintenanceView : UserControl
         ShowDetails("Чужие программы в пакетах",
             findings.Count == 0
                 ? "Посторонних ссылок, веток реестра и служб в пакетах нет."
-                : "Пакет захватил записи, у которых с ним общее только родовое слово. Применение увезёт их данные внутрь пакета, а Run.bat будет импортировать чужой реестр на каждом запуске.",
+                : "В пакет попали папки или реестр других программ: похожее название. Пока они там, пакет увозит чужие данные к себе, а Run.bat при каждом запуске пишет чужой реестр.",
             "ПАКЕТ", "ЧТО НАШЛИ", rows,
             findings.Count == 0 ? null : "Убрать чужие записи", () => CleanForeign(findings));
     }
@@ -911,18 +971,18 @@ public sealed class MaintenanceView : UserControl
         if (!NeedCheck()) return;
         var findings = _last!.Versioned.ToList();
         var rows = findings.Select(f => (f.Package, f.Issue.Message, "Amber")).ToList();
-        ShowDetails("Пути запускателей",
+        ShowDetails("Хрупкий запуск",
             findings.Count == 0
-                ? "Все запускатели ведут на стабильные пути."
-                : "Запускатель указывает внутрь версионной папки (patch\\13225, 13.768.7.6285). После обновления программы такой папки не станет, и Run.bat запустит пустоту.",
+                ? "Все пакеты запускают программу по постоянному пути."
+                : "Run.bat запускает программу из папки с номером версии (например patch\\13225). После обновления такой папки не станет, и программа не откроется.",
             "ПАКЕТ", "ЧТО НАШЛИ", rows,
-            findings.Count == 0 ? null : "Починить пути", () => RefreshVersioned(findings));
+            findings.Count == 0 ? null : "Починить запуск", () => RefreshVersioned(findings));
     }
 
     private bool NeedCheck()
     {
         if (_last is not null) return true;
-        Tell("Сначала нажми «Проверить сервер» — разбор строится из её итогов.", warning: false);
+        Tell("Сначала проверь пакеты кнопкой сверху.", warning: false);
         return false;
     }
 
@@ -1009,41 +1069,37 @@ public sealed class MaintenanceView : UserControl
         catch { on = false; }
         _clientUp.SetSilently(on);
         _clientUp.IsEnabled = !_busy;
-        _clientUpText.Text = on
-            ? $"Включено: задача «{ClientUp.TaskName}». Журнал на ПК: {ClientUp.LogPath}. Новые пакеты попадают в задачу при каждой проверке."
-            : "Выключено. Задача и скрипт лягут в %ProgramData% на C: — после включения сохрани образ C:.";
+        _clientUpRefresh.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        _clientUpText.Text = !on ? "Выключено." : ClientUp.PackageCount() is { } count ? $"Включено, пакетов: {count}." : "Включено.";
+        _clientUpText.ToolTip = on ? $"Задача планировщика «{ClientUp.TaskName}».\nЧто она делала при включении ПК: {ClientUp.LogPath}" : null;
     }
 
     private async void ToggleClientUp()
     {
-        var installed = await Task.Run(ClientUp.IsInstalled);
-        bool turnOff;
-        if (installed)
+        bool installed;
+        try { installed = await Task.Run(ClientUp.IsInstalled); }
+        catch { installed = false; }
+        var yes = installed
+            ? Ask("После перезагрузки программы из пакетов нужно будет запускать через их Run.bat. Сами пакеты не тронутся.\n\nВыключить?", "Автоподключение при загрузке")
+            : Ask("При включении ПК линкер сам подключит все пакеты, ещё до входа в Windows. Игры и лаунчеры будут открываться обычными ярлыками, без Run.bat.\n\n"
+                  + "Если твоя Windows откатывается при перезагрузке, после включения сохрани её чистое состояние заново: иначе откат сотрёт и автоподключение.\n\nВключить?", "Автоподключение при загрузке");
+        if (!yes)
         {
-            var answer = PromptWindow.Ask(Window.GetWindow(this), new WizardPrompt("client-up", PromptKind.ConfirmVerdict, "Автоподключение при загрузке",
-                "Автоподключение включено: при запуске ПК задача от SYSTEM подключает все пакеты. Можно обновить в ней список пакетов или выключить её совсем.",
-                [new PromptAction("refresh", "Обновить список", true), new PromptAction("off", "Выключить", false), new PromptAction("cancel", "Отмена", false)]), cancel: "cancel");
-            if (answer == "cancel") { await RefreshClientUpAsync(); return; }
-            turnOff = answer == "off";
-        }
-        else
-        {
-            if (!Ask("При запуске ПК задача планировщика (от SYSTEM) подключит ссылки, реестр и службы всех пакетов — до входа юзера. Тогда лаунчер, запущенный с ярлыка игры, из автозапуска или по ссылке из браузера, находит свои данные, а Run.bat запускает его без запроса прав.\n\n"
-                     + "Задача и скрипт лягут на C: в %ProgramData% — сохрани образ C: после включения.\n\nВключить?", "Автоподключение при загрузке"))
-            {
-                await RefreshClientUpAsync();
-                return;
-            }
-
-            turnOff = false;
+            await RefreshClientUpAsync();
+            return;
         }
 
-        if (NeedAdmin(turnOff ? "Выключать автоподключение" : "Включать автоподключение")) { await RefreshClientUpAsync(); return; }
+        SetClientUp(!installed, refresh: false);
+    }
+
+    private async void SetClientUp(bool on, bool refresh)
+    {
+        if (NeedAdmin(refresh ? "Обновлять список автоподключения" : on ? "Включать автоподключение" : "Выключать автоподключение")) { await RefreshClientUpAsync(); return; }
         var roots = PackageCatalog.OperatorRoots(_settings);
-        var ok = await RunBusyAsync(turnOff ? "Выключаю автоподключение…" : "Включаю автоподключение…",
-            () => turnOff ? ClientUp.Remove(Log) : ClientUp.Install(PackageCatalog.Find(roots), Log));
-        if (!ok) Tell(turnOff ? "Выключить автоподключение не вышло — см. журнал." : "Автоподключение включено не полностью — см. журнал.");
-        else Log(turnOff ? "✔ Автоподключение выключено." : "✔ Автоподключение включено.");
+        var ok = await RunBusyAsync(refresh ? "Обновляю список автоподключения…" : on ? "Включаю автоподключение…" : "Выключаю автоподключение…",
+            () => on ? ClientUp.Install(PackageCatalog.Find(roots), Log) : ClientUp.Remove(Log));
+        if (!ok) Tell(on ? "Автоподключение настроено не полностью. Причина в журнале." : "Выключить автоподключение не вышло. Причина в журнале.");
+        else Log(refresh ? "✔ Список автоподключения обновлён." : on ? "✔ Автоподключение включено." : "✔ Автоподключение выключено.");
         await RefreshClientUpAsync();
     }
 
@@ -1051,7 +1107,7 @@ public sealed class MaintenanceView : UserControl
     {
         if (_lastReportText is null)
         {
-            Tell("Сначала нажми «Проверить сервер» — отчёт собирается из её итогов.", warning: false);
+            Tell("Сначала проверь пакеты кнопкой сверху.", warning: false);
             return;
         }
 
@@ -1059,7 +1115,7 @@ public sealed class MaintenanceView : UserControl
         settings.ReloadHandEdited();
         if (!ShiftReport.TelegramConfigured(settings))
         {
-            Log("Telegram для отчёта не настроен — открываю файл. Бот: ReportTelegramToken и ReportTelegramChatId в linker.settings.json.");
+            Log("Бот Telegram для отчёта не настроен, открываю файл.");
             if (_lastReportFile is not null) OpenPath(_lastReportFile);
             else Tell("Файл отчёта не записался (папка Logs рядом с exe только для чтения?). Текст отчёта — в журнале.");
             if (_lastReportFile is null) Log(_lastReportText);
@@ -1067,8 +1123,13 @@ public sealed class MaintenanceView : UserControl
         }
 
         Log("⏳ Отправляю отчёт в Telegram…");
+        _report.IsEnabled = false;
+        _report.Content = "Отправляю…";
         var error = await ShiftReport.SendTelegramAsync(settings, _lastReportText);
+        _report.Content = "Отчёт";
+        _report.IsEnabled = true;
         Log(error is null ? "✔ Отчёт отправлен в Telegram." : "✖ Отчёт не отправлен: " + error);
+        Tell(error is null ? "Отчёт отправлен в Telegram." : "Отчёт не ушёл: " + error, warning: error is not null);
     }
 
     private async void ExploreProgram()
@@ -1076,25 +1137,33 @@ public sealed class MaintenanceView : UserControl
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Папка установленной программы, которую линкер не знает" };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         var folder = dialog.FolderName;
-        var report = await RunBusyAsync($"Разведка: {folder}…", () => ProgramFootprint.Analyze(folder, null));
+        var report = await RunBusyAsync($"Изучаю программу: {folder}…", () => ProgramFootprint.Analyze(folder, null));
         if (report is null) return;
-        Log($"=== Разведка: {folder} ===");
+        Log($"=== Изучение: {folder} ===");
         foreach (var line in ProgramFootprint.Describe(report)) Log(line);
 
         var mode = ModeDecider.Label(ModeDecider.ParseMode(report.ModeGuess) ?? LauncherMode.Full);
-        if (!Ask($"{report.Product}: {mode}.\n{report.ModeWhy}\n\nПодробности с причинами — в журнале.\n\nЗаписать черновик рецепта (recipes\\<id>.json рядом с exe)? Следующая сборка этой программы возьмёт его, а режим останется гипотезой, пока не проверишь откатом.", "Разведка программы")) return;
+        if (!Ask($"{report.Product}: {mode}.\n{report.ModeWhy}\n\nПодробности в журнале.\n\nЗапомнить, что нашёл? Следующая сборка пакета для этой программы возьмёт это за основу.", "Что нашёл")) return;
 
         var recipe = ProgramFootprint.DraftRecipe(report);
         var errors = RecipeStore.Validate(recipe, recipe.Id);
-        if (errors.Count > 0) { Tell("Черновик рецепта не годится: " + string.Join("; ", errors)); return; }
+        if (errors.Count > 0) { Tell("Запомнить не вышло: " + string.Join("; ", errors)); return; }
         if (RecipeStore.BuiltIn.Any(r => r.Id.Equals(recipe.Id, StringComparison.OrdinalIgnoreCase)))
         {
-            Tell($"Встроенный рецепт «{recipe.Id}» уже есть — черновик не пишу, чтобы не перекрыть проверенное знание.");
+            Tell($"Линкер уже знает «{recipe.Id}», запоминать нечего.");
             return;
         }
 
-        try { Log("✔ Черновик рецепта: " + ProgramFootprint.SaveDraft(recipe)); }
-        catch (Exception ex) { Log("✖ Черновик рецепта не записан: " + ex.Message); }
+        try
+        {
+            Log("✔ Черновик рецепта: " + ProgramFootprint.SaveDraft(recipe));
+            Tell("Запомнил. Теперь эту программу можно портировать.", "Что нашёл", warning: false);
+        }
+        catch (Exception ex)
+        {
+            Log("✖ Черновик рецепта не записан: " + ex.Message);
+            Tell("Запомнить не вышло: " + ex.Message);
+        }
     }
 
     // ───────────── общее ─────────────
@@ -1127,7 +1196,7 @@ public sealed class MaintenanceView : UserControl
 
     // Одна операция за раз: кнопки гаснут, в карточке вердикта — что идёт. Исключение не роняет
     // окно, а уходит в журнал и в сообщение; результат при ошибке — failed.
-    private async Task<T> RunBusyAsync<T>(string what, Func<T> work, T failed = default!)
+    private async Task<T> RunBusyAsync<T>(string what, Func<T> work, T failed = default!, CancellationTokenSource? stop = null, Action? onStopped = null)
     {
         if (_busy)
         {
@@ -1135,7 +1204,14 @@ public sealed class MaintenanceView : UserControl
             return failed;
         }
 
-        if (!OperationGate.TryEnter(what.TrimEnd('…')))
+        void Cancel()
+        {
+            if (stop is null || stop.IsCancellationRequested) return;
+            stop.Cancel();
+            Step("Останавливаюсь: доделываю текущий пакет");
+        }
+
+        if (!OperationGate.TryEnter(what.TrimEnd('…'), stop is null ? null : Cancel, "Линкер доделает текущий пакет, остальные не тронет, и закроется сам."))
         {
             Tell($"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.", warning: false);
             return failed;
@@ -1145,6 +1221,12 @@ public sealed class MaintenanceView : UserControl
         try
         {
             return await Task.Run(work);
+        }
+        catch (OperationCanceledException) when (stop is { IsCancellationRequested: true })
+        {
+            Log("⚠ Остановлено.");
+            onStopped?.Invoke();
+            return failed;
         }
         catch (Exception ex)
         {
@@ -1165,8 +1247,9 @@ public sealed class MaintenanceView : UserControl
         _busy = what is not null;
         _busyText.Text = what is null ? "" : "⏳ " + what;
         _busyText.Visibility = what is null ? Visibility.Collapsed : Visibility.Visible;
-        _run.Content = what is null ? "Проверить сервер" : "Работаю…";
-        foreach (var b in _actions) b.IsEnabled = !_busy;
+        _run.Content = what is null ? RunLabel : "Работаю…";
+        foreach (var b in _actions.Concat(_rowActions)) b.IsEnabled = !_busy;
+        _capture.IsEnabled = !_busy;
         _clientUp.IsEnabled = !_busy;
         _watch.IsEnabled = !_busy;
         _harden.IsEnabled = !_busy;
@@ -1176,11 +1259,11 @@ public sealed class MaintenanceView : UserControl
     {
         var b = new Button { Content = text, Style = Res<Style>("Ghost"), Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 8, 8), ToolTip = tip };
         b.Click += (_, _) => click();
-        if (text is "Разведать программу") _actions.Add(b);
+        if (text is "Изучить программу") _actions.Add(b);
         return b;
     }
 
-    private static Border OptionCard(string title, string text, Switch toggle, TextBlock? status)
+    private static Border OptionCard(string title, string text, Switch toggle, TextBlock? status, Button? extra = null)
     {
         var body = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
         body.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 15 });
@@ -1193,6 +1276,8 @@ public sealed class MaintenanceView : UserControl
             status.Margin = new Thickness(0, 6, 0, 0);
             body.Children.Add(status);
         }
+
+        if (extra is not null) body.Children.Add(extra);
 
         System.Windows.Automation.AutomationProperties.SetName(toggle, title);
         var dock = new DockPanel();
@@ -1288,7 +1373,8 @@ public sealed class MaintenanceView : UserControl
         {
             public System.Windows.Automation.ToggleState ToggleState => owner.IsOn ? System.Windows.Automation.ToggleState.On : System.Windows.Automation.ToggleState.Off;
 
-            public void Toggle() => owner.Flip();
+            // Не сразу: переключатель может открыть вопрос, а автоматизация ждала бы ответа на него.
+            public void Toggle() => owner.Dispatcher.BeginInvoke(owner.Flip);
 
             protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() => System.Windows.Automation.Peers.AutomationControlType.CheckBox;
 
