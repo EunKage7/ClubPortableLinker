@@ -7,6 +7,35 @@ public static partial class Cli
 {
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
+        var code = RunCommand(args, output, error);
+        MarkAfterChange(args);
+        return code;
+    }
+
+    // Команда могла подключить пакет, вернуть его на C: или починить: прежняя отметка в библиотеке
+    // после этого врёт («Готов» у пакета, которого на C: уже нет). Перепроверяем и отмечаем заново.
+    private static void MarkAfterChange(string[] args)
+    {
+        string[] changing = ["--apply", "--apply-package", "--reseal", "--sync-games"];
+        if (!args.Any(a => changing.Contains(a, StringComparer.OrdinalIgnoreCase)) || args.Contains("--plan", StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            if (ValueAfter(args, "--package") is not { } folder || !Directory.Exists(folder)) return;
+            var root = ConfigStore.ResolvePortableRoot(folder);
+            LinkerSettings.MarkChecked(root, PackageVerifier.Verify(root));
+        }
+        catch
+        {
+            // отметка — удобство окна, код команды от неё не зависит
+        }
+    }
+
+    private static int RunCommand(string[] args, TextWriter output, TextWriter error)
+    {
         try
         {
             if (args.Any(IsHelp))

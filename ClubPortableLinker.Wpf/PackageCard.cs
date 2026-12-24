@@ -208,7 +208,7 @@ public sealed class PackageCard : UserControl
     {
         var same = ReferenceEquals(item, _item);
         _item = item;
-        _lib.RefreshMark(item);
+        _lib.RefreshMarks();
         if (!same)
         {
             _profile = null;

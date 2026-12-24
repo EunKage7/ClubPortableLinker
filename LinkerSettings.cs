@@ -12,7 +12,18 @@ public sealed class LinkerSettings
     // Отметки каталога: когда пакет последний раз проверяли и с каким итогом. В самом
     // пакете этого нет (PackageVerifier читает, но не пишет), а без даты и состояния
     // колонки таблицы каталога после перезапуска были бы всегда пустыми.
-    public Dictionary<string, CatalogMark> CatalogMarks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, CatalogMark> CatalogMarks
+    {
+        get => _marks;
+        // Словарь из файла приходит чувствительным к регистру: «d:\» и «D:\» стали бы разными пакетами.
+        set
+        {
+            _marks = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, mark) in value ?? []) _marks[key] = mark;
+        }
+    }
+
+    private Dictionary<string, CatalogMark> _marks = new(StringComparer.OrdinalIgnoreCase);
 
     // Геометрия окна между запусками (0 = не сохранена, открыть по центру).
     public int WindowX { get; set; }

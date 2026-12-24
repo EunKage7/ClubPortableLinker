@@ -56,6 +56,9 @@ public sealed class PackageItem : INotifyPropertyChanged
     public string CheckedText { get => _checked; set => Set(ref _checked, value); }
     public PackageVerificationReport? LastReport { get; set; }
 
+    // Какую отметку проверки показывает плитка: по ней видно, что пакет перепроверили снаружи.
+    public string MarkUtc { get; set; } = "";
+
     // Риски на плитке: по одной на ссылку (до 6), у сломанного пакета часть «пунктиром».
     public IReadOnlyList<bool> Ticks
     {

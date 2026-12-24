@@ -140,6 +140,12 @@ public partial class MainWindow : Window
             _diskTimer.Start();
         };
         KeyDown += OnKeyDown;
+        Activated += (_, _) =>
+        {
+            if (OperationGate.Busy) return;
+            _lib.RefreshMarks();
+            if (DrawerHost.Visibility == Visibility.Visible) _card.Refresh();
+        };
         _log.Added += OnJournalAdded;
         OperationGate.Changed += OnOperationChanged;
         OperationGate.Changed += PaintBusy;

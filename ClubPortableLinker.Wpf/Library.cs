@@ -47,12 +47,23 @@ public sealed class Library
         StartSizeScan(Items.ToList());
     }
 
-    // Карточку открыли: пакет могли проверить командой или обходом, пока окно стояло открытым.
-    public void RefreshMark(PackageItem item)
+    // Вернулись в окно или открыли карточку: пакет могли проверить, подключить или вернуть на C:
+    // командой, пока окно стояло открытым. Отметка новее показанной — прежний отчёт уже неправда.
+    public void RefreshMarks()
     {
-        if (item.Status == TileStatus.Busy || item.LastReport is not null) return;
         Settings.ReloadHandEdited();
-        ApplyMark(item);
+        var changed = false;
+        foreach (var item in Items)
+        {
+            if (item.Status == TileStatus.Busy
+                || !Settings.CatalogMarks.TryGetValue(LinkerSettings.MarkKey(item.Path), out var mark)
+                || mark.CheckedUtc == item.MarkUtc) continue;
+            item.LastReport = null;
+            ApplyMark(item);
+            changed = true;
+        }
+
+        if (changed) Changed?.Invoke();
     }
 
     // Последняя проверка из настроек — чтобы статус был сразу.
@@ -66,6 +77,8 @@ public sealed class Library
             return;
         }
 
+        item.MarkUtc = mark.CheckedUtc;
+        item.NotReady = null;
         item.CheckedText = DescribeChecked(mark.CheckedUtc);
         if (mark.Errors > 0 || mark.State.StartsWith("проблем", StringComparison.OrdinalIgnoreCase))
         {
@@ -204,6 +217,7 @@ public sealed class Library
         item.LastReport = report;
         item.NotReady = null;
         Settings.Mark(item.Path, report);
+        item.MarkUtc = Settings.CatalogMarks.GetValueOrDefault(LinkerSettings.MarkKey(item.Path))?.CheckedUtc ?? "";
         item.CheckedText = "только что";
         switch (report.State)
         {
