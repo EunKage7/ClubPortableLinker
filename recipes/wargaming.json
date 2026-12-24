@@ -69,7 +69,7 @@
         "How": "тест C"
       }
     ],
-    "ToVerify": "Полный прогон --rollback-drill в режиме reg, когда будет код: WGC в образе, PreRun вписывает working_dir для всех WG-игр с game_info.xml на игровом диске."
+    "ToVerify": "Лёгкий пакет (--light-package) на живом WGC: запись та же, что у Lesta, где репетиция прошла. Без готового preferences.xml линкер у WGC ничего не создаёт."
   },
   "Detect": {
     "Match": [

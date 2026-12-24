@@ -48,18 +48,9 @@ public static class GameRegistrar
 
         try
         {
-            if (game.RecipeId is { } id && RecipeStore.Get(id) is { Games: { Files: { } files } } recipe)
+            if (game.RecipeId is { } id && RecipeStore.Get(id) is { Games.Files: not null } recipe)
             {
-                if (!string.Equals(files.Format, "xml", StringComparison.OrdinalIgnoreCase))
-                {
-                    return RecipeGameScanner.ScanInstalled(recipe, WindowsRegistryView.Instance).Any(g => Same(g.InstallDir));
-                }
-
-                var element = files.InstallDirKey?.Split('/').Last() ?? "";
-                var folder = Environment.ExpandEnvironmentVariables(files.Dir ?? "");
-                return element.Length > 0 && Directory.Exists(folder) &&
-                       Directory.EnumerateFiles(folder, files.Pattern ?? "*.xml")
-                           .Any(file => System.Xml.Linq.XDocument.Load(file).Descendants(element).Any(e => Same(e.Value)));
+                return RecipeGameScanner.ScanInstalled(recipe, WindowsRegistryView.Instance).Any(g => Same(g.InstallDir));
             }
 
             // Steam: <библиотека>\steamapps\appmanifest_*.acf рядом с common\<папка игры>.
@@ -122,13 +113,23 @@ public static class GameRegistrar
                 // нужна помощь оператора.
                 if (IsFileBased(game))
                 {
-                    // Steam, Epic и WGC помнят игры своими файлами. Выдумывать за них запись
-                    // опасно, но и «всё в порядке» говорим, только если лаунчер игру
+                    // Steam и Epic помнят игры своими файлами. Выдумывать за них запись опасно
+                    // (Wargaming и Lesta — нет, их запись описана в рецепте), но и «всё в порядке» говорим, только если лаунчер игру
                     // действительно знает: принесённую папкой игру он не видит.
                     if (KnownToLauncher(game))
                     {
                         log($"  {game.Name} ({game.Platform}): платформа помнит игры файлами, запись об этой игре есть — ничего не меняю.");
                         alreadyVisible++;
+                    }
+                    else if (game.RecipeId is { } fileRecipe && RecipeStore.Get(fileRecipe) is { } recipe && GameFileWriter.Supports(recipe))
+                    {
+                        var problem = GameFileWriter.Write(recipe, [game.InstallDir], apply);
+                        log($"  {game.Name} ({game.Platform})");
+                        log($"      папка: {game.InstallDir}");
+                        log(problem is null
+                            ? $"      {(apply ? "вписано" : "впишу")} в {GameFileWriter.FilePath(GameFileWriter.FileWrite(recipe)!)}"
+                            : $"      ОШИБКА: {problem}");
+                        _ = problem is null ? registered++ : failed++;
                     }
                     else
                     {

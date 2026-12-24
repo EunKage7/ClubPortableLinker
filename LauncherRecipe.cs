@@ -277,6 +277,8 @@ public sealed class RecipeRegistryWrite
     public string? AppendUnder { get; set; }
     public string? Element { get; set; }
     public string? UniqueBy { get; set; }
+    // Чем начать файл, если его ещё нет. Пусто — без файла ничего не пишем.
+    public string? Create { get; set; }
 }
 
 public sealed class RecipeNoise

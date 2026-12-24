@@ -263,6 +263,12 @@ public static partial class AutoPortableBuilder
     // Протоколы программы (link2ea://…), которые есть на этом ПК, но которых нет в пакете.
     internal static List<string> MissingProtocols(AppProfile profile, string portableRoot, IRegistryView registry)
     {
+        // Лёгкий пакет: лаунчер стоит в образе вместе со своими ссылками, дописывать нечего.
+        if (!profile.AllLinks().Any() && GameFileWriter.RecipesOfPackage(portableRoot).Count > 0)
+        {
+            return [];
+        }
+
         var folders = RollbackDrill.ProgramRoots(profile, portableRoot);
         var covered = GameSync.ReadCoveredRegistryKeys(profile);
         return ProgramFootprint.ProtocolKeys(registry, folders)

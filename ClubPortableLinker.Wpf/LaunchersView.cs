@@ -76,7 +76,7 @@ public sealed class LaunchersView : UserControl
         question.Children.Add(new TextBlock { Text = "Лаунчеры стоят в образе C:?", FontWeight = FontWeights.SemiBold, FontSize = 15 });
         question.Children.Add(new TextBlock
         {
-            Text = "В образе — Ubisoft, EA, Battle.net хватит reg игр, Wargaming — ярлыка. Не в образе — нужен полный портабл. Не знаю — соберу полный, он работает в обоих случаях.",
+            Text = "В образе — Ubisoft, EA, Battle.net хватит reg игр, Wargaming и Lesta — лёгкого пакета. Не в образе — нужен полный портабл. Не знаю — соберу полный, он работает в обоих случаях.",
             Style = Res<Style>("MutedText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 16, 0)
         });
         imageRow.Children.Add(question);
@@ -126,6 +126,7 @@ public sealed class LaunchersView : UserControl
     internal void ExpandForShot(string name)
     {
         _open.Add(name);
+        _filter.Text = name;   // иначе лаунчер из конца списка в снимок не попадает
         Render();
     }
 
@@ -262,6 +263,45 @@ public sealed class LaunchersView : UserControl
         Ui.Tell(this, result.Record is null ? $"«{title}»: режим не записан" : $"«{title}»: проверено", string.Join("\n", lines));
     }
 
+    private async Task LightPackageAsync(LauncherRecipe recipe, string folder)
+    {
+        if (new WizardBackend().FindGamesDisk() is not { } disk)
+        {
+            Ui.Tell(this, "Игровой диск не найден", "Подключи игровой диск и повтори.");
+            return;
+        }
+
+        var destination = System.IO.Path.Combine(disk, "Programs", recipe.Name);
+        if (!Ui.Confirm(this, $"Лёгкий пакет «{recipe.Name}»",
+                $"Соберу в {destination}. Лаунчер останется в {folder}, ничего не переедет. Run.bat пакета при каждом запуске впишет лаунчеру игры с игрового диска.",
+                "Собрать", "Отмена", false))
+        {
+            return;
+        }
+
+        if (!OperationGate.TryEnter($"лёгкий пакет «{recipe.Name}»"))
+        {
+            Ui.Tell(this, "Идёт другая операция", $"Сейчас выполняется: {OperationGate.What}. Дождись конца и повтори.");
+            return;
+        }
+
+        void Log(string line) => Dispatcher.BeginInvoke(() => Logged?.Invoke(line));
+        try
+        {
+            await Task.Run(() => GameFileWriter.BuildLightPackage(recipe, destination, folder, apply: true, Log));
+            Ui.Tell(this, "Готово", $"Пакет: {destination}\nЗапускай лаунчер через его Run.bat.");
+        }
+        catch (Exception ex)
+        {
+            Logged?.Invoke("✖ Лёгкий пакет: " + ex.Message);
+            Ui.Tell(this, "Пакет не собран", ex.Message);
+        }
+        finally
+        {
+            OperationGate.Leave();
+        }
+    }
+
     private void SetInImage(InImageAnswer value)
     {
         _settings.LaunchersInImage = ModeDecider.InImageText(value);
@@ -392,6 +432,13 @@ public sealed class LaunchersView : UserControl
             actions.Children.Add(Small(portable ? "Проверить" : "Собрать",
                 portable ? "Проверить пакет: мастер найдёт пакет этого лаунчера, проверит его и отрепетирует чистый ПК" : "Найти и собрать: мастер решит режим, соберёт пакет, проверит и отрепетирует чистый ПК",
                 () => PortRequested?.Invoke(folder)));
+            // Лаунчер в образе и помнит игры в своём файле: хватит пакета без ссылок.
+            if (verdict is { Effective: LauncherMode.Reg } && RecipeStore.Get(s.Launcher.Id ?? "") is { } writable && GameFileWriter.Supports(writable))
+            {
+                actions.Children.Add(Small("Лёгкий пакет", "Лаунчер остаётся в образе C:. Run.bat пакета вписывает ему игры с игрового диска и запускает. Ссылок и reg нет.",
+                    async () => await LightPackageAsync(writable, folder)));
+            }
+
             if (!portable)
             {
                 actions.Children.Add(Small("Проверить лаунчер", "Живой откат: линкер на время уберёт данные лаунчера с C:, посмотрит, что он забыл, и запишет режим. Всё вернёт на место.",

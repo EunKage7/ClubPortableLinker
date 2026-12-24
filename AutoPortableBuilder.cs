@@ -1687,6 +1687,11 @@ public static partial class AutoPortableBuilder
 
         // После всех правил: те могут переписать PortablePreRun.bat целиком.
         AddLibraryPathBlocks(profile, paths, portableRoot, confirmed, log);
+        foreach (var recipe in RecipeStore.All.Where(r => confirmed.Contains(r.Id) && GameFileWriter.Supports(r)))
+        {
+            GameFileWriter.AddToPackage(portableRoot, recipe, log);
+        }
+
         return confirmed.Count > 0;
     }
 

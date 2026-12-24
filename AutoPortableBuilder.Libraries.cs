@@ -22,7 +22,9 @@ public static partial class AutoPortableBuilder
         string Script);
 
     // Общая часть каждого скрипта: решить, можно ли менять текущий путь.
-    private const string LibraryScriptHeader = """
+    private const string LibraryScriptHeader = LibraryPathCheck + ConfigTextFunctions;
+
+    private const string LibraryPathCheck = """
         param([string]$Lib)
         $ErrorActionPreference = 'SilentlyContinue'
         if ([string]::IsNullOrWhiteSpace($Lib) -or -not (Test-Path -LiteralPath $Lib)) { exit 0 }
@@ -33,6 +35,11 @@ public static partial class AutoPortableBuilder
             if ($c.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)) { return $true }
             return -not (Test-Path -LiteralPath $c)
         }
+
+        """;
+
+    // Прочитать и записать чужой конфиг, не испортив его. Общее с Games-<id>.ps1 (GameFileWriter).
+    internal const string ConfigTextFunctions = """
         # Читаем байты и запоминаем кодировку: пишем обратно в той же (UTF-8 с BOM/без, UTF-16 LE).
         # Не UTF-8 без BOM (ANSI с кириллицей) — не трогаем вовсе: перекодировка необратима.
         # Ошибка чтения (файл занят) — $null, и скрипт выходит, ничего не записав.
