@@ -10,7 +10,8 @@
   "AllowedModes": ["full"],
   "SelfAclFolders": ["Epic Games\\Launcher"],
   "Services": [
-    { "Name": "EpicGamesUpdater", "Sddl": "D:(A;;RPWPDTRC;;;BU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" }
+    { "Name": "EpicGamesUpdater", "Sddl": "D:(A;;RPWPDTRC;;;BU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" },
+    { "Name": "EpicOnlineServices", "Sddl": "D:(A;;RPWPDTRC;;;WD)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" }
   ],
   "Verified": {
     "Mode": null,
@@ -21,9 +22,10 @@
       { "Date": "2026-12-22", "What": "при каждом запуске лаунчер переписывает права папки Epic Games\\Launcher и стирает заданные явно: остаётся пустой список, не войти даже админу", "How": "запуск под юзером и под админом, права до и после" },
       { "Date": "2026-12-24", "What": "новый лаунчер (0.139.0, внутреннее имя eglv2) ставится в %LOCALAPPDATA%\\Epic Games\\Launcher, служб не заводит. Настройки: %LOCALAPPDATA%\\com.epicgames.eglv2, папка игр: settings\\app-settings.json, defaultInstallDir (по умолчанию %USERPROFILE%\\Epic Games)", "How": "чистая Windows 11 в виртуалке, до входа в аккаунт" },
       { "Date": "2026-12-24", "What": "новый лаунчер: --port с установщика собирает full-пакет без ручных правок, репетиция чистого ПК 10 из 10, PreRun сам вписывает D:\\OnlineGames\\Epic Games", "How": "мастер в виртуалке, Run.bat через Проводник до экрана входа, --verify-package после запуска" },
-      { "Date": "2026-12-24", "What": "старый лаунчер обновляется без админа, только если запущен по пути из службы EpicGamesUpdater (C:\\Program Files\\Epic Games) и у службы родные права. Иначе просит обновление при каждом запуске: queryinstallation отвечает 4", "How": "копия пакета в виртуалке, обычный пользователь: 4 варианта путь/права, обновление 20.2.2 -> 20.3.13" }
+      { "Date": "2026-12-24", "What": "старый лаунчер обновляется без админа, только если запущен по пути из службы EpicGamesUpdater (C:\\Program Files\\Epic Games) и у службы родные права. Иначе просит обновление при каждом запуске: queryinstallation отвечает 4", "How": "копия пакета в виртуалке, обычный пользователь: 4 варианта путь/права, обновление 20.2.2 -> 20.3.13" },
+      { "Date": "2026-12-24", "What": "права EpicGamesUpdater (лаунчер 20.2.2) и EpicOnlineServices (хост 5.6.0), как в Services: обычный пользователь может запускать обе службы", "How": "чистая Windows 11, службы поставили EpicGamesUpdater.exe install и EpicOnlineServicesInstaller.exe /install, не полный установщик Epic; sc sdshow" }
     ],
-    "ToVerify": "Права EpicGamesUpdater (Services) поставил сам Epic при обновлении 20.2.2 → 20.3.13, но поверх службы, созданной пакетом: сверить с чистой установкой. EpicOnlineServices не снята. Откат с full-пакетом: игры из Manifests видны без «Найти установленные»? Подхватывает ли Epic игру из общей папки, если записи .item о ней нет? Новый лаунчер (eglv2): где он хранит записи об играх и вход, видит ли игру после отката (нужен вход в аккаунт)."
+    "ToVerify": "Откат с full-пакетом: игры из Manifests видны без «Найти установленные»? Подхватывает ли Epic игру из общей папки, если записи .item о ней нет? Новый лаунчер (eglv2): где он хранит записи об играх и вход, видит ли игру после отката (нужен вход в аккаунт)."
   },
 
   "Detect": {

@@ -69,7 +69,7 @@ Roblox скачал 0.751 в новую `Versions\version-…`, а папка 0.
 - `--verify-package` видит папку настроек, которая появилась после сборки (`settings_outside`), «Починить» забирает её.
   Проверено на RSI: настройки пережили откат.
 - Ubisoft Connect под обычным пользователем сам просит UAC при старте, даже без отката и без Run.bat. Пакетом не лечится.
-- Права `EpicGamesUpdater` в рецепте временные, см. `ToVerify` в `epic.json`.
+- Права `EpicGamesUpdater` и `EpicOnlineServices` в рецепте сняты на чистой Windows, см. `epic.json`.
 - Run.bat поколения 6: готовые пакеты пересобрать.
 
 ### Прогон на чистой Windows: что вышло (24.12.2026)
