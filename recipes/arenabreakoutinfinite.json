@@ -1,0 +1,66 @@
+{
+  "SchemaVersion": 2,
+  "Id": "arenabreakoutinfinite",
+  "Name": "Arena Breakout Infinite",
+  "Hint": "Arena Breakout: Infinite (лаунчер)",
+  "Mode": "none",
+  "ModeReason": "Наблюдение клуба (18.12, пакет откатан как ненужный): мини-загрузчик ставит клиент на игровой диск, своего на C: не держит. Античит ACE игра ставит сама.",
+  "AllowedModes": [
+    "none",
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      {
+        "Date": "2026-12-18",
+        "What": "пакет не нужен: лаунчер стоит вместе с игрой",
+        "How": "наблюдение клуба"
+      }
+    ],
+    "ToVerify": "Формально прогнать --rollback-drill --clean-pc и вписать дату в Verified.Mode."
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Arena Breakout"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Arena Breakout Infinite"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\Arena Breakout Infinite"
+      },
+      {
+        "Dir": "C:\\Arena Breakout Infinite"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\Arena Breakout Infinite"
+      }
+    ]
+  },
+  "Folders": [],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [],
+      "Markers": []
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Античит ACE, как у Delta Force: драйвер ставится игрой под админом. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

@@ -1,0 +1,79 @@
+{
+  "SchemaVersion": 2,
+  "Id": "eveonline",
+  "Name": "EVE Online",
+  "Hint": "EVE Online Launcher (Squirrel)",
+  "Mode": "full",
+  "ModeReason": "Лаунчер в профиле (%LOCALAPPDATA%\\eve-online), настройки и аккаунты — %LOCALAPPDATA%\\CCP\\EVE; после отката их нет.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, Run.bat → лаунчер видит SharedCache на D:, не качает заново?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "EVE Online"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "eve-online"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "contains",
+        "Any": [
+          "\\CCP\\EVE"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%LOCALAPPDATA%\\eve-online"
+      },
+      {
+        "Dir": "%LOCALAPPDATA%\\CCP\\EVE"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "%LOCALAPPDATA%\\eve-online",
+      "Why": "сам лаунчер (app-<версия>, запускать стаб eve-online.exe)"
+    },
+    {
+      "Path": "%LOCALAPPDATA%\\CCP\\EVE",
+      "Why": "настройки клиента и лаунчера"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\CCP"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\CCP"
+      ],
+      "Markers": [
+        "CCP",
+        "EVE"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Клиент игры и SharedCache (десятки ГБ) — держите на игровом диске (по умолчанию C:\\EVE\\SharedCache — перенесите в лаунчере). Путь к SharedCache лаунчер хранит у себя — разведка покажет где."
+}

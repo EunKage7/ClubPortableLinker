@@ -1,0 +1,99 @@
+{
+  "SchemaVersion": 2,
+  "Id": "epic",
+  "Name": "Epic",
+  "Hint": "Epic Games Launcher",
+  "Aliases": ["EpicGames", "eglv2", "com.epicgames.eglv2"],
+
+  "Mode": "full",
+  "ModeReason": "Об установленных играх Epic знает по манифестам .item в ProgramData\\Epic, а не по реестру: в образе они откатываются вместе с C:, и reg их не вернёт. Нужны папки лаунчера на игровом диске.",
+  "AllowedModes": ["full"],
+  "SelfAclFolders": ["Epic Games\\Launcher"],
+  "Credentials": ["credentials.com.epicgames.eglv2.prod"],
+  "Services": [
+    { "Name": "EpicGamesUpdater", "Sddl": "D:(A;;RPWPDTRC;;;BU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" },
+    { "Name": "EpicOnlineServices", "Sddl": "D:(A;;RPWPDTRC;;;WD)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" }
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [
+      { "Date": "2026-12-18", "What": "full-пакет: --relayout, Run.bat (через старый Run.cmd) запускает лаунчер, Stop.bat закрывает", "How": "живой прогон" },
+      { "Date": "2026-12-22", "What": "папка игр одна на все: Launcher/DefaultAppInstallLocation. PreRun вписывает её, если она пустая, на C: или диска нет; выбранную клубом не трогает", "How": "скрипт на копии конфига, 4 случая" },
+      { "Date": "2026-12-22", "What": "Epic пишет новые игры в Manifests и LauncherInstalled.dat уже через ссылку, то есть сразу в пакет: отдельный захват игры не нужен", "How": "записи Rocket League обновлены после применения пакета 19.08, --scan-games: видна на клиенте" },
+      { "Date": "2026-12-22", "What": "при каждом запуске лаунчер переписывает права папки Epic Games\\Launcher и стирает заданные явно: остаётся пустой список, не войти даже админу", "How": "запуск под юзером и под админом, права до и после" },
+      { "Date": "2026-12-24", "What": "новый лаунчер (0.139.0, внутреннее имя eglv2) ставится в %LOCALAPPDATA%\\Epic Games\\Launcher, служб не заводит. Настройки: %LOCALAPPDATA%\\com.epicgames.eglv2, папка игр: settings\\app-settings.json, defaultInstallDir (по умолчанию %USERPROFILE%\\Epic Games)", "How": "чистая Windows 11 в виртуалке, до входа в аккаунт" },
+      { "Date": "2026-12-24", "What": "новый лаунчер: --port с установщика собирает full-пакет без ручных правок, репетиция чистого ПК 10 из 10, PreRun сам вписывает D:\\OnlineGames\\Epic Games", "How": "мастер в виртуалке, Run.bat через Проводник до экрана входа, --verify-package после запуска" },
+      { "Date": "2026-12-24", "What": "старый лаунчер обновляется без админа, только если запущен по пути из службы EpicGamesUpdater (C:\\Program Files\\Epic Games) и у службы родные права. Иначе просит обновление при каждом запуске: queryinstallation отвечает 4", "How": "копия пакета в виртуалке, обычный пользователь: 4 варианта путь/права, обновление 20.2.2 -> 20.3.13" },
+      { "Date": "2026-12-24", "What": "права EpicGamesUpdater (лаунчер 20.2.2) и EpicOnlineServices (хост 5.6.0), как в Services: обычный пользователь может запускать обе службы", "How": "чистая Windows 11, службы поставили EpicGamesUpdater.exe install и EpicOnlineServicesInstaller.exe /install, не полный установщик Epic; sc sdshow" },
+      { "Date": "2026-12-25", "What": "новый лаунчер после отката C: сам видит игру, скачанную в D:\\OnlineGames\\Epic Games: отдельный захват игры не нужен", "How": "Among Us скачана в виртуалке, C: откачена, Run.bat; в логе installed snapshot count=1" },
+      { "Date": "2026-12-25", "What": "вход в новый лаунчер откат не переживает: ключ входа лежит в диспетчере учётных данных Windows (credentials.com.epicgames.eglv2.prod), а не в папке лаунчера. Пакет его не переносит", "How": "вход, откат C:, Run.bat: No stored refresh token, экран входа" },
+      { "Date": "2026-12-25", "What": "новому лаунчеру нужен Visual C++ x64 в образе: на голой Windows окно «не обнаружена MSVCP140.dll»", "How": "чистая Windows 11, Run.bat без Visual C++ и с ним" },
+      { "Date": "2026-12-25", "What": "самообновление старого лаунчера кладёт exe своих служб с правом записи для всех и меняет версию Epic Online Services только в реестре C:. Линкер закрывает файлы, а PreRun берёт версию из service.egi", "How": "обновлённая копия пакета в виртуалке, после отката C: служба не переставляется" },
+      { "Date": "2026-12-25", "What": "старый Epic из пакета переходит на новый: новый ставится в %LOCALAPPDATA%\\Epic Games, старый удаляет себя и свои настройки. Игра и папка загрузок переносятся, «Починить» забирает новый лаунчер в пакет", "How": "рабочий пакет, переход 20.3.13 -> eglv2, Run.bat: сессия восстановлена, installed snapshot count=1" }
+    ],
+    "ToVerify": "Откат с full-пакетом: игры из Manifests видны без «Найти установленные»? Подхватывает ли Epic игру из общей папки, если записи .item о ней нет? Самообновление нового лаунчера, когда его папка лежит за ссылкой."
+  },
+
+  "Detect": {
+    "Match": [
+      { "On": "name", "Kind": "equals", "Any": ["Epic"] },
+      { "On": "name", "Kind": "prefix", "Any": ["Epic Games"] },
+      { "On": "path", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher", "com.epicgames.eglv2"] },
+      { "On": "link", "Kind": "contains", "Any": ["Epic Games", "EpicGamesLauncher", "com.epicgames.eglv2"] }
+    ],
+    "Install": [
+      { "Dir": "%LOCALAPPDATA%\\Epic Games\\Launcher" },
+      { "Dir": "%ProgramFiles%\\Epic Games" },
+      { "Dir": "%ProgramFiles(x86)%\\Epic Games" }
+    ]
+  },
+
+  "Launcher": {
+    "Exe": ["EpicGamesLauncher.exe"],
+    "Root": { "ParentNamed": "Epic Games" },
+    "Batch": { "Name": "Epic", "Args": "%*", "WorkDir": "exe", "FromWindowsPath": true }
+  },
+
+  "Folders": [
+    { "Path": "{root}", "Why": "папка лаунчера с играми" },
+    { "Path": "%ProgramData%\\Epic", "Why": "манифесты установленных игр" },
+    { "Path": "%LOCALAPPDATA%\\EpicGamesLauncher", "Why": "вход и настройки", "ReplacedBy": "%LOCALAPPDATA%\\Epic Games\\Launcher\\EpicGamesLauncher.exe" },
+    { "Path": "%LOCALAPPDATA%\\com.epicgames.eglv2", "Why": "настройки нового лаунчера" },
+    { "Path": "%LOCALAPPDATA%\\UnrealEngine", "Why": "общие данные Unreal" },
+    { "Path": "%CommonProgramFiles%\\Epic Online Services", "Why": "Epic Online Services (иначе EOS-игры ставят его на каждом старте)" },
+    { "Path": "%CommonProgramFiles(x86)%\\Epic Online Services", "Why": "Epic Online Services x86" },
+    { "Path": "%ProgramData%\\EpicOnlineServices", "Why": "состояние Epic Online Services" }
+  ],
+
+  "Registry": {
+    "Export": [
+      "HKEY_CURRENT_USER\\SOFTWARE\\Epic Games",
+      "HKEY_CURRENT_USER\\SOFTWARE\\EpicGames",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\Epic Games",
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Epic Games"
+    ],
+    "Owns": { "Prefixes": ["SOFTWARE\\Epic Games", "SOFTWARE\\EpicGames"], "Markers": ["Epic"], "Folders": ["%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config"] }
+  },
+
+  "Library": {
+    "Files": [
+      "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\Windows\\GameUserSettings.ini",
+      "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\WindowsEditor\\GameUserSettings.ini"
+    ],
+    "Key": "Launcher/DefaultAppInstallLocation",
+    "Folders": ["Epic Games"],
+    "Script": "Library-Epic.ps1"
+  },
+
+  "Games": {
+    "Discovery": "files",
+    "Files": {
+      "Dir": "%ProgramData%\\Epic\\EpicGamesLauncher\\Data\\Manifests",
+      "Pattern": "*.item",
+      "Format": "json",
+      "InstallDirKey": "InstallLocation",
+      "NameKey": "DisplayName"
+    },
+    "OnDisk": { "Marker": ".egstore", "IdHook": "epic.item" }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "SchemaVersion": 2,
+  "Id": "gameloop",
+  "Name": "GameLoop",
+  "Hint": "GameLoop — PUBG Mobile, Brawl Stars (AppMarket.exe)",
+  "Mode": "full",
+  "ModeReason": "Эмулятор в Program Files\\TxGameAssistant (C:) со службой и драйвером виртуализации — после отката их нет; пакет регистрирует службы сам.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, Run.bat → эмулятор стартует, PUBG Mobile на месте?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "GameLoop"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "TxGameAssistant"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\TxGameAssistant"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\TxGameAssistant"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "эмулятор и UI"
+    }
+  ],
+  "Registry": {
+    "Export": [
+      "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Tencent\\MobileGamePC",
+      "HKEY_CURRENT_USER\\SOFTWARE\\Tencent\\MobileGamePC"
+    ],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\Tencent\\MobileGamePC"
+      ],
+      "Markers": [
+        "TxGameAssistant",
+        "GameLoop"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Драйвер aow_drv лежит в версионной папке UI\\<версия>, служба QMEmulatorService — Run.bat регистрирует их (sc create). Нужна виртуализация (VT-x) в BIOS. Образы Android (десятки ГБ) держите на игровом диске."
+}

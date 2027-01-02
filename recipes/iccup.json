@@ -1,0 +1,68 @@
+{
+  "SchemaVersion": 2,
+  "Id": "iccup",
+  "Name": "ICCup",
+  "Hint": "ICCup Launcher (StarCraft/WarCraft III)",
+  "Mode": "full",
+  "ModeReason": "Лаунчер в Program Files (x86)\\ICCup (C:) — после отката его нет. WarCraft III ищется по реестру Blizzard — ветку с путём к игре берёт разведка.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "Откат C:, Run.bat → ICCup видит WarCraft III/StarCraft на D:?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "ICCup"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "ICCup"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles(x86)%\\ICCup\\Launcher"
+      },
+      {
+        "Dir": "%ProgramFiles(x86)%\\ICCup"
+      },
+      {
+        "Dir": "%ProgramFiles%\\ICCup"
+      }
+    ]
+  },
+  "Folders": [
+    {
+      "Path": "{root}",
+      "Why": "сам лаунчер"
+    }
+  ],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\ICCup"
+      ],
+      "Markers": [
+        "ICCup"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Путь проверен (Program Files (x86)\\ICCup). Пустая папка Launcher = лаунчер не доустановлен. LAN/хост игры требует разрешения файрвола — разведка переносит его правила."
+}

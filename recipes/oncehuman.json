@@ -1,0 +1,66 @@
+{
+  "SchemaVersion": 2,
+  "Id": "oncehuman",
+  "Name": "NetEase (Once Human)",
+  "Hint": "Once Human Launcher (NetEase)",
+  "Mode": "full",
+  "ModeReason": "ГИПОТЕЗА (не проверено откатом). Лаунчер NetEase ставится на C: и держит вход в профиле; что именно ему нужно после отката — не изучено.",
+  "AllowedModes": [
+    "full"
+  ],
+  "Verified": {
+    "Mode": null,
+    "Facts": [],
+    "ToVerify": "--footprint на живой установке, затем откат: видит ли лаунчер игру на D:?"
+  },
+  "Detect": {
+    "Match": [
+      {
+        "On": "name",
+        "Kind": "word",
+        "Any": [
+          "Once Human",
+          "NetEase"
+        ]
+      },
+      {
+        "On": "path",
+        "Kind": "segment",
+        "Any": [
+          "Once Human Launcher",
+          "Once Human"
+        ]
+      }
+    ],
+    "Exclude": [],
+    "Install": [
+      {
+        "Dir": "%ProgramFiles%\\Once Human Launcher"
+      },
+      {
+        "Dir": "%ProgramFiles%\\Once Human"
+      },
+      {
+        "Dir": "C:\\Once Human"
+      }
+    ]
+  },
+  "Folders": [],
+  "Registry": {
+    "Export": [],
+    "Owns": {
+      "Prefixes": [
+        "SOFTWARE\\NetEase"
+      ],
+      "Markers": [
+        "NetEase",
+        "Once Human"
+      ]
+    }
+  },
+  "Library": null,
+  "Games": {
+    "Discovery": "none"
+  },
+  "Notes": "Путь не изучен живьём — папки и реестр соберёт разведка (издатель NetEase, данные под ним). Античит NetEase ставит драйвер на запуске игры. Папку игрок выбирает при установке — если рецепт не нашёл, разведка (--footprint) и снимок найдут."
+}

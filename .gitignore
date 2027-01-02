@@ -1,0 +1,43 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.pdb
+*.zip
+*.7z
+*.rar
+*.log
+*.tmp
+
+publish/
+dist/
+artifacts/
+
+.portable/
+ProgramFiles/
+ProgramFilesX86/
+ProgramData/
+UserLocal/
+UserRoaming/
+Registry/
+Tasks/
+
+# Dev-render и тестовые артефакты (чтобы случайно не закоммитить)
+ui_*.png
+icon_*.png
+z_*.png
+*-render.png
+ui.png
+icon.png
+05_Test_Downloads/
+
+
+# Снимки и отчёты самотестов — пересоздаются каждым прогоном
+ops/test-reports/
+# Выгрузки дизайн-инструмента (минифицированный бандл, 2+ МБ каждая)
+ops/design-canvas/
+ops/design-canvas-buttons/
+
+# Настройки рядом с exe: там может лежать токен бота
+linker.settings.json*
